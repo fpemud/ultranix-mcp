@@ -25,7 +25,7 @@ desktop without giving up control themselves.
 
 > **Status:**v1.4.0 implemented. Phases 0-5 of
 > [ROADMAP.md](ROADMAP.md) have shipped, plus the v1.1.0 wave (layer-shell
-> overlay, X11-native providers, PipeWire portal capture, opt-in Sentry,
+> overlay, PipeWire portal capture, opt-in Sentry,
 > OCR cache, additional metrics), the v1.2.0 breadth wave (clipboard
 > tools, plugin tool-macros, `screen_record`, sway/Wayfire/river/KDE/GNOME
 > session detection, per-backend cargo features, framed history v2), the
@@ -64,15 +64,14 @@ desktop without giving up control themselves.
   `close` and relative `move`/`resize` deltas; the toplevel protocol
   supplies enumeration and per-window `focus`/`close`/`min`/`max`/
   `fullscreen`), `wlr-toplevel` as the shared wlroots fallback rung and
-  the sole rung on unknown wlroots sessions, `kdotool` on KDE, the
-  "Window Calls" Shell extension on GNOME (when installed), or `wmctrl`
-  on X11 sessions.
+  the sole rung on unknown wlroots sessions, `kdotool` on KDE, or the
+  "Window Calls" Shell extension on GNOME (when installed).
 - **UI Inspection**- full accessibility-tree access over AT-SPI2
   (`atspi` crate): UI-tree dumps, focused-element queries, element search,
   and wait-for-element synchronization.
 - **Clipboard & Plugins**- `clipboard_get`/`clipboard_set`/
-  `clipboard_clear` over `wl-clipboard` (Wayland) or `xclip`/`xsel` (X11),
-  writes consent-gated; and declarative plugin tool-macros -
+  `clipboard_clear` over `wl-clipboard` (Wayland), writes consent-gated;
+  and declarative plugin tool-macros -
   `~/.ultranix-mcp/plugins/*.json` manifests of catalog-tool steps run via
   `plugin_list`/`plugin_run`/`plugin_reload`, each step re-entering the
   secured dispatch path. A manifest `tool` section (v1.4.0) registers the
@@ -117,7 +116,7 @@ tool surface testable without a Wayland session.
 | `VisionProvider` | OCR, icon finding | `ort` (ONNX Runtime; CPU, OpenVINO, CUDA, ROCm EPs) |
 | `BrowserProvider` | Web queries, DOM access | CDP bridge on `127.0.0.1:9222` |
 | `OverlayProvider` | `screen_highlight` overlay | `zwlr_layer_shell_v1` (Wayland-only) |
-| `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (Wayland), `xclip`/`xsel` (X11/XWayland) | **Backend priority ladder.**At startup the server detects the session via
+| `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (Wayland) | **Backend priority ladder.**At startup the server detects the session via
 `XDG_CURRENT_DESKTOP` plus compositor signatures
 (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `WAYFIRE_SOCKET`,
 `KDE_SESSION_VERSION`, ...) resolving Hyprland, sway, Wayfire, river, KDE,
@@ -142,14 +141,9 @@ as `wlr-toplevel-N` for `focus`/`close`/`min`/`max`/`fullscreen`), and
 `wlr-toplevel` as the shared wlroots fallback rung - the sole window
 rung on unknown wlroots sessions (niri, labwc, ...),
 `kdotool` (KWin
-scripting - Wayland and X11
-alike) on KDE, the "Window Calls" Shell extension over D-Bus on GNOME
-(v1.4.0, extension required - `org.gnome.Shell.Eval` is deliberately
-unused), and `wmctrl` on other X11 sessions.
-
-On X11 sessions the X11-native rungs shipped at v1.1.0 resolve instead:
-`scrot` capture, `xdotool` input (both still ahead of portal/uinput), and
-`wmctrl` window management on non-Hyprland X11.
+scripting) on KDE, and the "Window Calls" Shell extension over D-Bus on
+GNOME (v1.4.0, extension required - `org.gnome.Shell.Eval` is
+deliberately unused).
 
 ```mermaid
 graph TB
@@ -198,7 +192,7 @@ graph TB
         ATSPI[AT-SPI2 bus]
         ORT[ONNX Runtime - ort]
         CDP[CDP 127.0.0.1:9222]
-        WLC[wl-clipboard - xclip/xsel]
+        WLC[wl-clipboard]
     end
 
     AI --> MCP
@@ -247,7 +241,7 @@ Default: all.
 
 | Capability | **ultranix-mcp**| hypruse | Peekaboo | xdotool-based MCP servers | DE-specific approaches (GNOME/KDE) |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **Linux-native automation**(mouse/keyboard/windows) | Wayland-first | (Hyprland only) | - (macOS only) | X11 only | single-DE |
+| **Linux-native automation**(mouse/keyboard/windows) | Wayland-only | (Hyprland only) | - (macOS only) | X11 only | single-DE |
 | **Compositor-protocol input**(no root) | wlr virtual-pointer + virtual-keyboard | wlr protocols | n/a | - | partial (portal RemoteDesktop) |
 | **Graceful backend fallback**(native -> uinput -> portal) | | - (Hyprland-only, no uinput/portal rungs) | - | - | - |
 | **Window management via compositor IPC**| `hyprctl` - sway IPC - Wayfire IPC - `riverctl` - GNOME Window Calls - `kdotool` | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
@@ -297,8 +291,8 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 - Optional: `xdg-desktop-portal-hyprland` (portal fallback path), an
   AT-SPI2 accessibility bus (UI inspection), Chromium/Chrome with
   `--remote-debugging-port=9222` (browser tools), `wl-clipboard`
-  (`wl-copy`/`wl-paste` - clipboard tools on Wayland), `xclip` + `xsel`
-  (clipboard tools on X11/XWayland), `kdotool` (window tools on KDE),
+  (`wl-copy`/`wl-paste` - clipboard tools on Wayland), `kdotool` (window
+  tools on KDE),
   `riverctl` (river focused-view geometry; enumeration and per-window
   control come from wlroots foreign-toplevel when advertised), the GNOME
   "Window Calls" Shell extension (window tools on GNOME)
@@ -353,8 +347,8 @@ default so `cargo install` is unchanged:
 | `vision-cuda` | off | CUDA execution provider (implies `ort/load-dynamic`; point `ORT_DYLIB_PATH` at a matching ONNX Runtime build) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
 | `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) | `--no-default-features` builds the **lean core**: mock + subprocess
-providers only (`grim`/`scrot`/`xdotool`/`wmctrl`/`hyprctl`/clipboard
-helpers). Detected backends whose feature is off simply don't register -
+providers only (`grim`/`slurp`/`hyprctl`/clipboard helpers). Detected
+backends whose feature is off simply don't register -
 tools then answer `ProviderUnavailable` honestly rather than failing to
 compile or lying. Full flag semantics live in
 [docs/PACKAGING.md](docs/PACKAGING.md) §2.
@@ -451,8 +445,8 @@ capabilities. ultranix-mcp selects the least-privileged backend that works:
 
 > **Security Note:**ultranix-mcp ships with built-in safeguards against
 > injection attacks - an arg-constrained, absolute-path-pinned command
-> whitelist (`grim`, `slurp`, `scrot`, `hyprctl` without `dispatch
-> exec`/`exec-once`; `xdotool`/`wmctrl` on X11 sessions only), a path
+> whitelist (`grim`, `slurp`, `hyprctl` without `dispatch
+> exec`/`exec-once`), a path
 > whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`), strict input
 > validation, rate limiting, fail-closed API-key auth on HTTP, a consent
 > gate on destructive tools (`-32015 ConsentRequired` -> retry with
@@ -503,7 +497,7 @@ catalog (full schemas, per-tool errors, and consent semantics).*
 See [ROADMAP.md](ROADMAP.md) for the delivery plan - all of Phases 0-5
 (scaffold -> Hyprland I/O -> AT-SPI2 -> vision/CDP -> enterprise ->
 portability/packaging) shipped as of v1.0.0, the v1.1.0 wave added the
-layer-shell `screen_highlight` overlay, X11-native providers, PipeWire
+layer-shell `screen_highlight` overlay, PipeWire
 portal capture, opt-in Sentry, the OCR result cache, and four more
 Prometheus metrics, and the v1.2.0 wave added clipboard tools, plugin
 tool-macros, bounded `screen_record`, sway/Wayfire/river/KDE/GNOME session
