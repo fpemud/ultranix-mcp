@@ -35,7 +35,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
 # Deliberately NOT set (rationale: docs/PACKAGING.md §6):
-#   PrivateDevices=yes         - would hide /dev/uinput from the evdev fallback.
+#   PrivateDevices=yes         - would hide the portal/dev nodes the providers need.
 #   MemoryDenyWriteExecute=yes - ONNX Runtime JIT may need W+X.
 #   RestrictNamespaces=yes     - portals spawn helper sockets via userns.
 

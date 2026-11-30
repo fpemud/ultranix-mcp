@@ -29,8 +29,6 @@ pub mod portal_input;
 pub mod portal_stream;
 pub mod river_window;
 pub mod sway_window;
-#[cfg(feature = "uinput")]
-pub mod uinput_input;
 pub mod wayfire_window;
 #[cfg(feature = "wayland")]
 pub mod wlr_capture;

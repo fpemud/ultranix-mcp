@@ -3,7 +3,7 @@
 Ready-to-paste listings for the major MCP registries and package channels.
 Copy each section to the corresponding registry's "Add server / Submit" form.
 All six phases shipped at **v1.0.0**, the post-v1 backlog wave (Sentry,
-X11-native providers, PipeWire capture, OCR cache, extra metrics) landed at
+PipeWire capture, OCR cache, extra metrics) landed at
 **v1.1.0**, and the breadth wave (clipboard tools, plugin tool-macros,
 bounded `screen_record`, sway/Wayfire/river/KDE/GNOME detection + the
 `sway-ipc` window provider, per-backend cargo features, history v2) landed
@@ -83,16 +83,15 @@ key-record files, JSON or line format, mode `0600` enforced per file).
 
 ## Runtime requirements (must appear in listings)
 
-- Linux, Wayland session; **Hyprland**for full functionality (uinput +
-  portal fallbacks cover other Wayland sessions - sway gets `sway-ipc`,
+- Linux, Wayland session; **Hyprland**for full functionality (portal
+  fallbacks cover other Wayland sessions - sway gets `sway-ipc`,
   Wayfire `wayfire-ipc` (v1.4.0), river the focused-view-only `riverctl`
   rung (v1.4.0), KDE `kdotool`, GNOME the Window Calls Shell extension
   (`gnome-shell`, v1.4.0 - extension install required); capture/input
-  fall back to portals where the session allows; X11 sessions get the
-  shipped `scrot`/`xdotool`/`wmctrl` rungs)
+  fall back to portals where the session allows)
 - Optional: browser on `127.0.0.1:9222` (`--remote-debugging-port`) for
   `web_query`; AT-SPI2 enabled for `get_ui_tree`/`find_element`;
-  `wl-clipboard` (`wl-copy`/`wl-paste`) or `xclip`/`xsel` for the
+  `wl-clipboard` (`wl-copy`/`wl-paste`) for the
   clipboard tools; `riverctl` (ships with river) for the river window
   rung
 - No Node/Python dependency - single static Rust binary
@@ -152,8 +151,8 @@ Notes for the submission PR:
   in the README and description.
 - The OCI/`docker` `runtimeHint` is the **documented degraded container
   mode**(`docs/ARCHITECTURE.md` Deployment Architecture, PACKAGING.md §1):
-  it requires bind-mounting `$XDG_RUNTIME_DIR`, the session bus, and
-  `/dev/uinput`, and yields portal/`None` providers. The **native install is
+  it requires bind-mounting `$XDG_RUNTIME_DIR` and the session bus, and
+  yields portal/`None` providers. The **native install is
   primary**(crates.io/AUR + `systemd --user`); the image exists for
   headless tooling and CI smoke tests only - do not present it as a
   production topology in any listing.

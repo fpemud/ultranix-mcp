@@ -15,7 +15,7 @@ screenshots, OCR, icon finding, window management, and accessibility-tree
 inspection.
 
 ultranix-mcp is **Wayland-native by design**: compositor protocols first,
-`uinput`/`evdev` second, XDG Desktop Portals last - behind the same
+XDG Desktop Portals last - behind the same
 governance-and-trust surface as its siblings (ultramac on macOS, ultrawin on
 Windows): audit logging, rate limiting, input sanitization, and
 AES-256-GCM-encrypted action history. It is the first Linux desktop MCP to
@@ -124,8 +124,8 @@ GNOME, or Other - then binds each provider to the best available backend:
 
 1. **wlroots-native**- in-process Wayland protocols (Hyprland, sway,
    Wayfire, river, and most unknown wlroots compositors; no root)
-2. **`grim`/`slurp` (capture) + `uinput`/`evdev` (input)**- whitelisted
-   helper binaries and kernel-level input for non-wlroots sessions
+2. **`grim`/`slurp` (capture)**- whitelisted helper binaries for
+   non-wlroots wlroots-family sessions
 3. **XDG Desktop Portal**- `Screenshot` and `RemoteDesktop` over `zbus`
    (universal fallback, subject to portal consent; the *only* route on
    KDE/GNOME Wayland, which implement neither wlr-screencopy nor the
@@ -180,7 +180,6 @@ graph TB
 
     subgraph "Backends - priority order"
         WLR[wlroots-native<br/>screencopy - virtual-pointer - virtual-keyboard]
-        UIN[uinput / evdev]
         PORTAL[XDG Desktop Portal<br/>zbus]
         HYPR[hyprctl IPC]
         SWAY[sway IPC - SWAYSOCK]
@@ -243,7 +242,7 @@ Default: all.
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **Linux-native automation**(mouse/keyboard/windows) | Wayland-only | (Hyprland only) | - (macOS only) | X11 only | single-DE |
 | **Compositor-protocol input**(no root) | wlr virtual-pointer + virtual-keyboard | wlr protocols | n/a | - | partial (portal RemoteDesktop) |
-| **Graceful backend fallback**(native -> uinput -> portal) | | - (Hyprland-only, no uinput/portal rungs) | - | - | - |
+| **Graceful backend fallback**(native -> portal) | | - (Hyprland-only, no portal rungs) | - | - | - |
 | **Window management via compositor IPC**| `hyprctl` - sway IPC - Wayfire IPC - `riverctl` - GNOME Window Calls - `kdotool` | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
 | **Accessibility tree**| AT-SPI2 | AT-SPI via `busctl` (incl. `click_ui`) | macOS AX | - | partial |
 | **OCR + vision / icon finding**(local ONNX) | | partial | partial | - | - |
@@ -278,7 +277,7 @@ build-time `ort` network-fetch caveat.
 
 `ghcr.io/jxoesneon/ultranix-mcp` is published on every `v*` tag by
 `.github/workflows/oci.yml` - intended for headless/CI use (bind-mount
-`$XDG_RUNTIME_DIR`, the session bus, and `/dev/uinput` to reach real
+`$XDG_RUNTIME_DIR` and the session bus to reach real
 providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 
 ### Option 2: Build from source
@@ -338,7 +337,6 @@ default so `cargo install` is unchanged:
 | Feature | Default | Gates |
 | --- | --- | --- |
 | `wayland` | on | Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard input, layer-shell overlay |
-| `uinput` | on | `/dev/uinput` evdev fallback input provider |
 | `a11y` | on | AT-SPI2 UI automation + the D-Bus portal providers |
 | `pipewire` | on | PipeWire stream consumption inside the portal capture path (requires `a11y`) |
 | `vision` | on | ONNX vision backend (`ort` + model fetch + tokenizer + result cache) |
@@ -434,12 +432,7 @@ capabilities. ultranix-mcp selects the least-privileged backend that works:
     `virtual-keyboard-unstable-v1`, and `wlr-screencopy-unstable-v1` are
     exposed to regular clients. **No root, no udev rules, no consent
     dialogs.**
-2.  **uinput/evdev**- requires write access to `/dev/uinput` via the
-    packaged udev rule (`GROUP="ultranix-input"` - a dedicated group holding
-    only the service user; never the broad `input` group, which grants
-    keylogger-level read access to every evdev node). Setup is opt-in and
-    documented in [packaging/README-uinput.md](packaging/README-uinput.md).
-3.  **XDG Desktop Portal**- `Screenshot`/`RemoteDesktop` via `zbus`; the
+2.  **XDG Desktop Portal**- `Screenshot`/`RemoteDesktop` via `zbus`; the
     portal mediates a per-app consent dialog through
     `xdg-desktop-portal-hyprland`.
 

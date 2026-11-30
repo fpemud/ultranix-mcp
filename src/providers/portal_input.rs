@@ -1,11 +1,10 @@
 //! XDG Desktop Portal `RemoteDesktop` input backend - the last-resort
-//! rung of the input fallback ladder (`wlr-virtual` -> `/dev/uinput` ->
-//! portal; ADR 0004, ARCHITECTURE.md §5).
+//! rung of the input fallback ladder (`wlr-virtual` -> portal;
+//! ADR 0004, ARCHITECTURE.md §5).
 //!
-//! This is the only input path that works on compositors with neither
-//! `zwlr_virtual_pointer_manager_v1`/`virtual-keyboard-unstable-v1` nor a
-//! writable `/dev/uinput` - GNOME, KDE Plasma, COSMIC - at the price of a
-//! **consent dialog**.
+//! This is the only input path that works on compositors without
+//! `zwlr_virtual_pointer_manager_v1`/`virtual-keyboard-unstable-v1` -
+//! GNOME, KDE Plasma, COSMIC - at the price of a **consent dialog**.
 //!
 //! ## Session lifecycle
 //!
@@ -62,8 +61,8 @@
 //!   read. `SelectSources` exists solely to obtain output geometry for
 //!   absolute positioning; the video fd is dropped, unopened.
 //! - **No `NotifyKeyboardKeysym`/text input**: keys go out as evdev
-//!   keycodes resolved against the fixed US-layout table shared with
-//!   `uinput_input` (portal sessions have no keymap channel).
+//!   keycodes resolved against the fixed US-layout table (portal
+//!   sessions have no keymap channel).
 //! - **No clipboard/touch devices**: `types = pointer|keyboard` only.
 //!
 //! SAFETY: unit tests never create a session - `CreateSession`/`Start`
@@ -489,7 +488,7 @@ impl PortalInput {
 
     /// Press or release one key binding; a level-1 (shifted) binding
     /// wraps the key in a `KEY_LEFTSHIFT` hold (US-layout table, parity
-    /// with `uinput_input::emit_key`).
+    /// with the shared evdev table).
     async fn emit_key(&self, binding: KeyBinding, down: bool) -> Result<()> {
         self.with_session(|s| {
             Box::pin(async move {
@@ -534,7 +533,7 @@ impl InputProvider for PortalInput {
 
     async fn mouse_click(&self, x: i32, y: i32, button: &str) -> Result<()> {
         // Validate before moving - a bad name never repositions the
-        // pointer (same ordering as wlr_input/uinput_input).
+        // pointer (same ordering as wlr_input).
         let code = button_code(button)
             .map(i32::from)
             .ok_or_else(|| anyhow!("unknown button name {button:?}"))?;
@@ -601,7 +600,7 @@ impl InputProvider for PortalInput {
 
     /// Resolve every character *before* emitting, so an unbindable char
     /// can never leave a half-typed prefix behind (parity with
-    /// `uinput_input::type_text`).
+    /// the shared evdev table).
     async fn type_text(&self, text: &str) -> Result<()> {
         let mut seq = Vec::with_capacity(text.len());
         for c in text.chars() {

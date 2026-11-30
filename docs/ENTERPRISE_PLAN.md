@@ -55,13 +55,9 @@ no external dependencies.
   escape hatch and is logged as a warning at startup.
 - **Least privilege by construction**- the primary Hyprland path
   (wlr-screencopy, wlr-virtual-pointer, virtual-keyboard) requires **no
-  root, no groups, no udev changes**. Elevation is only ever needed for the
-  *fallback* uinput path, and even then via a group-scoped udev rule
-  (dedicated `ultranix-input` group holding only the service user;
-  seat-scoped `uaccess` variant supported - it **complements**, never
-  replaces, the dedicated-group rule) rather than a daemon running as
-  root. Reusing the `input` group is explicitly rejected - it grants read
-  of real input devices, i.e. a keylogger permission.
+  root, no groups, no udev changes**. The non-wlroots fallback is the XDG
+  portal `RemoteDesktop`/`Screenshot` path - consent-mediated, no root,
+  no udev rule, no daemon - so no elevation is ever needed.
 - **Consent gate**- destructive tools (`system_command`,
   `clear_action_history`, `replay_action`, `window_control` `close`,
   `clipboard_set`, `clipboard_clear`)
@@ -92,7 +88,7 @@ extends the canonical record (`timestamp`, `tool`, `args_hash`, `outcome`,
 | `outcome` | string | `ok` \| `tool_error` \| `consent_required` \| `denied` \| `error`; `http_gate` records use `auth_rejected` \| `rate_limited`. |
 | `denial_reason` | string \| null | Emitted only on `tools/call` policy denials: `readonly_mode` \| `not_in_tool_list`. HTTP gate rejections (auth/rate-limit) record their reason in `outcome`, not here. |
 | `duration_ms` | number (ms) | Server-side execution time. |
-| `backend` | string | Executing backend: `wlroots` \| `uinput` \| `portal` \| `atspi` \| `hyprland-ipc` \| `cdp` \| `x11`. |
+| `backend` | string | Executing backend: `wlroots` \| `portal` \| `atspi` \| `hyprland-ipc` \| `cdp`. |
 | `client_id` | string | MCP client identity from `initialize` (e.g. `claude-desktop/1.x`). |
 | `key_id` | string (SHA-256, truncated to 8 hex chars) | Which `uxcp_*` key authorized the call - the same key-ID used by rate limiting and `auth.*` events (`docs/API_KEY_MANAGEMENT.md` §5); `null` for stdio. |
 | `prev_hash` | string (SHA-256) | Hash of the preceding audit record's serialized line (including its `hmac`, when present) - chains the log for tamper-evidence before SIEM ingestion. |
@@ -116,14 +112,13 @@ tamper-evidence is provided by shipping it to SIEM, not by hiding it.
 
 - All tool arguments pass rmcp-generated schema validation plus the security
   layer's semantic checks: shell-metacharacter and control-character
-  stripping, length caps, an **arg-constrained six-binary command whitelist**
-  for `system_command` (`grim`, `slurp`, `hyprctl`, `scrot`, `xdotool`,
-  `wmctrl` - resolved to absolute binary paths at startup so `PATH` shims
-  cannot satisfy it), and a canonicalized path whitelist
-  (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**` only).
+  stripping, length caps, an **arg-constrained three-binary command whitelist**
+  for `system_command` (`grim`, `slurp`, `hyprctl` - resolved to absolute
+  binary paths at startup so `PATH` shims cannot satisfy it), and a
+  canonicalized path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`,
+  `~/.ultranix-mcp/**` only).
   Argument constraints are part of the whitelist contract: `hyprctl` denies
-  `dispatch exec`/`exec-once`; `xdotool`/`wmctrl` are X11-session-only;
-  `busctl`/`gdbus` are deliberately absent.
+  `dispatch exec`/`exec-once`; `busctl`/`gdbus` are deliberately absent.
 - Token-bucket rate limiting: **10 requests/second per client identity**;
   `/metrics` and `/health`/`/readyz` are exempt so monitoring is never
   starved. Rejections return 429, emit `outcome=denied` audit events, and
@@ -186,7 +181,7 @@ primitives* auditors ask for:
 | **CC6.1 - Logical access**| `uxcp_*` bearer auth on HTTP; stdio is spawn-scoped to the owning user; `ULTRANIX_MCP_DISABLE_AUTH` flagged at startup and in the audit log (`auth.disabled` event). |
 | **CC6.6 - Boundary protection**| Server binds localhost by default; no inbound remote-desktop surface; desktop control never crosses a network hop. |
 | **CC6.7 - Data in transit**| stdio = no transport exposure; HTTP = localhost TLS optional via reverse proxy; nothing leaves the host except what the MCP client already sends. |
-| **CC6.8 - Least privilege**| wlroots protocols need zero elevation; uinput uses a documented udev rule (dedicated `ultranix-input` group or seat `uaccess`), never root; `--category` caps capability; arg-constrained `system_command` whitelist with absolute binary pinning; consent gate on destructive tools; no `sudo` anywhere in the design. |
+| **CC6.8 - Least privilege**| wlroots protocols need zero elevation; the portal fallback is consent-mediated (no root, no udev rule); `--category` caps capability; arg-constrained `system_command` whitelist with absolute binary pinning; consent gate on destructive tools; no `sudo` anywhere in the design. |
 | **CC7.2 - Monitoring/detection**| append-only `audit.jsonl`; denied-call auditing; Prometheus metrics incl. the rate-limit rejection and auth-failure counters. |
 | **CC7.3 - Security event evaluation**| `denial_reason` taxonomy distinguishes abuse (rate limit) from misconfig (whitelist) from attack (sanitization rejection). |
 | **CC8.1 - Change management**| semver releases on crates.io/AUR; committed `Cargo.lock`; `--locked` installs; SBOM via `cargo audit`/`cargo sbom` in CI. |
@@ -302,7 +297,7 @@ Shipped controls vs. planned policy surface:
 | Knob | Status | Notes |
 | --- | --- | --- |
 | `--category=` tool filtering | **Shipped (v1.0.0)**| Startup capability cap; the primary policy lever today. |
-| Input sanitization + arg-constrained whitelists | **Shipped (v1.0.0)**| Security scaffolding: keysym whitelist, bounds checks, selector-injection rejection, the six-binary `system_command` whitelist with absolute binary pinning (`hyprctl` denies `dispatch exec`/`exec-once`; `xdotool`/`wmctrl` X11-only), and the path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`). |
+| Input sanitization + arg-constrained whitelists | **Shipped (v1.0.0)**| Security scaffolding: keysym whitelist, bounds checks, selector-injection rejection, the three-binary `system_command` whitelist with absolute binary pinning (`hyprctl` denies `dispatch exec`/`exec-once`), and the path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`). |
 | Consent gate | **Shipped (v1.0.0)**| Destructive tools (`system_command`, `clear_action_history`, `replay_action`, `window_control` `close`, `clipboard_set`/`clipboard_clear` since v1.2.0) return `-32015 ConsentRequired` + challenge token; retry with `consent_token`; `plugin_run` steps re-challenge per step; `--allow-destructive` bypass. |
 | Audit skeleton (JSONL append + schema) | **Shipped (v1.0.0)**| `audit.jsonl` with `key_id`/`args_hash`/`prev_hash` chaining. |
 | API-key auth + disable flag | **Shipped (v1.0.0)**| The HTTP-transport auth surface (`uxcp_*` key check, `X-API-Key`/`Bearer` headers, key files, rotation overlap, auth audit events). Fail-closed bind semantics are intrinsic - the server refuses to bind `:3010` without a key unless `ULTRANIX_MCP_DISABLE_AUTH=true`. |

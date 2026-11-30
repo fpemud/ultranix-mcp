@@ -50,10 +50,7 @@ jobs:
           mkdir -p "dist/${pkg}"
           cp "target/${{ matrix.target }}/release/ultranix-mcp" "dist/${pkg}/"
           cp LICENSE README.md "dist/${pkg}/"
-          cp packaging/ultranix-mcp.service \
-             packaging/99-ultranix-mcp-uinput.rules \
-             packaging/README-uinput.md \
-             "dist/${pkg}/"
+          cp packaging/ultranix-mcp.service "dist/${pkg}/"
           tar -C dist -czf "dist/${pkg}.tar.gz" "${pkg}"
           (cd dist && sha256sum "${pkg}.tar.gz" > "${pkg}.tar.gz.sha256")
 

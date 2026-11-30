@@ -20,14 +20,11 @@ exit criteria gate the next.
 
 **Verified target environment:**CachyOS (Arch), Hyprland on Wayland,
 PipeWire, `xdg-desktop-portal-hyprland`, live AT-SPI2 bus, Rust 1.98.1.
-Installed session tools: `hyprctl`, `grim`, `slurp`. X11 sessions use the
-shipped `scrot`/`xdotool`/`wmctrl` rungs (`xrandr`/`xprop` are pinned as
-provider-internal helpers, not `system_command`-invocable). Optional:
+Installed session tools: `hyprctl`, `grim`, `slurp`. Optional:
 `wl-clipboard` (`wl-copy`/`wl-paste` - clipboard tools on Wayland),
-`xclip`/`xsel` (clipboard tools on X11/XWayland), `kdotool` (KDE window
-rung), `riverctl` (river window rung) - all likewise provider-internal
-pins, unreachable by `system_command`; the GNOME Window Calls extension
-enables the GNOME window rung. Not required:
+`kdotool` (KDE window rung), `riverctl` (river window rung) - all
+provider-internal pins, unreachable by `system_command`; the GNOME Window
+Calls extension enables the GNOME window rung. Not required:
 `gdbus`/`busctl` - removed from the command whitelist. Absent by design:
 `wtype`, `ydotool`, `tesseract` - ultranix-mcp does not depend on them.
 
@@ -101,13 +98,13 @@ root, no portals.
       JSON (`clients`, `activewindow`, `dispatch`, `workspaces`) for
       `get_windows`, `get_active_window`, `window_control`
 - [x] Backend-selection logic implementing the wlroots-native ->
-      uinput/evdev -> portal priority ladder
+      portal priority ladder
 - [x] Security scaffolding - the server ships protected from day one:
       input sanitization (shell-metacharacter stripping, identifier
       length/charset validation); arg-constrained, absolute-path-pinned
-      command whitelist for `system_command` (`grim`, `slurp`, `scrot`,
-      `hyprctl` without `dispatch exec`/`exec-once`; `xdotool`/`wmctrl`
-      X11-only); narrowed path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`,
+      command whitelist for `system_command` (`grim`, `slurp`,
+      `hyprctl` without `dispatch exec`/`exec-once`); narrowed path
+      whitelist (`$XDG_RUNTIME_DIR`, `/tmp`,
       `~/.ultranix-mcp/**`); JSONL audit skeleton (`key_id`, `args_hash`,
       `prev_hash` chaining); and the destructive-tool consent gate
       (`-32015 ConsentRequired` + `consent_token` retry;
@@ -288,10 +285,6 @@ Off-Hyprland fallback paths and real distribution.
 
 ### Deliverables
 
-- [x] `uinput`/`evdev` `InputProvider` fallback for non-wlroots compositors,
-      with a packaged, opt-in udev rule for `/dev/uinput`
-      (`SUBSYSTEM=="uinput", MODE="0660", GROUP="ultranix-input"` - a
-      dedicated group holding only the service user, never `input`)
 - [x] XDG Desktop Portal backend over `zbus`: `Screenshot` and
       `RemoteDesktop` portals (universal last resort). `RemoteDesktop`
       drives portal input; as of v1.1.0 the capture path also consumes the
@@ -320,14 +313,13 @@ Off-Hyprland fallback paths and real distribution.
 
 ### Dependencies
 
-`zbus`, `evdev`/`uinput` crates, `xdg-desktop-portal-hyprland` (or the
-session's portal impl), `pkgbuild` tooling
+`zbus`, `xdg-desktop-portal-hyprland` (or the session's portal impl),
+`pkgbuild` tooling
 
 ### Risks
 
-- **uinput udev rule**: `/dev/uinput` access requires an elevated,
-  persistent system change - packaged as an explicit opt-in rule
-  (`GROUP="ultranix-input"`, dedicated group) with copy-paste setup
+- **portal consent UX**: portal-based capture/input surfaces a compositor
+  consent dialog on first use - a UX cost, not a privilege grant
   instructions; never auto-installed.
 - **Portal consent UX**: portal backends trigger per-app consent dialogs
   that block unattended automation; restore tokens are persisted where the
@@ -349,8 +341,6 @@ path - all delivered:
       per-output placement); `ProviderUnavailable` off-Wayland
 - [x] **Multi-match `find_element`**- `find_elements` returns up to 10
       matches with name/role/states/bounds/center
-- [x] **X11 session support**- `scrot`/`xdotool`/`wmctrl` provider rungs
-      (`xrandr`/`xprop` pinned as provider-internal helpers only)
 - [x] **PipeWire stream consumption**- portal `RemoteDesktop` capture path
       consumes the granted PipeWire fd when `Screenshot` is absent
 - [x] **Sentry**- opt-in via `ULTRANIX_MCP_SENTRY_DSN`
@@ -372,8 +362,8 @@ surface grew from 32 to **39 tools in 6 categories**:
 
 - [x] **Clipboard tools**- `clipboard_get`/`clipboard_set`/
       `clipboard_clear` over a new `ClipboardProvider`: `wl-copy`/
-      `wl-paste` on Wayland (backend `"wl-clipboard"`), `xclip` + `xsel`
-      on X11/XWayland (`"xclip"`). Text-first reads (`mime: "list"`
+      `wl-paste` on Wayland (backend `"wl-clipboard"`). Text-first reads
+      (`mime: "list"`
       enumerates), 1 MiB write cap, payloads over stdin; `set`/`clear`
       are consent-gated destructive actions
 - [x] **Plugin tool-macros**- `plugin_list`/`plugin_run`/`plugin_reload`
@@ -390,8 +380,8 @@ surface grew from 32 to **39 tools in 6 categories**:
       `wlr-*` rungs, KDE/GNOME route to portal backends; `SwayWindow`
       (`sway-ipc` over `$SWAYSOCK`) is the sway window provider; a
       `KdotoolWindow` (`kdotool` subprocess) is the KDE window provider -
-      it drives KWin on Wayland and X11 alike
-- [x] **Per-backend cargo features**- `wayland`/`uinput`/`a11y`/
+      it drives KWin on Wayland
+- [x] **Per-backend cargo features**- `wayland`/`a11y`/
       `pipewire`/`vision`/`browser`/`sentry` (all default-on);
       `--no-default-features` builds a lean core that reports
       `ProviderUnavailable` honestly; `vision-rocm` joins the EP ladder

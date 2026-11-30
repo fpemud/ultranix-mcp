@@ -6,11 +6,10 @@ submissions are pending (see
 [REGISTRY_SUBMISSION.md](REGISTRY_SUBMISSION.md)).
 **Applies to:**ultranix-mcp ≥ 1.0.0 (Rust 2024, `rmcp` SDK)
 **Primary target:**CachyOS / Arch Linux + Hyprland (wlroots), with XDG-portal
-and uinput fallbacks covering GNOME / KDE / other desktops. X11-native
-providers (`scrot`/`xdotool`/`wmctrl`) shipped at v1.1.0 and resolve on X11
-sessions; v1.2.0 added the clipboard helper providers
-(`wl-copy`/`wl-paste`/`xclip`/`xsel`), the `sway-ipc` window provider, the
-per-backend cargo-feature split, and the Nix flake (**unverified**- see §4).
+and portal fallbacks covering GNOME / KDE / other desktops. v1.2.0 added
+the clipboard helper providers (`wl-copy`/`wl-paste`), the `sway-ipc`
+window provider, the per-backend cargo-feature split, and the Nix flake
+(**unverified** - see §4).
 
 This document defines every supported install path, the runtime permission
 model, the systemd integration, and the post-install verification procedure.
@@ -32,7 +31,7 @@ MCP client wiring.
 | OCI image | `ghcr.io/jxoesneon/ultranix-mcp:<tag>` | headless tooling, CI smoke tests | shipped at v1.4.0 - root `Dockerfile` + `.github/workflows/oci.yml` publish on `v*` tags and `workflow_dispatch` | The OCI image exists for the **documented degraded container mode**only:
 desktop automation is inherently single-seat - the server must share the
 user's live Wayland session, seat, and session D-Bus. The image requires
-bind-mounting `$XDG_RUNTIME_DIR`, the session bus, and `/dev/uinput`, and
+bind-mounting `$XDG_RUNTIME_DIR` and the session bus, and
 yields portal/`None` providers with reduced tool coverage - see
 `docs/ARCHITECTURE.md` (Deployment Architecture) and
 `docs/HEADLESS.md`. That is a documented
@@ -80,13 +79,12 @@ Publish requirements (enforced in `Cargo.toml` before `cargo publish`):
   `ORT_STRATEGY=system` to link a distro `onnxruntime` package instead).
 
 Build-time feature flags - **as shipped at v1.2.0**the crate has a
-per-backend feature split (`default = ["wayland", "uinput", "a11y",
+per-backend feature split (`default = ["wayland", "a11y",
 "pipewire", "vision", "browser", "sentry"]`):
 
 | Flag | Default | Effect |
 | --- | --- | --- |
 | `wayland` | on | native Wayland providers - wlr-screencopy capture, virtual-pointer/keyboard input, layer-shell overlay |
-| `uinput` | on | `/dev/uinput` evdev input fallback |
 | `a11y` | on | AT-SPI2 `UIAutomationProvider` + portal providers |
 | `pipewire` | on | PipeWire portal-stream consumption (implies `a11y`) |
 | `vision` | on | ONNX `VisionProvider` (`ort` + model deps) |
@@ -95,8 +93,8 @@ per-backend feature split (`default = ["wayland", "uinput", "a11y",
 | `vision-cuda` | off | CUDA execution provider for `ort` (implies `vision` + `ort/cuda` + `ort/load-dynamic` - a matching ONNX Runtime build must be provided via `ORT_DYLIB_PATH`) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
 | `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) | `cargo install ultranix-mcp --locked --no-default-features` builds a lean
-core (mock + subprocess providers: `grim`/`scrot`/`xdotool`/`wmctrl`/
-`hyprctl`): feature-gated backends compile out and the tools that need
+core (mock + subprocess providers: `grim`/`slurp`/`hyprctl`): feature-gated
+backends compile out and the tools that need
 them report `ProviderUnavailable` at runtime rather than failing the
 build - the minimal install is meaningful as of v1.2.0.
 The clipboard providers are unconditional (their helpers are optional
@@ -134,18 +132,11 @@ optdepends=(
   'xdg-desktop-portal-gnome: portal backend under GNOME'
   'pipewire: PipeWire daemon for the portal RemoteDesktop capture stream (v1.1.0+ consumes the video fd when Screenshot is not advertised)'
   'wl-clipboard: clipboard tools on Wayland (wl-copy/wl-paste) - v1.2.0+'
-  'xclip: clipboard tools on X11/XWayland - v1.2.0+'
-  'xsel: clipboard_clear helper on X11/XWayland - v1.2.0+'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
   'grim: whitelisted system_command capture helper (wlroots)'
   'slurp: whitelisted system_command region-picker (wlroots)'
-  'xdotool: X11 input fallback + pointer position (X11 sessions only)'
-  'scrot: X11 capture fallback (X11 sessions only)'
-  'wmctrl: X11 window-management fallback (X11 sessions only)'
-  'xorg-xrandr: X11 output-geometry enrichment for the capture backend (X11 sessions only)'
-  'xorg-xprop: X11 _NET_WM_STATE enrichment for the window backend (X11 sessions only)'
-  'kdotool: window-management rung on KDE (Wayland + X11) - v1.2.0+'
+  'kdotool: window-management rung on KDE (Wayland) - v1.2.0+'
   'river: riverctl for the river window rung (focused-view window_control only - no list IPC) - v1.4.0+'
 )
 install=ultranix-mcp.install
@@ -175,14 +166,12 @@ package() {
   install -Dm0644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm0644 "packaging/ultranix-mcp.service" \
     "${pkgdir}/usr/lib/systemd/user/ultranix-mcp.service"
-  install -Dm0644 "packaging/99-ultranix-mcp-uinput.rules" \
-    "${pkgdir}/usr/lib/udev/rules.d/99-ultranix-mcp-uinput.rules"
 }
 ```
 
 The `ultranix-mcp.install` script prints the permission notes from §5
-(uinput udev rule activation, AT-SPI bus check) on first install - packagers
-must not silently `udevadm trigger` inside `.install`; prompt the user.
+(AT-SPI bus check) on first install - packagers must not silently run
+setup steps inside `.install`; prompt the user.
 
 ### 3.2 `ultranix-mcp-bin` - prebuilt binary
 
@@ -223,8 +212,7 @@ must not silently `udevadm trigger` inside `.install`; prompt the user.
   a live session).
 - `devShells.default` - Rust toolchain (`cargo`/`rustc`/`rustfmt`/
   `clippy`/`rust-analyzer`) plus the session helpers the providers shell
-  out to (`hyprland`, `grim`, `slurp`, `wl-clipboard`, `xclip`, `xsel`,
-  `sway`, `kdotool`, `xdotool`, `scrot`, `wmctrl`).
+  out to (`hyprland`, `grim`, `slurp`, `wl-clipboard`, `sway`, `kdotool`).
 - `apps.default` - `nix run` straight at the built binary.
 
 > **Unverified:**nix is not in the maintainer toolchain - the flake was
@@ -250,50 +238,22 @@ order; the permission requirements below are per-backend.
 | --- | --- | --- | --- |
 | **wlroots-native**(wlr-screencopy-unstable-v1) | screen capture | **None.**Compositor-granted to any client on the socket. | Hyprland/wlroots session; `WAYLAND_DISPLAY` set. |
 | **wlroots-native**(wlr-virtual-pointer-unstable-v1, virtual-keyboard-unstable-v1) | mouse + keyboard injection | **None.**No root, no group, no portal prompt on Hyprland. | Same as above. |
-| **uinput/evdev**(input fallback) | `/dev/uinput` event injection | Write access to `/dev/uinput` - per the documented rule (`docs/ARCHITECTURE.md` §5): `MODE="0660", GROUP="ultranix-input"` with the service user in the **dedicated**`ultranix-input` group. A seat-scoped `uaccess` variant is also supported. **Never**reuse `GROUP="input"` - that group can read *real* input devices, i.e. it is a keylogger permission (see `docs/THREAT_MODEL.md` §4.1). | Install rule `99-ultranix-mcp-uinput.rules` (§5.1), `udevadm control --reload`, `groupadd ultranix-input`, `usermod -aG ultranix-input $USER`, re-login. Add **only**the service user to the group. No root daemon, no `ydotoold`. |
 | **XDG portal**(`org.freedesktop.portal.Screenshot` + `RemoteDesktop` via `zbus`) | capture + input fallback | **None**, but the user must accept the compositor/portal **consent dialog**on first use. Portal session tokens are persisted to avoid repeated prompts; failures degrade to `None`, never escalate. | `xdg-desktop-portal` + a backend (`-hyprland`, `-wlr`, `-gnome`, `-kde`) installed; PipeWire for the `RemoteDesktop` stream. |
 | **AT-SPI2**| semantic UI tree, accessible-name targeting | Accessibility bus must be enabled; no extra privileges. | `at-spi2-core` installed; `org.a11y.Bus` reachable on the session bus (usually via `at-spi-bus-launcher` autostart or D-Bus activation). Under GNOME also: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`. Under Hyprland ensure `exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` so the a11y bus inherits the session. |
 | **hyprctl IPC**| window list/focus/move/resize | **None**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` is user-owned. | Hyprland session. |
 | **sway IPC**(v1.2.0+) | window list/focus/move/resize on sway | **None**- `$SWAYSOCK` is user-owned; `GET_TREE`/`RUN_COMMAND` over the i3-flavoured protocol. | sway session (`$SWAYSOCK` set). |
-| **Clipboard helpers**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; helpers spawned with scrubbed env, payload over stdin, bounded exec. | `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland; `xclip` (+`xsel` for `clear`) on X11/XWayland. |
+| **Clipboard helpers**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; helpers spawned with scrubbed env, payload over stdin, bounded exec. | `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland. |
 | **CDP bridge**| browser automation (`web_query`) | **None**beyond a browser launched with `--remote-debugging-port=9222`; the bridge connects to `127.0.0.1:9222`. | Chromium-family browser. |
-| **X11 fallback**(v1.1.0+) | capture + input + window control on Xorg sessions | Runs as the session user; `DISPLAY` + `XAUTHORITY`. | `xdotool`, `scrot`, `wmctrl` installed (`xrandr`/`xprop` optional extras). | ### 5.1 Shipped udev rule - `packaging/99-ultranix-mcp-uinput.rules`
-
-Documented rule (per `docs/ARCHITECTURE.md` §5, group-based):
-
-```
-# ultranix-mcp - uinput access for the evdev input fallback.
-# Dedicated group: create `ultranix-input` and add ONLY the service user.
-# Never GROUP="input" - `input` membership grants read of real devices
-# (a keylogger permission; see docs/THREAT_MODEL.md §4.1).
-SUBSYSTEM=="uinput", MODE="0660", GROUP="ultranix-input", OPTIONS+="static_node=uinput"
-```
-
-Setup: `groupadd ultranix-input` (a dedicated group used by nothing else),
-`usermod -aG ultranix-input <service-user>` for the single account that runs
-the server, then re-login (or `udevadm control --reload` + `udevadm trigger`
-for the node). No other user or service belongs in this group.
-
-Alternative seat-scoped variant for single-seat workstations (no group
-membership; grants the seat's *active* user via logind):
-
-```
-SUBSYSTEM=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"
-```
-
-Also ensure the `uinput` module loads: `echo uinput > /etc/modules-load.d/uinput.conf`.
-
-### 5.2 Optional dependencies
+### 5.1 Optional dependencies
 
 | Package | Needed for | Required? |
 | --- | --- | --- |
 | `wl-clipboard` (`wl-copy`/`wl-paste`) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland (v1.2.0+) | No - clipboard tools return `ProviderUnavailable` without it |
-| `xclip` (+ `xsel` for `clipboard_clear`) | clipboard tools on X11/XWayland (v1.2.0+) | No - X11/XWayland sessions only |
 | `xdg-desktop-portal-*` + `pipewire` (daemon; the `libpipewire` client lib is a hard `depends`, not optional) | portal `Screenshot`/`RemoteDesktop` fallback + consent UX | Recommended |
 | `grim` / `slurp` | whitelisted `system_command` helpers on wlroots | Recommended |
 | `at-spi2-core` | AT-SPI2 backend | Recommended |
 | `onnxruntime` | system ONNX lib instead of bundled download | No |
-| `xdotool` / `scrot` / `wmctrl` (+ `xorg-xrandr`/`xorg-xprop`) | X11 fallback rungs (shipped at v1.1.0) | No - X11 sessions only | ### 5.3 Environment & data directory
+### 5.3 Environment & data directory
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -333,8 +293,7 @@ individually bounded by the 512 MiB write cap.
 
 `system_command` may only invoke the arg-constrained command whitelist
 (canonical definition: `docs/ARCHITECTURE.md` §2): `grim`, `slurp`,
-`hyprctl`, `scrot`, `xdotool`, `wmctrl`. Constraints that packagers and
-operators must not weaken:
+`hyprctl`. Constraints that packagers and operators must not weaken:
 
 - **Absolute binary pinning.**Each whitelist entry resolves to a pinned
   absolute path at startup (e.g. `/usr/bin/grim`); `PATH` tricks and
@@ -342,9 +301,8 @@ operators must not weaken:
   binary is absent, that entry is simply unavailable.
 - **Per-command argument constraints.**`hyprctl` may not be invoked with
   `dispatch exec` / `dispatch exec-once` (arbitrary code execution - the
-  sharpest edge flagged in `docs/THREAT_MODEL.md` §4.4). `xdotool` and
-  `wmctrl` are accepted **only**when the session probe resolved an X11
-  backend. `busctl`/`gdbus` are **not**whitelisted (free-form D-Bus calls
+  sharpest edge flagged in `docs/THREAT_MODEL.md` §4.4). `busctl`/`gdbus`
+  are **not** whitelisted (free-form D-Bus calls
   are out of scope for v1).
 - **No shell.**Arguments pass as an `exec` argv vector, never through
   `sh -c`; sanitization strips metacharacters before dispatch.
@@ -403,7 +361,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
 # Deliberately NOT set:
-# PrivateDevices=yes        - would hide /dev/uinput from the evdev fallback.
+# PrivateDevices=yes        - would hide the portal/dev nodes the providers need.
 # MemoryDenyWriteExecute=yes - ONNX Runtime JIT may need W+X.
 # RestrictNamespaces=yes    - portals spawn helper sockets via userns.
 
@@ -500,7 +458,7 @@ Run in order on a live Hyprland session:
 - [ ] Startup probe logs (`RUST_LOG=info`) show provider resolution -
       `CaptureProvider=WlrCapture`, `InputProvider=WlrInput`,
       `WindowProvider=HyprctlWindow` on Hyprland (`sway-ipc` on sway);
-      degraded sessions log the portal/uinput/`None` substitutions per the
+      degraded sessions log the portal/`None` substitutions per the
       fallback chain.
 - [ ] HTTP mode `/readyz` reports which of the eight providers (including
       `OverlayProvider` since v1.1.0 and `ClipboardProvider` since v1.2.0)
@@ -510,7 +468,6 @@ Run in order on a live Hyprland session:
       (wlroots path) - or a prompt appears once and is remembered (portal path).
 - [ ] `mouse_move` + `type_text` round-trip into a test window; `get_windows`
       returns live clients via the hyprctl socket.
-- [ ] If using uinput: `test -w /dev/uinput` succeeds after rule + re-login.
 - [ ] AT-SPI: `busctl --user introspect org.a11y.Bus /org/a11y/bus` responds.
 - [ ] `~/.ultranix-mcp/` exists with `0700`; `logs/` JSONL appends one audit
       line per tool call; `history.json` is not plaintext.
@@ -540,8 +497,6 @@ Files in the repo that implement this spec:
 | `packaging/ultranix-mcp/ultranix-mcp.install` | Post-install permission notes (§5) - prints guidance only, never `udevadm trigger`s silently. |
 | `packaging/ultranix-mcp-git/PKGBUILD` | VCS build of `main` HEAD (§3.3); `pkgver()` derives from `git describe --tags --long`. |
 | `packaging/ultranix-mcp.service` | systemd `--user` unit (§6 shape): stdio transport by default, `WantedBy=default.target`, comments carry the HTTP-mode and non-`/usr/bin` `ExecStart` variants. |
-| `packaging/99-ultranix-mcp-uinput.rules` | Opt-in udev rule (§5.1) - inert until the dedicated `ultranix-input` group exists. |
-| `packaging/README-uinput.md` | Copy-paste uinput setup, verification, and removal. |
 | `flake.nix` | Nix package + devShell + app (§4) - **unverified**, contributions welcome. |
 | `.github/workflows/release.yml` | On `v*` tags: `cargo build --release --locked` for `x86_64-unknown-linux-gnu`, strip, `tar.gz` + `.sha256` sidecar, attached to the GitHub release via `softprops/action-gh-release`. | ### `cargo install`
 
@@ -563,10 +518,8 @@ release tarball, then:
   source): Debian/Ubuntu `pkg-config libwayland-dev libxkbcommon-dev
   libpipewire-0.3-dev`; Fedora `pkgconf-pkg-config wayland-devel
   libxkbcommon-devel pipewire-devel`.
-- **udev**: copy `packaging/99-ultranix-mcp-uinput.rules` to
-  `/etc/udev/rules.d/`, then follow the groupadd/usermod/udevadm steps in
-  `packaging/README-uinput.md`. Dedicated `ultranix-input` group - never
-  `input`.
+- **udev**: no dedicated rule ships - the providers need no elevated
+  device access (wlroots and portal paths are session-privileged).
 - **systemd `--user`**: copy the unit to `~/.config/systemd/user/` and
   adjust `ExecStart` to the real install path (`%h/.cargo/bin` or
   `%h/.local/bin`), then `systemctl --user daemon-reload`.

@@ -8,12 +8,12 @@
 ## Context
 
 Linux desktop automation has no single API surface: capability depends on the
-compositor family (wlroots vs. KWin/Mutter vs. X11), session type, device-node
+compositor family (wlroots vs. KWin/Mutter), session type, device-node
 permissions, and whether portal backends and the AT-SPI2 bus are running. Two
 extremes were considered:
 
 1. **Single-backend assumption**- target Hyprland only, fail hard elsewhere.
-   Simple, but abandons every non-wlroots session and all X11 users.
+   Simple, but abandons every non-wlroots session.
 2. **Runtime-selected backend per provider**- each provider trait
    (six at decision time; eight since v1.1.0 `OverlayProvider` and
    v1.2.0 `ClipboardProvider` landed)
@@ -27,8 +27,8 @@ so a missing DXGI device or UIA failure degrades one capability, not the process
 Requirements:
 
 - The server must **boot on any Linux session**- Hyprland, generic wlroots,
-  KDE/GNOME Wayland, X11, even a bare Xvfb - and serve `tools/list` plus every
-  tool whose providers resolved.
+  KDE/GNOME Wayland - and serve `tools/list` plus every tool whose providers
+  resolved.
 - Backend choice must be **capability-based**, not just env-name-based: a
   wlroots session missing `wlr-screencopy` globals must fall through to portal,
   not crash.
@@ -44,7 +44,7 @@ Requirements:
   availability decides.
 - **Per-provider fallback chains:**
 
-  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> portal `Screenshot` (zbus) -> `scrot`/X11 *(shipped at v1.1.0 - first rung on X11 sessions)* -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> `/dev/uinput` evdev -> portal `RemoteDesktop` -> `xdotool` *(shipped at v1.1.0 - first rung on X11 sessions)* -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland + X11) -> `wmctrl` (X11) *(shipped at v1.1.0)* -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Browser | CDP WebSocket `127.0.0.1:9222` -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-copy`/`wl-paste` (Wayland) -> `xclip` (+`xsel` for clear; also serves Wayland via XWayland) -> `None` *(v1.2.0 - ADR 0007)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
+  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> portal `Screenshot` (zbus) -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> portal `RemoteDesktop` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Browser | CDP WebSocket `127.0.0.1:9222` -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-copy`/`wl-paste` (Wayland) -> `None` *(v1.2.0 - ADR 0007)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
   Detection & Fallback) - this ADR is the decision record; the architecture
   doc carries the live table.*
 
@@ -59,14 +59,14 @@ Requirements:
 
 **Positive:**
 
-- **Maximum reach:**one binary serves Hyprland fast paths, generic Wayland via
-  portal/uinput, and (since v1.1.0) X11 via scrot/xdotool/wmctrl.
+- **Maximum reach:**one binary serves Hyprland fast paths and generic Wayland
+  via the portal fallback.
 - **Honest failure modes:**`None` surfaces as a structured MCP error plus a
   `/readyz` signal, so agents and operators can see exactly which capabilities a
   session offers - no half-working tools.
 - **Testability:**each chain element is a small `try_new() -> Result<Self>`;
   unit tests inject mocks directly, and integration tests exercise real chains
-  (Hyprland, Xvfb, headless weston) per TESTING_STRATEGY.md.
+  (Hyprland, nested compositor) per TESTING_STRATEGY.md.
 - **Predictable hot path:**chains resolve once; per-call dispatch is a direct
   `Arc<dyn Trait>` invocation with zero probing overhead.
 
@@ -79,7 +79,7 @@ Requirements:
   concurrently with per-backend timeouts (~2s each) so startup stays <5s.
 - **Capability skew between sessions:**the same tool behaves differently across
   environments (e.g., `get_windows` is rich on Hyprland, coarser under the
-  v1.1.0 `wmctrl` rung); the tool contract documents per-backend
+  `wlr-toplevel` shared rung); the tool contract documents per-backend
   fidelity differences.
 
 **Follow-ups:**

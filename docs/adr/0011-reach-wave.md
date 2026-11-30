@@ -58,7 +58,7 @@ continued deferral.
   `ProviderUnavailable` - same posture as every optional rung.
 
 Ladder rows: Wayfire `[WayfireIpc]`, river `[Riverctl]`, GNOME Wayland
-`[GnomeShell]`, GNOME X11 `[GnomeShell, Wmctrl]`.
+`[GnomeShell]`.
 
 ### Live streaming - `screen_stream`, bounded and rolling
 

@@ -45,10 +45,6 @@ package() {
     "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm0644 "ultranix-mcp.service" \
     "${pkgdir}/usr/lib/systemd/user/ultranix-mcp.service"
-  install -Dm0644 "99-ultranix-mcp-uinput.rules" \
-    "${pkgdir}/usr/lib/udev/rules.d/99-ultranix-mcp-uinput.rules"
-  install -Dm0644 "README-uinput.md" \
-    "${pkgdir}/usr/share/doc/${pkgname}/README-uinput.md"
   install -Dm0644 README.md \
     "${pkgdir}/usr/share/doc/${pkgname}/README.md"
 }

@@ -86,7 +86,7 @@ API-key auth (HTTP only)
     -> 10 req/s token bucket per client identity
     -> runtime policy (readonly/allow/deny/per-key roles)
     -> shell-metacharacter sanitization
-    -> arg-constrained command whitelist {grim, slurp, hyprctl, scrot, xdotool, wmctrl}
+    -> arg-constrained command whitelist {grim, slurp, hyprctl}
     -> path whitelist {$XDG_RUNTIME_DIR, /tmp, ~/.ultranix-mcp/**}
     -> consent gate (destructive-class tools)
     -> audit log (JSONL, append-only, hash-chained + optional HMAC)
@@ -111,15 +111,12 @@ arguments are constrained at the validator layer:
   `movewindow`, `resizewindow`, `workspace`, `movetoworkspace`.
   **`dispatch exec` / `exec-once` are denied**- they are arbitrary command
   execution wearing a whitelisted binary's name.
-- **`scrot`**- output path must canonicalize inside the path whitelist.
-- **`xdotool`, `wmctrl`**- permitted only under the X11-session fallback
-  backend; refused on Wayland sessions.
 - **`busctl`, `gdbus`**- **removed from the whitelist.**D-Bus access
   (portals, AT-SPI2) happens in-process via `zbus`; the CLI helpers can
   reach methods like `StartTransientUnit` that amount to arbitrary exec.
 - Every whitelisted binary is resolved to its **absolute path at startup
   and pinned**- a hijacked `PATH` cannot redirect execution. Provider-internal
-  helpers (`xrandr`, `xprop`, `wl-copy`, `wl-paste`, `xclip`, `xsel`,
+  helpers (`wl-copy`, `wl-paste`,
   `kdotool` - pinned for the KDE window rung - and `riverctl` - pinned
   for the river window rung, v1.4.0) are
   likewise pinned but have **no `validate_command` arm**:
@@ -155,10 +152,9 @@ preference order:
 1. **Wayland-native virtual input**(`zwlr_virtual_pointer_v1` + virtual
    keyboard protocol) - compositor-sandboxed, runs as the session user,
    **no root, no extra group membership**.
-2. **uinput/evdev fallback**- requires the service user to hold write access to
-   `/dev/uinput`, typically granted via a udev rule. This widens the blast
-   radius: any process running as the service user can inject *kernel-level*
-   input events indistinguishable from physical devices. See
+2. **XDG portal `RemoteDesktop` fallback**- consent-mediated; the portal
+   shows a per-app dialog and the compositor mediates injection. The
+   service user never gains kernel-level input access. See
    [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#4-linux-specific-attack-surfaces-detailed).
 3. **XDG portals**(`org.freedesktop.portal.RemoteDesktop` / `Screenshot`) -
    last resort; surfaces a native consent dialog. Highest user friction,
@@ -234,13 +230,10 @@ for the accessibility tree.
 - [ ] systemd hardening recommended: `NoNewPrivileges=yes`,
   `ProtectSystem=strict`, `ProtectHome=read-only` (with `ReadWritePaths=` for
   the data dir), `PrivateTmp=yes`
-- [ ] If uinput fallback is in use: udev rule grants access to a **dedicated
-  `ultranix-input` group**containing only the service user - never
-  `MODE="0666"` on `/dev/uinput`, never `GROUP="input"` (which also grants
-  read of *real* devices - a keylogger permission). Understand that uinput
-  input is trusted by the kernel as
-  physical input; it can type into `sudo` prompts and unlock dialogs. Prefer
-  the Wayland virtual-input backend where the compositor supports it.
+- [ ] Portal fallback requires the desktop portal's `RemoteDesktop`
+  permission - the consent dialog is the gate; no udev rule, no extra
+  group, no kernel-level input path. Prefer the Wayland virtual-input
+  backend where the compositor supports it.
 
 **Exposure surface**
 
@@ -275,8 +268,9 @@ for the accessibility tree.
 - **stdio is deliberately unauthenticated.**This is correct for the local
   threat model but means any process running as the user that can launch or
   ptrace the server can use it.
-- **uinput mode weakens input provenance.**Kernel-level input cannot be
-  distinguished from physical input by other applications.
+- **Portal input is consent-mediated, not silent.**The `RemoteDesktop`
+  fallback surfaces a per-app dialog; it cannot inject without the human
+  approving - unlike the removed uinput path, which was kernel-trusted.
 - **AT-SPI2 exposes the a11y tree to the session bus.**Any local application
   on the same bus can read window contents; ultranix-mcp does not add a
   boundary there, it inherits the existing one.

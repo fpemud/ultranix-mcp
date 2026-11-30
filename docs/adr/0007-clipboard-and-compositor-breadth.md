@@ -11,16 +11,16 @@ Three post-v1.1 roadmap items share one architectural seam - the provider
 registry and backend ladders:
 
 1. **Clipboard tools.**`ultramac`/`ultrawin` expose clipboard read/write;
-   Linux has no clipboard API - only `wl-clipboard`, `xclip`/`xsel`
-   subprocesses, or a raw `wl_data_device` seat grab. Clipboard writes are
+   Linux has no clipboard API - only `wl-clipboard` subprocesses or a raw
+   `wl_data_device` seat grab. Clipboard writes are
    destructive (they silently replace user state), so they need the consent
    boundary, and clipboard reads can carry secrets, so payloads must be
    bounded.
 2. **Compositor breadth.**v1.1 detection ordered Hyprland -> generic wlroots
-   -> X11 -> portal, but Sway, Wayfire, river, KDE, and GNOME sessions each
+   -> portal, but Sway, Wayfire, river, KDE, and GNOME sessions each
    have distinct IPC surfaces (`SWAYSOCK`, `WAYFIRE_SOCKET`, `kdotool`,
    `gdbus`) that the flat `Other` bucket ignored.
-3. **Lean builds.**Every backend dep (`wayland-client`, `uinput`, `atspi`,
+3. **Lean builds.**Every backend dep (`wayland-client`, `atspi`,
    `pipewire`, `ort`, `tokio-tungstenite`, `sentry`) compiled
    unconditionally - headless/CI/embedded consumers paid for a full GUI
    stack to get the core MCP server.
@@ -33,19 +33,18 @@ registry and backend ladders:
   **1 MiB**. `clipboard_set`/`clipboard_clear` are consent-gated like every
   other state-destroying tool.
 - **Clipboard ladder**(ADR 0004 extension): Wayland -> `wl-copy`/`wl-paste`
-  -> `xclip` (still serves the selection through XWayland) -> `None`; X11 ->
-  `xclip` (`xsel` fallback for clear inside the provider) -> `None`.
+  -> `None`.
 - **`SessionKind` detection**expands to Hyprland, Sway, Wayfire, river,
   KDE, GNOME, Other - detected from instance signatures and socket env vars,
   not just `XDG_CURRENT_DESKTOP`. New rungs: `SwayWindow` over raw sway
   IPC on `$SWAYSOCK` (i3-flavoured protocol, backend name `"sway-ipc"` -
   not the `swaymsg` binary), plus a `kdotool` window rung on KDE -
   `KdotoolWindow` (src/providers/kdotool_window.rs) drives KWin on
-  Wayland and X11 alike, gated on the KDE session marker + pinned binary;
+  Wayland, gated on the KDE session marker + pinned binary;
   wlroots-family compositors share the wlr capture/input/overlay rungs;
   KDE/GNOME route through portal providers where wlroots protocols are
   absent.
-- **Per-backend Cargo features:**`wayland`, `uinput`, `a11y`, `pipewire`,
+- **Per-backend Cargo features:**`wayland`, `a11y`, `pipewire`,
   `vision`, `browser`, `sentry` - all default-on, so `cargo install` is
   unchanged. `--no-default-features` yields a lean core (mock +
   subprocess providers). Provider construction arms are `#[cfg]`-gated;

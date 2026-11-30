@@ -51,9 +51,6 @@ image = { version = "0.25.9", default-features = false, features = ["png"] }
 # [dev-dependencies].
 tempfile = { version = "3.27.0", optional = true }
 atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio", "zbus"], optional = true }
-# default-features=false drops the `udev` feature (libudev): Builder::default()
-# then opens /dev/uinput directly, matching the provider's probe semantics.
-uinput = { version = "0.1.3", default-features = false, optional = true }
 # CDP bridge: WebSocket JSON-RPC client (+ server side for the hermetic
 # test stub). default-features=false keeps TLS stacks out - the endpoint is
 # loopback-only ws://, so `connect` is the whole surface we need.
@@ -114,7 +111,7 @@ dirs = "6"
 # (mock + subprocess providers: grim/slurp/hyprctl). Detected
 # backends whose feature is off simply don't register - tools then answer
 # ProviderUnavailable honestly.
-default = ["wayland", "uinput", "a11y", "pipewire", "vision", "browser", "sentry"]
+default = ["wayland", "a11y", "pipewire", "vision", "browser", "sentry"]
 # Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard
 # input, layer-shell overlay.
 wayland = [
@@ -125,9 +122,6 @@ wayland = [
     "dep:xkbcommon",
     "dep:tempfile",
 ]
-# /dev/uinput evdev fallback input provider (US-layout evdev table -
-# no xkb keymap at this level, so no dep:xkbcommon).
-uinput = ["dep:uinput"]
 # AT-SPI2 UI automation + the D-Bus portal providers (atspi re-exports zbus).
 a11y = ["dep:atspi"]
 # PipeWire stream consumption inside the portal capture path (needs zbus

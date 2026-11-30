@@ -1,7 +1,7 @@
 # Testing Strategy
 
 > **Status:**Implemented - describes the test pyramid as of v1.4.0
-> (Phases 0-5 complete, plus the v1.1.0 wave: X11 provider rungs, OCR cache,
+> (Phases 0-5 complete, plus the v1.1.0 wave: OCR cache,
 > Sentry, additional metrics - and the v1.2.0 wave: clipboard, plugin macros,
 > `screen_record`, sway IPC, per-backend features, history v2, AT-SPI scan
 > cache - and the v1.4.0 reach wave: Wayfire/river/GNOME window providers,
@@ -26,7 +26,6 @@ graph TB
     subgraph "Tier 2 - Session integration (CI job + pre-release)"
         HYPR[Real Hyprland session<br/>verified CachyOS env]
         NESTED[Nested compositor<br/>cage / weston --headless]
-        XVFB["X11 fallback<br/>Xvfb + xdotool"]
     end
 
     subgraph "Tier 3 - Human gate (per release)"
@@ -38,7 +37,6 @@ graph TB
     SEC --> HYPR
     HYPR --> QA
     NESTED --> QA
-    XVFB --> QA
 ```
 
 ## Tier 1 - Hermetic Tests
@@ -79,12 +77,11 @@ fn handler_with(p: Providers) -> UltranixHandler { /* Option<Arc<dyn ..>> DI */ 
   capability-unavailable error (ADR 0004) - not a panic, not a transport error.
 - **Every provider fallback chain**has a selection unit test: stub the probe
   results, assert the chosen implementation order (wlr -> grim/slurp -> portal ->
-  `None`; wlr-input -> uinput -> portal -> `None`; hyprctl -> `None` on Hyprland,
-  `sway-ipc` -> `None` on sway, `wmctrl` on non-Hyprland X11, `kdotool` ->
-  `None` on KDE (gated on the KDE session marker + pinned binary);
-  scrot -> portal on X11 capture;
+  `None`; wlr-input -> portal -> `None`; hyprctl -> `None` on Hyprland,
+  `sway-ipc` -> `None` on sway, `kdotool` -> `None` on KDE (gated on the KDE
+  session marker + pinned binary);
   AT-SPI2 -> `None`; CPU -> OpenVINO -> CUDA -> ROCm -> `None`; layer-shell ->
-  `None` for overlay; wl-clipboard -> xclip/xsel -> `None` for clipboard).
+  `None` for overlay; wl-clipboard -> `None` for clipboard).
 - **Negative-argument tests**per tool: missing required field, wrong type,
   out-of-range coordinates, oversized strings.
 
@@ -111,8 +108,8 @@ review items because they represent public API changes.
 | `uxcp_*` auth | valid key -> 200; wrong/missing/malformed prefix -> 401; constant-time path exercised; disable-env honored and audit-logged |
 | Rate limiter | 10 req/s bucket: 11th request in-window -> 429; refill timing; per-client isolation; `/metrics`+health exempt |
 | Sanitization | shell metacharacters (`;`, `|`, `` ` ``, `$()`, null bytes) stripped/rejected; length caps enforced |
-| Command whitelist | each of the 6 binaries allowed via pinned absolute paths: `grim`, `slurp`, `scrot`, `hyprctl`, `xdotool`, `wmctrl`; `sh`, `bash`, `curl`, `busctl`, `gdbus`, and path-prefixed variants (`/bin/hyprctl` must resolve to the pinned absolute path, not merely the same basename) rejected |
-| Arg constraints | exec-capable subcommands denied: `hyprctl dispatch exec`/`exec-once` rejected even though `hyprctl` is whitelisted; `xdotool`/`wmctrl` accepted only when the session resolved to the X11 chain; arg-injected escapes (`--help; rm`) rejected |
+| Command whitelist | each of the 3 binaries allowed via pinned absolute paths: `grim`, `slurp`, `hyprctl`; `sh`, `bash`, `curl`, `busctl`, `gdbus`, and path-prefixed variants (`/bin/hyprctl` must resolve to the pinned absolute path, not merely the same basename) rejected |
+| Arg constraints | exec-capable subcommands denied: `hyprctl dispatch exec`/`exec-once` rejected even though `hyprctl` is whitelisted; arg-injected escapes (`--help; rm`) rejected |
 | Path whitelist | `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**` accepted post-canonicalization; `$HOME` outside `~/.ultranix-mcp/` rejected; `..` traversal, symlink escapes, `/etc/passwd` rejected |
 | TOCTOU capture-write | screenshot/capture file outputs canonicalize-then-compare and open with `O_NOFOLLOW`; a symlink (or swapped directory component) planted between validation and the write is rejected - no write follows the race |
 | Consent gate | `system_command`, `clear_action_history`, `replay_action`, `window_control close`, `clipboard_set`, `clipboard_clear` without consent -> `-32015 ConsentRequired` + challenge token; retry with `consent_token` succeeds; expired/forged token rejected; `--allow-destructive` bypass honored and audit-logged |
@@ -122,7 +119,6 @@ review items because they represent public API changes.
 | AT-SPI scan cache (v1.2.0) | 300 ms TTL reuse - two queries in-window issue one tree scan; expiry re-scans; `path:` queries bypass the cache |
 | Consent-token binding | tokens are CSPRNG-generated, single-use, 60 s TTL, bound to `key_id`/session + tool + `args_hash`; a token issued under key A is **rejected when presented under key B**(cross-key binding); a token for tool X does not authorise tool Y or different args |
 | Replay re-challenge | re-submitting a previously consented gated call (or a recorded `replay_action` step) triggers a **fresh**`-32015` challenge - a spent token never re-authorizes, and the new challenge carries a new `consent_token` |
-| udev rule contents | packaged `packaging/99-ultranix-mcp-uinput.rules` asserted verbatim: `SUBSYSTEM=="uinput", MODE="0660", GROUP="ultranix-input", OPTIONS+="static_node=uinput"` - dedicated group, never `input`; `uaccess` variant documented as a complement |
 | History crypto | AES-256-GCM round-trip; tampered ciphertext rejected; `history.json` not readable as plaintext |
 | Audit | every call emits exactly one JSONL line with tool, `key_id`, `args_hash` (never raw args), outcome, duration; `prev_hash` chain verification detects a broken or reordered link | ### 1.4 Fuzzing - schema parsing
 
@@ -166,18 +162,7 @@ For CI where a full seat is unavailable:
 - Enables **parallel, hermetic**GUI integration runs - no DISPLAY contention,
   torn down per job.
 
-### 2.3 X11 fallback testing (X11 provider rungs shipped at v1.1.0)
-
-- `Xvfb :99` + `fluxbox`-style minimal WM; provider chain must resolve
-  `scrot`/`xdotool`/`wmctrl` implementations.
-- Assertions: `screenshot` returns a valid frame via `scrot`, `mouse_click`
-  dispatches via `xdotool`, `get_windows` lists via `wmctrl`.
-- Also validates that wlroots/portal probes correctly *decline* in an X11
-  environment (no false-positive backend selection).
-- With `xclip`/`xsel` installed: `clipboard_set`->`clipboard_get`->
-  `clipboard_clear` round-trip on X11 (consent-gated writes).
-
-### 2.4 v1.2.0 paths - hermetic today, live sessions pending
+### 2.3 v1.2.0 paths - hermetic today, live sessions pending
 
 The v1.2.0 providers are covered hermetically (Tier 1): clipboard tools
 via mock `ClipboardProvider` + fake helper binaries, `SwayWindow` via a
@@ -203,11 +188,11 @@ a wl-clipboard-equipped Wayland seat).
 | fuzz smoke | `cargo fuzz run tool_args -- -max_total_time=60` | blocking (nightly: 15min) |
 | integration - Hyprland | Tier 2.1 on a real-session runner (self-hosted CachyOS/Hyprland box) | release-blocking |
 | integration - nested | `cage`/`weston --headless` job | blocking where seatd available |
-| integration - X11 | `Xvfb` job | release-blocking once scheduled (X11 rungs shipped at v1.1.0) | **Miri consideration:**`cargo miri test` runs on the pure-logic subset
+**Miri consideration:**`cargo miri test` runs on the pure-logic subset
 (sanitization, whitelist matching, history codec, cache TTL logic) - providers
 perform FFI/ioctls Miri cannot model, so the Miri job is scoped to a
 `miri`-whitelisted module set, not `--workspace`. UB-detection value is real
-(unsafe boundaries live at the Wayland/evdev edge); full-workspace Miri is
+(unsafe boundaries live at the Wayland FFI edge); full-workspace Miri is
 explicitly out of scope.
 
 **Coverage target: ≥90% line coverage on `src/`.**Rationale: the provider-mock
@@ -228,8 +213,7 @@ Executed on the verified environment before tagging:
 - [ ] `history.json` encrypted at rest (not greppable); `replay_action` reproduces a recorded `mouse_click`
 - [ ] `get_action_history` -> `clear_action_history` -> history empty; gauge `ultranix_mcp_action_history_size` = 0
 - [ ] Kill AT-SPI2 bus -> `/readyz` reports provider `None`; `get_ui_tree` returns structured capability error; restore -> next boot resolves again
-- [ ] Non-Hyprland Wayland session (GNOME/KDE): portal/uinput chain resolves; documented degraded tools behave per spec
-- [ ] X11 session (or Xvfb): scrot/xdotool/wmctrl chain works end-to-end
+- [ ] Non-Hyprland Wayland session (GNOME/KDE): portal chain resolves; documented degraded tools behave per spec
 - [ ] Model cache: `find_icon` downloads once to `~/.ultranix-mcp/models/`; second boot reuses; digest mismatch re-fetches
 - [ ] Prometheus: all 10 shipped metrics present, correct types/labels; with `ULTRANIX_MCP_SENTRY_DSN` set, a forced error is captured by Sentry (a malformed DSN warns and disables)
 - [ ] `--category=vision` serves exactly the 14 vision tools; `--category` omitted serves all 40
@@ -244,4 +228,4 @@ Executed on the verified environment before tagging:
 | 2 - AT-SPI2 | UI-tree/focus/find integration; `None`-degradation drill |
 | 3 - vision + CDP | OCR/icon goldens, `web_query` on :9222; OCR cache-TTL tests (shipped at v1.1.0) |
 | 4 - enterprise | full security table, metrics/health assertions, crypto round-trip |
-| 5 - portability | non-Hyprland Wayland run, packaging smoke test; Xvfb job covers the v1.1.0 X11 rungs |
+| 5 - portability | non-Hyprland Wayland run, packaging smoke test |

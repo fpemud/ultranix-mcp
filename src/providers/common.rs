@@ -5,24 +5,24 @@
 //!
 //! - **`hyprctl` degraded-read helpers**(`parse_cursorpos`,
 //!   [`hyprctl_cursorpos`], [`hyprctl_monitors`], [`hyprctl_screen_size`]):
-//!   backends without their own read channel (uinput, portal, grim) reuse
+//!   backends without their own read channel (portal, grim) reuse
 //!   Hyprland's IPC for cursor position / monitor inventory. The binary is
 //!   always the canonicalized path pinned by
 //!   [`crate::security::whitelist`] at construction and spawned under the
 //!   scrubbed env + timeouts of [`crate::security::spawn`].
 //! - **evdev key/button table**([`key_binding`], [`char_binding`],
 //!   [`button_code`], [`detents`], ...): the fixed US-layout code table
-//!   shared by `uinput_input` and `portal_input` - both rungs are
-//!   display-protocol agnostic with no keymap channel, so names and
-//!   characters resolve to raw evdev codes.
+//!   used by `portal_input` - the portal rung is display-protocol
+//!   agnostic with no keymap channel, so names and characters resolve to
+//!   raw evdev codes.
 //!
 //! Also shared: [`OutputInfo`] (the `wl_output` geometry record used by
 //! the two in-process Wayland backends) and the `ULTRANIX_SCREEN_*`
 //! screen-size parsers ([`parse_screen_size`], [`screen_size_from_env`],
 //! [`parse_monitors_extent`]).
 
-// Every consumer of this module is feature-gated (`wayland`, `uinput`,
-// `a11y`, `vision`), so under `--no-default-features` nothing uses it -
+// Every consumer of this module is feature-gated (`wayland`, `a11y`,
+// `vision`), so under `--no-default-features` nothing uses it -
 // dead-code warnings there are feature-shape artifacts, not real drift.
 #![allow(dead_code)]
 
@@ -168,7 +168,7 @@ pub(crate) struct OutputInfo {
 
 // ---------------------------------------------------------------------------
 // evdev key/button table (fixed US layout - no keymap channel exists on
-// the uinput / portal rungs; wlr_input resolves keysyms instead)
+// the portal rung; wlr_input resolves keysyms instead)
 // ---------------------------------------------------------------------------
 
 /// `KEY_LEFTSHIFT`, held around shifted [`KeyBinding`]s.

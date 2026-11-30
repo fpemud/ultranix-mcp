@@ -19,8 +19,8 @@ ultranix-mcp is the Linux sibling of two existing desktop-automation MCP servers
 The Linux sibling must choose a language/runtime and an MCP SDK. Constraints:
 
 - Desktop automation is latency-sensitive (click dispatch <10ms, screenshot <50ms)
-  and interface-heavy at the syscall boundary (Wayland protocols, evdev ioctls,
-  D-Bus, Unix sockets).
+  and interface-heavy at the syscall boundary (Wayland protocols, D-Bus,
+  Unix sockets).
 - The server must run as a per-user systemd service with a small resident footprint.
 - Hermetic unit tests require trait-based mocking - ultrawin's `server.rs` test
   module (MockCapture/MockUIA/MockInput/MockVision/MockBrowser) demonstrated the
@@ -33,8 +33,8 @@ The Linux sibling must choose a language/runtime and an MCP SDK. Constraints:
 Alternatives considered:
 
 1. **TypeScript/Bun + FastMCP (ultramac parity)**- maximal doc/tool parity, but
-   adds a second runtime to a Wayland/evdev/ioctl codebase where every
-   dependency (screencopy, uinput, zbus, ort) already has mature Rust crates.
+   adds a second runtime to a Wayland/ioctl codebase where every
+   dependency (screencopy, portal, zbus, ort) already has mature Rust crates.
 2. **Rust + mcp-sdk-rs (ultrawin parity)**- proven in-family, but requires
    maintaining a bespoke transport and tracks the spec less closely than the
    official SDK.
@@ -62,7 +62,7 @@ Alternatives considered:
 - `Option<Arc<dyn Trait>>` DI carries over directly: mock providers give ≥90%
   coverage without a display server; missing backends degrade to `None`.
 - Full access to the Linux-native crate ecosystem: `wayland-client`,
-  `wayland-protocols-wlr`, `zbus`, `atspi`, `evdev`, `ort`, `tokio-tungstenite`.
+  `wayland-protocols-wlr`, `zbus`, `atspi`, `ort`, `tokio-tungstenite`.
 
 **Negative / accepted trade-offs:**
 

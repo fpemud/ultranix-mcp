@@ -53,7 +53,7 @@ third-party SDKs phoning home - unless you turn one on.
 
 - **Screenshots are the crown jewels.**Frame data is processed in memory and
   returned directly to the requesting client. A file under `/tmp` is only
-  created when an external whitelisted tool (e.g. `grim`, `scrot`) requires a
+  created when an external whitelisted tool (e.g. `grim`) requires a
   path argument - it is then created via `mktemp` with mode `0600` inside the
   path whitelist and removed after the call completes.
 - **Action history is encrypted**, not just permissioned. AES-256-GCM protects

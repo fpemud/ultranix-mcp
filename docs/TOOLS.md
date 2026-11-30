@@ -74,14 +74,14 @@ canonical normative fallback-chain table lives in
 
 | Provider | Responsibility | Primary mechanism | Fallback chain |
 | --- | --- | --- | --- |
-| `CaptureProvider` | Screenshots, pixel reads | `wlr-screencopy` | `grim`/`slurp` -> XDG Desktop Portal `org.freedesktop.portal.Screenshot`; where a backend advertises `RemoteDesktop` but not `Screenshot`, frames come from an ephemeral RemoteDesktop session's PipeWire stream. On X11 sessions the chain is `scrot` (`X11Capture`, backend name `"scrot"`) -> portal |
+| `CaptureProvider` | Screenshots, pixel reads | `wlr-screencopy` | `grim`/`slurp` -> XDG Desktop Portal `org.freedesktop.portal.Screenshot`; where a backend advertises `RemoteDesktop` but not `Screenshot`, frames come from an ephemeral RemoteDesktop session's PipeWire stream |
 | `OverlayProvider` | Highlight overlays | `wlr-layer-shell` (`zwlr_layer_shell_v1`, `overlay` layer) | - (returns `ProviderUnavailable` when the compositor lacks layer-shell) |
-| `InputProvider` | Pointer and keyboard injection | `wlr-virtual-pointer` + `virtual-keyboard` (zwlr_virtual_pointer_manager_v1 / virtual-keyboard-unstable-v1) | `/dev/uinput` -> XDG Portal `RemoteDesktop`. On X11 sessions `xdotool` (`X11Input`, backend name `"xdotool"`) is tried first, then uinput -> portal |
+| `InputProvider` | Pointer and keyboard injection | `wlr-virtual-pointer` + `virtual-keyboard` (zwlr_virtual_pointer_manager_v1 / virtual-keyboard-unstable-v1) | XDG Portal `RemoteDesktop` |
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
-| `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (Wayland and X11 - it drives KWin on both); `wmctrl` + `xdotool`/`xprop` (`X11Window`, backend name `"wmctrl"`) on other X11 sessions - and as the GNOME-X11/KDE-X11 fallback rung behind `gnome-shell`/`kdotool`; `None` elsewhere |
+| `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
 | `BrowserProvider` | DOM queries | Chrome DevTools Protocol at `127.0.0.1:9222` | - (requires the browser launched with `--remote-debugging-port=9222`) |
-| `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (`wl-clipboard`, backend name `"wl-clipboard"`) on Wayland | `xclip` (+ `xsel` for clear; backend name `"xclip"`) on X11 and as the XWayland rung on Wayland |
+| `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (`wl-clipboard`, backend name `"wl-clipboard"`) on Wayland | - |
 | Server core | Timing, session state, history, metrics, plugin macros | tokio timers, `~/.ultranix-mcp/` stores | - | ---
 
 ## Tool Summary
@@ -244,7 +244,7 @@ at the exact keystroke.
 
 ### Capture Output Writes
 
-Capture tools and capture-adjacent whitelist binaries (`grim`, `scrot`)
+Capture tools and capture-adjacent whitelist binaries (`grim`, `slurp`)
 never write to a caller-chosen path directly. The server creates a
 **fresh `mktemp`-style directory**(mode `0700`) per capture under
 `~/.ultranix-mcp/captures/` (preferred) - falling back to `/tmp` (also
@@ -372,7 +372,7 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 | `-32603` | `InternalError` | Unclassified server fault | panic-free unexpected failure |
 | `-32001` | `Unauthorized` | Missing/invalid API key | no `X-API-Key`, bad `uxcp_*` key |
 | `-32002` | `Forbidden` | Authenticated but not permitted | reserved - category filtering surfaces as `-32601` + `kind:"CategoryDisabled"` |
-| `-32003` | `CommandNotWhitelisted` **or**`ArgConstraintViolation` | Whitelist violation - `data.kind` discriminates: `CommandNotWhitelisted` = binary outside the allowed command set; `ArgConstraintViolation` = allowed binary invoked with a denied subcommand/argument | `system_command` outside `{grim, slurp, hyprctl, scrot, xdotool, wmctrl}`; `hyprctl dispatch exec ...`/`exec-once ...`; `xdotool`/`wmctrl` on a Wayland session |
+| `-32003` | `CommandNotWhitelisted` **or**`ArgConstraintViolation` | Whitelist violation - `data.kind` discriminates: `CommandNotWhitelisted` = binary outside the allowed command set; `ArgConstraintViolation` = allowed binary invoked with a denied subcommand/argument | `system_command` outside `{grim, slurp, hyprctl}`; `hyprctl dispatch exec ...`/`exec-once ...` |
 | `-32004` | `PathNotWhitelisted` | Path outside allowed roots | path arg resolving outside `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**` |
 | `-32005` | `RateLimitExceeded` | Token bucket empty | >10 req/s |
 | `-32006` | `SanitizationRejected` | Argument failed input sanitization | shell metacharacters, oversized strings (>64 KiB), control bytes |
@@ -404,8 +404,7 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 ## Mouse Tools
 
 All mouse tools are implemented by `InputProvider`
-(wlr-virtual-pointer -> uinput -> portal RemoteDesktop; `xdotool` first on
-X11 sessions) and shipped in **Phase 1**.
+(wlr-virtual-pointer -> portal RemoteDesktop) and shipped in **Phase 1**.
 Coordinates are logical layout-space integers (see
 [Coordinate System](#coordinate-system)).
 
@@ -513,9 +512,8 @@ Reading the pointer position is a **compositor query, not an input
 injection**: on Hyprland the position is read over compositor IPC
 (`hyprctl cursorpos`, served from the same
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/` socket used by
-`WindowProvider`); on X11 sessions `xdotool getmouselocation --shell`
-supplies the read channel. Backends that expose no pointer-position read
-channel (uinput, portal RemoteDesktop) cannot service this tool.
+`WindowProvider`). Backends that expose no pointer-position read channel
+(portal RemoteDesktop) cannot service this tool.
 
 **inputSchema**
 
@@ -628,7 +626,7 @@ session; releasing an unpressed button is a no-op success.
 
 ## Keyboard Tools
 
-Both tools use `InputProvider` (virtual-keyboard -> uinput -> portal
+Both tools use `InputProvider` (virtual-keyboard -> portal
 RemoteDesktop), Phase 1, and honour [Focus Safety](#focus-safety).
 
 Key names follow **XKB keysym**spelling, case-insensitive: letters (`"a"`...),
@@ -641,7 +639,7 @@ function keys `F1`-`F24`, and common symbols (`minus`, `equal`, `comma`, ...).
 Type a literal UTF-8 string into the focused element, with optional
 inter-key delay. Newlines (`\n`) produce `Return` presses; characters with no
 direct keysym are injected via the virtual keyboard's Unicode code-point path
-on the wlr backend; on the uinput backend non-ASCII input is rejected
+on the wlr backend; on the portal backend non-ASCII input is rejected
 with `isError` (no Unicode fallback).
 
 **inputSchema**
@@ -870,7 +868,7 @@ anchored to the output containing the rect's centre.
 
 **Errors**: `InvalidParams`, `ProviderUnavailable` (the `OverlayProvider`
 slot is `None` - compositor lacks `zwlr_layer_shell_v1`, the session is
-X11, or it is headless; `-32010` carries `data.provider = "OverlayProvider"`;
+or it is headless; `-32010` carries `data.provider = "OverlayProvider"`;
 a no-op success is NOT returned, the call fails loudly).
 
 ### `color_at`
@@ -1258,7 +1256,7 @@ capture - for a caller-driven live feed see
 
 Shipped at v1.2.0. Works on any backend that can capture frames -
 wlr-screencopy and grim on wlroots sessions, the portal capture path on
-KDE/GNOME, `scrot` on X11 - and returns `-32010 ProviderUnavailable`
+KDE/GNOME - and returns `-32010 ProviderUnavailable`
 where no `CaptureProvider` resolved.
 
 **inputSchema**
@@ -1452,7 +1450,7 @@ Behaviour contract:
   changed frames**: `frames_written`/`seq` advance on real damage, an
   idle desktop produces no disk churn, and `fps` acts as a write-rate
   ceiling rather than a timer. Backends without a session mode (grim,
-  X11, Screenshot-portal-only) keep the per-tick polling loop verbatim;
+  Screenshot-portal-only) keep the per-tick polling loop verbatim;
   the first frame still lands as soon as the backend produces one. On
   RemoteDesktop portals the session open raises **one** `Start` consent
   dialog per `start` - nothing is persisted, so the next `start`
@@ -1658,15 +1656,8 @@ Execution rules:
 | `grim` | `grim`, `grim -o <output>`, `grim -g <geometry>` - no caller `[file]` argument; the server supplies a path inside a fresh `0700` mktemp dir under `~/.ultranix-mcp/captures/` and returns the image content directly | any caller-chosen path or other flag |
 | `slurp` | `slurp [-f <format>] [-d] [-b <color>] [-c <color>]` - fixed flag set, no path arguments | everything else |
 | `hyprctl` | `hyprctl [-j] clients`, `activewindow`, `monitors`, `workspaces`; `hyprctl [-j] dispatch focuswindow|movewindow|resizewindow|workspace|movetoworkspace <args>` - `-j` (JSON output) is a sanctioned global flag | `dispatch exec`, `dispatch exec-once`, `keyword`, `setprop`, `reload`, and every other flag, dispatcher, or subcommand |
-| `scrot` | `scrot [-s] [-d <sec>]` - no caller `[file]` argument; same server-supplied captures-dir path as `grim` | any caller-chosen path or other flag |
-| `xdotool` | X11/XWayland fallback sessions only - accepted when the session probe resolved an X11 backend (the `X11Input`/`X11Window` rungs); args pass through under sanitization | rejected with `ArgConstraintViolation` on native Wayland sessions |
-| `wmctrl` | X11/XWayland fallback sessions only (same rule as `xdotool`) | rejected on native Wayland sessions | `xrandr` and `xprop` are pinned at startup alongside the command set but are
-**provider-internal only**- they have no per-binary validation arm, so
-`system_command` cannot invoke them (`CommandNotWhitelisted`). They exist to
-give the X11 providers display geometry (`xrandr`) and `_NET_WM_STATE`
-reads (`xprop`). The same pin-only posture covers `wl-copy`, `wl-paste`,
-`xclip`, `xsel`, `kdotool` (v1.2.0 clipboard + KDE window rungs) and
-`riverctl` (v1.4.0 river window rung).
+The pin-only posture covers `wl-copy`, `wl-paste`, `kdotool` (v1.2.0
+clipboard + KDE window rungs) and `riverctl` (v1.4.0 river window rung).
 
 `busctl` and `gdbus` are **not**in the command set: D-Bus interactions
 (portals, AT-SPI2) are performed in-process via `zbus`/`atspi`, never
@@ -1680,7 +1671,7 @@ through a shell-out.
   "properties": {
     "command": {
       "type": "string",
-      "enum": ["grim", "slurp", "hyprctl", "scrot", "xdotool", "wmctrl"],
+      "enum": ["grim", "slurp", "hyprctl"],
       "description": "Allowed binary to execute (resolved to a pinned absolute path at startup)"
     },
     "args": {
@@ -1711,7 +1702,7 @@ protocol error. Commands time out at 15 s (`{"timed_out": true}`).
 | `command` outside the enum | `-32602 InvalidParams` |
 | No `consent_token` supplied (or token expired/spent/mismatched) | `-32015 ConsentRequired` - `data.consent_token` carries the challenge |
 | Binary absent from `PATH` at startup pin time | `-32003 CommandNotWhitelisted` (treated as unavailable) |
-| Allowed binary invoked with a denied subcommand/flag (e.g. `hyprctl dispatch exec`, `xdotool` on Wayland) | `-32003 ArgConstraintViolation` |
+| Allowed binary invoked with a denied subcommand/flag (e.g. `hyprctl dispatch exec`) | `-32003 ArgConstraintViolation` |
 | Path argument outside the path whitelist | `-32004 PathNotWhitelisted` |
 | Metacharacters (`;`, `|`, `&`, `` ` ``, `$()`, NUL) in args | `-32006 SanitizationRejected` | **Example**
 
@@ -1784,8 +1775,8 @@ fallback rung behind every compositor-specific provider and the sole rung
 on unknown wlroots sessions, `kdotool`
 on KDE, `gnome-shell` on GNOME (**requires the "Window Calls" Shell
 extension**- `org.gnome.Shell.Extensions.Windows`; without it the rung
-drops out and GNOME reports `ProviderUnavailable`), `wmctrl` + `xdotool`
-on other X11 sessions; history/metrics tools are server core, Phase 4.
+drops out and GNOME reports `ProviderUnavailable`); history/metrics tools
+are server core, Phase 4.
 
 ### `window_control`
 
@@ -1805,7 +1796,7 @@ backend (hyprctl dispatchers on Hyprland; the per-session rungs listed in
     },
     "window": {
       "type": "string",
-      "description": "Backend window id (Hyprland \"0x...\" address, sway con_id, Wayfire view id, wlr-toplevel-N, GNOME window id, X11 window id) or unique title/class substring; omit for the active/focused window. On river \"focused\" - or an omitted selector - addresses the focused view directly, and wlr-toplevel-N ids address enumerated windows when the compositor advertises foreign-toplevel"
+      "description": "Backend window id (Hyprland \"0x...\" address, sway con_id, Wayfire view id, wlr-toplevel-N, GNOME window id) or unique title/class substring; omit for the active/focused window. On river \"focused\" - or an omitted selector - addresses the focused view directly, and wlr-toplevel-N ids address enumerated windows when the compositor advertises foreign-toplevel"
     },
     "x": { "type": "integer", "description": "Target x (move only)" },
     "y": { "type": "integer", "description": "Target y (move only)" },
@@ -2213,11 +2204,10 @@ diagnostics, not to flush state. Shipped at v1.2.0.
 
 Clipboard tools read and write the desktop clipboard through
 `ClipboardProvider` (shipped at v1.2.0). The backend ladder is
-`wl-copy`/`wl-paste` (the `wl-clipboard` package) on Wayland sessions -
-with `xclip` (+ `xsel` for `clear`) as the XWayland rung behind it - and
-`xclip`/`xsel` on X11 sessions. Helpers are spawned through the pinned,
-env-scrubbed whitelist path (`wl-copy`, `wl-paste`, `xclip`, `xsel` are
-provider-internal pins - `system_command` cannot invoke them); write
+`wl-copy`/`wl-paste` (the `wl-clipboard` package) on Wayland sessions.
+Helpers are spawned through the pinned, env-scrubbed whitelist path
+(`wl-copy`, `wl-paste` are provider-internal pins - `system_command`
+cannot invoke them); write
 payloads are fed over **stdin, never argv**, so copied secrets cannot leak
 through the process list.
 
@@ -2242,7 +2232,7 @@ currently offers.
   "properties": {
     "mime": {
       "type": "string", "default": "text/plain", "minLength": 1, "maxLength": 256,
-      "description": "MIME type to read - \"text/plain\" (default), another text/* type or X11 text atom (UTF8_STRING, STRING, TEXT, COMPOUND_TEXT), or \"list\" to enumerate offered types"
+      "description": "MIME type to read - \"text/plain\" (default), another text/* type, or \"list\" to enumerate offered types"
     }
   },
   "additionalProperties": false
@@ -2316,12 +2306,9 @@ report empty). Destructive and consent-gated like `clipboard_set`.
 
 **Returns**: `text` - `"Clipboard cleared"`.
 
-**Errors**: `ConsentRequired`, `ProviderUnavailable`. On the X11 rung
-the real clear primitive is `xsel --clipboard --clear`; when `xsel` was
-absent at pin time the call falls back to an `xclip -i` empty write and
-still succeeds - `xclip` cannot disown a selection, so the fallback
-leaves an empty-string owner and subsequent reads report an empty
-clipboard.
+**Errors**: `ConsentRequired`, `ProviderUnavailable`. The Wayland clear
+primitive is `wl-copy --clear`; when the helper was absent at pin time the
+tool reports `ProviderUnavailable`.
 
 ---
 
@@ -2485,8 +2472,8 @@ bypass:
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision + CDP | ONNX models, browser bridge | `find_text_on_screen`, `find_icon`, `web_query` |
 | 4 - Enterprise | HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), rate limiting, AES-256-GCM history, replay, metrics; opt-in Sentry via `ULTRANIX_MCP_SENTRY_DSN` (wired at v1.1.0) | `metrics`, `get_action_history`, `replay_action`, `clear_action_history` |
-| 5 - Portability | Non-Hyprland backends (KDE/GNOME via portal+uinput; X11 via `scrot`/`xdotool`/`wmctrl` - shipped at v1.1.0; portal RemoteDesktop->PipeWire capture - v1.1.0) | no new tools - widens where existing ones work |
-| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard/xclip), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; KDE/GNOME portal routing; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
+| 5 - Portability | Non-Hyprland backends (KDE/GNOME via portal; portal RemoteDesktop->PipeWire capture - v1.1.0) | no new tools - widens where existing ones work |
+| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; KDE/GNOME portal routing; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
 | 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; live rolling-window capture; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | `screen_stream`; plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
 | 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); `screen_stream` damage-driven capture sessions (ext-image-copy-capture / `copy_with_damage` / held portal PipeWire) + `latest` long-poll + `notify`/`window` start params; per-window capture via `ext-foreign-toplevel-image-capture-source` | `screen_stream` gains `since`/`wait_ms`/`notify`/`window` and damage-driven writes; `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
 

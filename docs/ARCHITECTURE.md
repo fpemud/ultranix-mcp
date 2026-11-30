@@ -3,7 +3,7 @@
 > **Status:**Implemented (v1.4.0) - all six phases of the plan in
 > [Implementation Phases](#implementation-phases) have shipped, the
 > v1.1.0 wave landed the layer-shell `OverlayProvider`/`screen_highlight`,
-> the X11-native provider rungs (`scrot`/`xdotool`/`wmctrl`), PipeWire
+> PipeWire
 > stream consumption on the portal RemoteDesktop path, opt-in Sentry
 > reporting, the OCR result cache, and the four additional metrics in §7 -
 > and the v1.2.0 breadth wave added the `ClipboardProvider` + clipboard
@@ -50,7 +50,7 @@ substrate to the official `rmcp` Rust SDK.
 - **Transports:**stdio + streamable-HTTP on `:3010`
 - **Primary target:**Hyprland on Wayland (verified on CachyOS + PipeWire +
   xdg-desktop-portal-hyprland + AT-SPI2), with graceful degradation to generic
-  wlroots, uinput/evdev, XDG Desktop Portal, and X11 fallback paths.
+  wlroots and XDG Desktop Portal paths.
 
 ## System Design
 
@@ -70,7 +70,7 @@ graph TB
         AUTH[uxcp_* API Key Auth<br/>HTTP only - fail-closed]
         RATE[Rate Limiter<br/>10 req/sec token bucket]
         SANITIZE[Input Sanitization]
-        ARGC[Arg-Constrained Exec<br/>grim - slurp - hyprctl* - scrot<br/>xdotool - wmctrl (X11 only)]
+        ARGC[Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
         PATHS[Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
         CONSENT[Consent Gate<br/>destructive tools - -32015<br/>token bound to key_id/session + args_hash]
     end
@@ -102,15 +102,13 @@ graph TB
 
     subgraph "Backend Implementations"
         WLR[wlroots-native<br/>wlr-screencopy - virtual-pointer<br/>virtual-keyboard - layer-shell<br/>foreign-toplevel]
-        UIN[uinput / evdev<br/>udev rule, no compositor dependency]
         PORTAL[XDG Desktop Portal<br/>Screenshot - RemoteDesktop+PipeWire via zbus]
         HYPR[hyprctl IPC<br/>$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock]
         SWAY[sway IPC<br/>$SWAYSOCK - i3-flavoured wire protocol]
-        X11B[X11-native<br/>scrot - xdotool - wmctrl]
         ATSPI[AT-SPI2<br/>atspi crate]
         ORT[ort / ONNX Runtime<br/>CPU -> OpenVINO -> CUDA -> ROCm]
         CDP[Chrome DevTools Protocol<br/>127.0.0.1:9222]
-        WLC[Clipboard helpers<br/>wl-copy/wl-paste - xclip/xsel]
+        WLC[Clipboard helpers<br/>wl-copy/wl-paste]
     end
 
     subgraph "Desktop Environment"
@@ -118,7 +116,6 @@ graph TB
         WAYLAND[Wayland Protocol Layer]
         DBUS[Session D-Bus<br/>AT-SPI2 - Portals]
         PIPEWIRE[PipeWire]
-        X11[XWayland / X11 fallback]
     end
 
     subgraph "Observability"
@@ -158,15 +155,12 @@ graph TB
     CLIP --> PCLIP
     PCAP --> WLR
     PCAP --> PORTAL
-    PCAP --> X11B
     PIN --> WLR
     PIN --> UIN
     PIN --> PORTAL
-    PIN --> X11B
     PUIA --> ATSPI
     PWIN --> HYPR
     PWIN --> SWAY
-    PWIN --> X11B
     PVIS --> ORT
     PBRW --> CDP
     VISION --> POVL
@@ -178,12 +172,9 @@ graph TB
     ATSPI --> DBUS
     HYPR --> COMPOSITOR
     SWAY --> COMPOSITOR
-    X11B --> X11
-    X11 --> COMPOSITOR
     WAYLAND --> COMPOSITOR
     COMPOSITOR --> PIPEWIRE
     WLC --> WAYLAND
-    WLC --> X11
     RMCP --> HEALTH
     RMCP --> METRICS
     RMCP --> AUDIT
@@ -248,20 +239,15 @@ graph LR
 - **Input sanitization**- shell-metacharacter stripping, control-character removal,
   length caps on all string arguments before they reach a tool handler.
 - **Arg-constrained exec**- `system_command` may only invoke
-  `grim`, `slurp`, `hyprctl`, `scrot`, `xdotool`, `wmctrl`, each restricted to
+  `grim`, `slurp`, `hyprctl`, each restricted to
   a per-binary set of sanctioned subcommands/flags (e.g. `hyprctl` is limited
   to `clients`, `activewindow`, `monitors`, `workspaces`, and
   `dispatch focuswindow|movewindow|resizewindow|workspace|movetoworkspace`;
-  `dispatch exec`/`exec-once` are denied). `xdotool`/`wmctrl` are registered
-  on X11-fallback sessions only. `xrandr`/`xprop` sit in the startup pin set
-  as provider-internal helpers (X11 geometry / `_NET_WM_STATE` reads) but
-  have **no**`validate_command` arm - `system_command` cannot invoke them.
-  v1.2.0 added `wl-copy`, `wl-paste`, `xclip`, `xsel`, and `kdotool` to the
-  same provider-internal pin set (clipboard providers + the shipped
-  `KdotoolWindow` KDE rung) - likewise unreachable through `system_command`.
-  v1.4.0 added `riverctl` to the same pin-only set for the river window
-  rung - pinned and spawned by `RiverWindow`, but with no
-  `validate_command` arm.
+  `dispatch exec`/`exec-once` are denied). `wl-copy`, `wl-paste`, `kdotool`,
+  and `riverctl` sit in the startup pin set as provider-internal helpers
+  (clipboard providers + the shipped `KdotoolWindow` KDE rung + the river
+  window rung) but have **no**`validate_command` arm - `system_command`
+  cannot invoke them.
   Binaries are pinned to absolute paths
   resolved once at startup. `busctl`/`gdbus` are not permitted - D-Bus work
   is in-process via `zbus`.
@@ -321,14 +307,14 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 
 | Trait | Responsibility | Implementations (priority order - summary; the canonical fallback-chain table is in §5) |
 | ----- | -------------- | -------------------------------- |
-| `CaptureProvider` | Frame capture, region capture, output geometry, bounded frame sequences (`screen_record`) | `WlrCapture` -> `GrimCapture` -> `PortalCapture`; `X11Capture` (`scrot` + `xdotool`/`xrandr` geometry) on X11 sessions |
-| `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `UinputInput` -> `PortalInput`; `X11Input` (`xdotool`) first on X11 sessions |
+| `CaptureProvider` | Frame capture, region capture, output geometry, bounded frame sequences (`screen_record`) | `WlrCapture` -> `GrimCapture` -> `PortalCapture` |
+| `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `PortalInput` |
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
-| `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `X11Window` (`wmctrl` + `xdotool` + `xprop`) on non-Hyprland X11; `KdotoolWindow` (`kdotool`, KDE - Wayland and X11) |
+| `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
 | `VisionProvider` | OCR (`recognize_text`), zero-shot icon finding (`locate_icon`) | `OnnxVision` (ort: CPU EP; OpenVINO/CUDA/ROCm behind `vision-openvino`/`vision-cuda`/`vision-rocm` cargo features) |
 | `BrowserProvider` | DOM query/eval over CDP | `CdpBrowser` @ `127.0.0.1:9222` |
-| `OverlayProvider` | Translucent highlight overlay (`screen_highlight`) | `Overlay` (`zwlr_layer_shell_v1`, Wayland-only) -> `None` on X11/headless |
-| `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-copy`/`wl-paste`, Wayland) -> `XclipClipboard` (`xclip`/`xsel`, X11 + XWayland rung) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`
+| `OverlayProvider` | Translucent highlight overlay (`screen_highlight`) | `Overlay` (`zwlr_layer_shell_v1`, Wayland-only) -> `None` on headless |
+| `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-copy`/`wl-paste`, Wayland) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`
 probes each backend, wraps successes in `Some(Arc::new(..) as Arc<dyn Trait>)`,
 logs failures, and passes `None` through - so the server boots on *any* Linux
 session and degrades per-capability rather than failing to start. All traits are
@@ -343,7 +329,7 @@ by environment probing - `XDG_CURRENT_DESKTOP` plus compositor-specific variable
 - and protocol-availability checks on the live Wayland connection.
 `SessionKind` resolves to `Hyprland`, `Sway`, `Wayfire`, `River`, `Kde`,
 `Gnome`, or `Other` (signature-first detection), and `SessionType` to
-`Wayland`, `X11`, or `Headless` (tty/ssh/container - no display vars; all
+`Wayland`, or `Headless` (tty/ssh/container - no display vars; all
 provider ladders resolve to `None`, fail-closed - see
 [HEADLESS.md](HEADLESS.md)); the wlroots family
 (Hyprland/sway/Wayfire/river) shares the `wlr-*` rungs, while KDE and GNOME
@@ -356,23 +342,17 @@ flowchart TD
     START[Startup probe] --> ENV{Read env:<br/>XDG_CURRENT_DESKTOP<br/>HYPRLAND_INSTANCE_SIGNATURE<br/>SWAYSOCK - WAYFIRE_SOCKET<br/>KDE_SESSION_VERSION - XDG_SESSION_TYPE}
     ENV -->|wlroots family<br/>Hyprland/sway/Wayfire/river| WLR{wlroots protocols<br/>available?}
     ENV -->|KDE / GNOME / Other Wayland| PORTAL_Q{Portal backend<br/>responding on D-Bus?}
-    ENV -->|X11 session| X11B[X11 backends<br/>scrot - xdotool - wmctrl]
-    X11B --> CAP_X11[CaptureProvider = X11Capture<br/>scrot -> portal]
-    X11B --> IN_X11[InputProvider = X11Input<br/>xdotool -> uinput -> portal]
-    X11B --> WIN_X11[WindowProvider = X11Window<br/>wmctrl - GNOME/Other X11;<br/>KDE-X11 falls here after kdotool]
     WLR -->|wlr-screencopy| CAP_OK[CaptureProvider = WlrCapture]
     WLR -->|virtual-pointer +<br/>virtual-keyboard| IN_OK[InputProvider = WlrInput]
-    WLR -->|protocol missing| UIN_Q{/dev/uinput<br/>writable?}
-    UIN_Q -->|yes, udev rule present| UIN_OK[InputProvider = UinputInput]
-    UIN_Q -->|no| PORTAL_Q
+    WLR -->|protocol missing| PORTAL_Q
     PORTAL_Q -->|Screenshot iface| CAP_P[CaptureProvider = PortalCapture<br/>Screenshot path]
     PORTAL_Q -->|RemoteDesktop only| CAP_PW[PortalCapture PipeWire path<br/>OpenPipeWireRemote -> pw stream]
     PORTAL_Q -->|RemoteDesktop iface| IN_P[InputProvider = PortalInput]
     PORTAL_Q -->|no response| CAP_X[CaptureProvider = None]
     HYPR_Q{hyprctl socket<br/>exists?} -->|yes| WIN_OK[WindowProvider = HyprctlWindow]
-    HYPR_Q -->|no| WIN_NONE[WindowProvider = None<br/>no wmctrl fallback on Hyprland]
+    HYPR_Q -->|no| WIN_NONE[WindowProvider = None<br/>no window IPC fallback on Hyprland]
     LYRS_Q{zwlr_layer_shell_v1<br/>advertised?} -->|yes| OVL_OK[OverlayProvider = Overlay]
-    LYRS_Q -->|no / X11| OVL_NONE[None - screen_highlight<br/>returns ProviderUnavailable]
+    LYRS_Q -->|no| OVL_NONE[None - screen_highlight<br/>returns ProviderUnavailable]
     ATSPI_Q{AT-SPI2 bus<br/>live?} -->|yes| UIA_OK[UIAutomationProvider = AtspiUi]
     ATSPI_Q -->|no| UIA_NONE[None - vision-only<br/>element finding]
     ENV --> HYPR_Q
@@ -383,14 +363,10 @@ flowchart TD
     CAP_P --> DONE
     CAP_PW --> DONE
     CAP_X --> DONE
-    CAP_X11 --> DONE
     IN_OK --> DONE
-    UIN_OK --> DONE
     IN_P --> DONE
-    IN_X11 --> DONE
     WIN_OK --> DONE
     WIN_NONE --> DONE
-    WIN_X11 --> DONE
     OVL_OK --> DONE
     OVL_NONE --> DONE
     UIA_NONE --> DONE
@@ -403,20 +379,14 @@ than restating it:
 
 | Provider | Chain (as shipped at v1.4.0; `WlrToplevel` rung added after) |
 | -------- | ----- |
-| Capture | Wayland: `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> XDG Portal `Screenshot` (zbus; `RemoteDesktop`+PipeWire stream when only `RemoteDesktop` is advertised and the `pipewire` feature is enabled) -> `None`. X11: `scrot` (`X11Capture`) -> portal -> `None` |
-| Input | Wayland: `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` (no root on Hyprland) -> `/dev/uinput` + evdev -> Portal `RemoteDesktop` -> `None`. X11: `xdotool` (`X11Input`) -> uinput -> portal -> `None` |
-| Window | Hyprland: `hyprctl` IPC socket -> `wlr-toplevel` (`WlrToplevelWindow`, shared wlroots rung) -> `None`. Sway: `sway-ipc` on `$SWAYSOCK` (`SwayWindow`) -> `wlr-toplevel` -> `None`. Wayfire: `wayfire-ipc` on `$WAYFIRE_SOCKET` (`WayfireWindow`, `ipc`/`ipc-rules` plugins) -> `wlr-toplevel` -> `None`. river: `riverctl` (`RiverWindow` composite - enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` delegate to foreign-toplevel internally; `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry) -> `wlr-toplevel` -> `None`. Other Wayland (niri, labwc, ...): `wlr-toplevel` -> `None`. KDE-Wayland: `kdotool` (`KdotoolWindow`, gated on the KDE session marker + pinned binary) -> `None`. KDE-X11: `kdotool` -> `wmctrl` (`X11Window`) -> `None`. GNOME-Wayland: `gnome-shell` (`GnomeShellWindow`, Window Calls extension on session D-Bus - drops out without it) -> `None`. GNOME-X11: `gnome-shell` -> `wmctrl` -> `None`. Other X11: `wmctrl` + `xdotool`/`xprop` (`X11Window`) -> `None` |
+| Capture | Wayland: `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> XDG Portal `Screenshot` (zbus; `RemoteDesktop`+PipeWire stream when only `RemoteDesktop` is advertised and the `pipewire` feature is enabled) -> `None` |
+| Input | Wayland: `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` (no root on Hyprland) -> Portal `RemoteDesktop` -> `None` |
+| Window | Hyprland: `hyprctl` IPC socket -> `wlr-toplevel` (`WlrToplevelWindow`, shared wlroots rung) -> `None`. Sway: `sway-ipc` on `$SWAYSOCK` (`SwayWindow`) -> `wlr-toplevel` -> `None`. Wayfire: `wayfire-ipc` on `$WAYFIRE_SOCKET` (`WayfireWindow`, `ipc`/`ipc-rules` plugins) -> `wlr-toplevel` -> `None`. river: `riverctl` (`RiverWindow` composite - enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` delegate to foreign-toplevel internally; `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry) -> `wlr-toplevel` -> `None`. Other Wayland (niri, labwc, ...): `wlr-toplevel` -> `None`. KDE-Wayland: `kdotool` (`KdotoolWindow`, gated on the KDE session marker + pinned binary) -> `None`. GNOME-Wayland: `gnome-shell` (`GnomeShellWindow`, Window Calls extension on session D-Bus - drops out without it) -> `None` |
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
 | UI Automation | AT-SPI2 via `atspi` crate -> `None` |
 | Vision | `ort` ONNX: CPU EP -> OpenVINO/CUDA/ROCm EPs behind `vision-openvino`/`vision-cuda`/`vision-rocm` features (`ort/load-dynamic` + `ORT_DYLIB_PATH`) -> `None` |
 | Browser | CDP WebSocket `127.0.0.1:9222` -> `None` |
-| Clipboard | Wayland: `wl-copy`/`wl-paste` (`WlClipboard`, needs `WAYLAND_DISPLAY` + pinned helpers) -> `xclip`/`xsel` (`XclipClipboard`, XWayland rung when `DISPLAY` is set) -> `None`. X11: `xclip`/`xsel` -> `None` | **X11-native rungs (shipped at v1.1.0):**`X11Capture` (`scrot` frames,
-`xdotool getmouselocation` pointer position, `xrandr`/`xdotool` geometry),
-`X11Input` (`xdotool`), and `X11Window` (`wmctrl` + `xdotool` + `xprop`)
-resolve under the backend names `"scrot"`, `"xdotool"`, and `"wmctrl"`. The
-`xrandr`/`xprop` helpers were added to the startup pin set but have **no**
-`validate_command` arm - `system_command` cannot invoke them; they are
-provider-internal only. The PipeWire path is also live: when a portal
+| Clipboard | Wayland: `wl-copy`/`wl-paste` (`WlClipboard`, needs `WAYLAND_DISPLAY` + pinned helpers) -> `None` | The PipeWire path is also live: when a portal
 backend advertises `RemoteDesktop` but not `Screenshot`, `PortalCapture`
 opens the granted PipeWire fd (`OpenPipeWireRemote`) and pulls one video
 buffer (BGRx/BGRA/RGBx/RGBA, 5 s bounded grab, session always closed).
@@ -476,21 +446,12 @@ enabled (EGO 4724); without it the rung fails detection and GNOME keeps
 `ProviderUnavailable`. `org.gnome.Shell.Eval` is deliberately unused -
 it is an arbitrary-JS primitive and a security hazard.
 `floating`/`fullscreen` report `None` (not in the `List()` payload).
-Backend name `"gnome-shell"`; GNOME-X11 ladders try it before `wmctrl`.
+Backend name `"gnome-shell"`.
 
 **Clipboard helpers (shipped at v1.2.0):**`WlClipboard` spawns the pinned
 `wl-copy`/`wl-paste` binaries (payload over stdin, never argv; bounded
-execution, scrubbed environment) and `XclipClipboard` does the same with
-`xclip`/`xsel` for X11 and the XWayland rung. Reads are text-first -
-binary MIME payloads never cross the provider boundary.
-
-**uinput fallback:**`UinputInput` requires the documented udev rule
-(`packaging/99-ultranix-mcp-uinput.rules`:
-`SUBSYSTEM=="uinput", MODE="0660", GROUP="ultranix-input", OPTIONS+="static_node=uinput"`,
-with the
-ultranix-mcp service user as the only member of the dedicated
-`ultranix-input` group - never the broad `input` group) - no
-root daemon, no `ydotoold` service.
+execution, scrubbed environment). Reads are text-first - binary MIME
+payloads never cross the provider boundary.
 
 ### 6. Caching & History
 
@@ -625,12 +586,11 @@ sequenceDiagram
     participant RM as rmcp Server
     participant P as Provider registry
     participant PO as Portal (zbus)
-    participant UI as /dev/uinput
 
     RM->>P: InputProvider request
     Note over P: WlrInput = None<br/>(protocols absent)
-    P->>UI: evdev event via uinput
-    UI-->>P: Ok - dispatched
+    P->>PO: org.freedesktop.portal.RemoteDesktop
+    PO-->>P: Ok - dispatched
     P-->>RM: result
     RM->>P: CaptureProvider request
     P->>PO: org.freedesktop.portal.Screenshot
@@ -648,9 +608,8 @@ sequenceDiagram
 | **Wayland protocols**| `wayland-client` + `wayland-protocols-wlr` | wlr-screencopy-unstable-v1, zwlr_virtual_pointer_v1, virtual-keyboard-unstable-v1 |
 | **D-Bus**| `zbus` | XDG Desktop Portal (Screenshot, RemoteDesktop) |
 | **Accessibility**| `atspi` | AT-SPI2 client |
-| **Kernel input**| `evdev` / `uinput` crates | fallback input path |
 | **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
-| **Clipboard helpers**| `wl-copy`/`wl-paste` (wl-clipboard), `xclip`/`xsel` | pinned at startup; stdin payload, scrubbed env, bounded exec |
+| **Clipboard helpers**| `wl-copy`/`wl-paste` (wl-clipboard) | pinned at startup; stdin payload, scrubbed env, bounded exec |
 | **ML inference**| `ort` (ONNX Runtime) | EPs: CPU -> OpenVINO -> CUDA -> ROCm; OCR + OWL-ViT |
 | **Browser bridge**| `tokio-tungstenite` CDP client | `127.0.0.1:9222` |
 | **Crypto**| `aes-gcm` | AES-256-GCM history encryption |
@@ -670,7 +629,7 @@ graph TD
     L0 -->|stdio| L2
     L1 --> L2[Layer 2: Rate Limiting<br/>10 req/s token bucket]
     L2 --> L3[Layer 3: Input Sanitization]
-    L3 --> L4[Layer 4: Arg-Constrained Exec<br/>grim - slurp - hyprctl* - scrot<br/>xdotool - wmctrl - X11 only]
+    L3 --> L4[Layer 4: Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
     L4 --> L5[Layer 5: Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
     L5 --> L6[Layer 6: Consent Gate<br/>destructive tools - -32015 challenge<br/>key_id/session-bound token]
     L6 --> EXEC[Safe Execution<br/>via provider traits]
@@ -765,7 +724,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
 # Deliberately NOT set:
-# PrivateDevices=yes        - would hide /dev/uinput from the evdev fallback.
+# PrivateDevices=yes        - would hide the portal/dev nodes the providers need.
 # MemoryDenyWriteExecute=yes - ONNX Runtime JIT may need W+X.
 # RestrictNamespaces=yes    - portals spawn helper sockets via userns.
 
@@ -788,21 +747,19 @@ WantedBy=graphical-session.target
 graph TB
     subgraph "Container - degraded mode"
         APP[ultranix-mcp]
-        NOTE["No seat: CaptureProvider = portal-or-None<br/>InputProvider = uinput-if-mapped-or-None<br/>WindowProvider = None"]
+        NOTE["No seat: CaptureProvider = portal-or-None<br/>InputProvider = portal-or-None<br/>WindowProvider = None"]
     end
     subgraph "Host bindings required"
         RUNTIME[$XDG_RUNTIME_DIR bind-mount]
         DBUSSOCK[session D-Bus socket]
-        UINPUT[/dev/uinput device]
     end
     RUNTIME --> APP
     DBUSSOCK --> APP
-    UINPUT --> APP
 ```
 
 Container operation is supported for **headless tooling and CI smoke tests only**;
-it requires bind-mounting `$XDG_RUNTIME_DIR` (compositor socket), the session bus,
-and `/dev/uinput`, plus matching UID. Even then, wlroots-native paths are
+it requires bind-mounting `$XDG_RUNTIME_DIR` (compositor socket) and the session
+bus, plus matching UID. Even then, wlroots-native paths are
 unavailable - expect portal/`None` providers and reduced tool coverage. This is a
 documented limitation, not a supported production topology: desktop automation is
 inherently single-seat. Since v1.4.0 the root `Dockerfile` +
@@ -909,7 +866,7 @@ crate::metrics::record_call(tool_name, elapsed, "ok");
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
 | **3 - Vision + CDP**| ort OCR + OWL-ViT, model cache, `CdpBrowser`, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s; `web_query` on :9222 |
 | **4 - Enterprise**| HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), token-bucket rate limiting (10 req/s), AES-256-GCM history, JSONL audit rotation, Prometheus metrics (8 series at ship; 10 since v1.3.0), health endpoints, opt-in Sentry via `ULTRANIX_MCP_SENTRY_DSN` (wired at v1.1.0) | Threat-model table fully enforced; `/metrics` live |
-| **5 - Portability + packaging**| uinput/portal fallback chains (session-agnostic), X11-native rungs (`scrot`/`xdotool`/`wmctrl`, shipped at v1.1.0), PipeWire RemoteDesktop stream consumption (v1.1.0), systemd unit, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland and X11 | ## References
+| **5 - Portability + packaging**| portal fallback chains (session-agnostic), PipeWire RemoteDesktop stream consumption (v1.1.0), systemd unit, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
 
 - [Model Context Protocol spec](https://modelcontextprotocol.io)
 - [rmcp - official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)

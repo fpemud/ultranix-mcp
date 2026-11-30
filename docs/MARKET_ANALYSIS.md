@@ -40,7 +40,7 @@ desktop-automation family.
   cross-compositor capability-probed fallback ladder, a full governance
   surface (auth/audit/encryption/consent), and a tri-OS sibling tool
   contract**- compositor protocols where they exist (Hyprland needs *zero*
-  privilege), portal/uinput fallbacks everywhere else, AT-SPI2 for
+  privilege), portal fallbacks everywhere else, AT-SPI2 for
   deterministic semantic targeting (`invoke_element` ships at v1.0.0), and
   the Ultra\*-family governance surface (audit JSONL, `uxcp_*` auth, rate
   limiting, AES-256-GCM history, Prometheus).
@@ -57,7 +57,7 @@ observability**(Prometheus, SIEM-able logs), **AT-SPI semantic UI**
 
 | Server / approach | Wayland-native | Hyprland IPC | Security layers | Observability | AT-SPI semantic UI | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | --- |
-| **ultranix-mcp**(this) | wlr protocols + portal + uinput | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool` + `wmctrl`, window/workspace control (river is a focused-view-only rung - no list IPC) | auth/bucket-limit/sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | Prometheus + audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 40 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio + HTTP :3010 |
+| **ultranix-mcp**(this) | wlr protocols + portal | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | auth/bucket-limit/sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | Prometheus + audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 40 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio + HTTP :3010 |
 | **ultramac-mcp**(macOS sibling) | n/a | n/a | `umcp_*`, rate limit, sanitize, AES-256-GCM, audit | Prometheus, Winston logs | macOS AX tree + OCR/icon-find | Proves the governance model; TypeScript/Bun |
 | **UltraWin-MCP**(Windows sibling) | n/a | n/a | `uwcp_*` keys, audit, encrypted history | metrics | UIA3 cached tree | Proves the Rust trait-provider architecture ultranix-mcp adopts |
 | **hypruse**(IlyasKhallouki/hypruse) | `zwlr_virtual_pointer` + `wtype` + `grim` | `hyprctl` IPC window ops | none - no auth, audit, rate limit, encryption | | AT-SPI via `busctl`, incl. `click_ui` element actions | **Direct incumbent on the Hyprland wedge**- PyPI-listed; already ships AT-SPI actions and cursor-position workarounds; Hyprland-only, no governance |
@@ -93,8 +93,7 @@ ladder architecture.
    "Linux desktop automation" repos are quietly X11-fossils; their MCP
    wrappers inherit the limitation.
 2. **Fragmentation tax.**Correct Linux coverage needs a *ladder*:
-   wlr protocols -> portal -> uinput -> X11 (scrot/xdotool/wmctrl, shipped at
-   v1.1.0) - plus per-compositor
+   wlr protocols -> portal - plus per-compositor
    IPC. That is
    real engineering (a trait-provider architecture like UltraWin's), not a
    weekend wrapper - which is why the servers that *did* ship
@@ -139,7 +138,7 @@ ladder architecture.
   `riverctl` (river - focused-view-only rung: no list IPC, so
   `get_windows`/`get_active_window` return `isError` results while
   `window_control` drives the focused view), `gnome-shell` (Window Calls
-  extension required), `kdotool` on KDE, and `wmctrl` on X11 -
+  extension required), `kdotool` on KDE -
   portal-routed capture/input still covers KDE/GNOME Wayland. Still do
   not overclaim in launch messaging - non-Hyprland
   paths are implemented + hermetically tested; only Hyprland/wlr has live
@@ -159,7 +158,7 @@ ladder architecture.
 > surface (auth, audit, encryption, consent), and a tri-OS sibling tool
 > contract.**It gives MCP clients real control of a Linux session -
 > compositor-grade input injection and capture on Hyprland with zero
-> privilege, portal/uinput fallbacks on GNOME/KDE, AT-SPI2 semantic
+> privilege, portal fallbacks on GNOME/KDE, AT-SPI2 semantic
 > targeting plus ONNX vision - wrapped in the enterprise governance surface
 > (API keys, rate limiting, sanitization, AES-256-GCM history, JSONL audit,
 > Prometheus) proven by its macOS and Windows siblings. Individual

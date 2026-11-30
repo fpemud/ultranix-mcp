@@ -26,11 +26,8 @@ respectful, inclusive, and constructive.
   `grim`, `slurp`
 - **Optional**:
   - `wl-clipboard` (`wl-copy`/`wl-paste`) - clipboard tools on Wayland
-    (v1.2.0+); `xclip`/`xsel` - clipboard tools on X11/XWayland
+    (v1.2.0+)
   - `xdg-desktop-portal-hyprland` - portal fallback backend
-  - `/dev/uinput` access (udev rule granting the dedicated
-    `ultranix-input` group - never the broad `input` group) - uinput/evdev
-    fallback backend
   - A Chromium-family browser with `--remote-debugging-port=9222` -
     `web_query` / `BrowserProvider`
   - ONNX Runtime libraries - only when building with vision features
@@ -110,8 +107,8 @@ improvements
 ### 3. Architecture Decision Records
 
 Non-trivial design decisions get an ADR under `docs/adr/`. **Required**
-for: changes to the backend priority ladder (wlroots-native -> uinput/evdev
--> portal), the provider-trait surface, the tool schema, or the security
+for: changes to the backend priority ladder (wlroots-native -> portal),
+the provider-trait surface, the tool schema, or the security
 model (auth, whitelists, encryption).
 
 File naming: `docs/adr/NNNN-short-title.md` (next sequential number).
@@ -164,10 +161,10 @@ Scopes: `traits` `providers` `tools` `security` `server` `docs`.
 Example:
 
 ```bash
-git commit -m "feat(providers): add uinput InputProvider fallback
+git commit -m "feat(providers): add portal InputProvider fallback
 
-- Implement InputProvider over evdev/uinput
-- Gate on /dev/uinput access; document udev rule
+- Implement InputProvider over the XDG portal RemoteDesktop path
+- Gate on portal availability; document consent flow
 - Add MockInputProvider coverage for None path
 
 Closes #42"
@@ -195,7 +192,7 @@ ultranix-mcp/
 │   ├── main.rs            # binary entry: transports, CLI flags, bootstrap
 │   ├── server.rs          # rmcp server wiring, tool dispatch
 │   ├── traits.rs          # the eight provider traits
-│   ├── providers/         # backend implementations (wlroots, uinput, portal...)
+│   ├── providers/         # backend implementations (wlroots, portal...)
 │   ├── tools/             # one module per tool category (+ clipboard, plugin, record)
 │   ├── plugins.rs         # plugin tool-macro manifest store (v1.2.0)
 │   └── security/          # auth, rate limiting, sanitization, audit, history
@@ -208,8 +205,8 @@ ultranix-mcp/
 ## Security
 
 **Always:**sanitize tool input, respect the arg-constrained,
-absolute-path-pinned command whitelist (`grim`, `slurp`, `scrot`, `hyprctl`
-without `dispatch exec`/`exec-once`; `xdotool`/`wmctrl` X11-only) and path
+absolute-path-pinned command whitelist (`grim`, `slurp`, `hyprctl`
+without `dispatch exec`/`exec-once`) and path
 whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`), keep the
 destructive-tool consent gate (`-32015 ConsentRequired` + `consent_token`)
 intact, and log security events to the audit log (`key_id` + `args_hash`,

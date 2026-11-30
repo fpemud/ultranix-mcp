@@ -127,7 +127,7 @@ pub trait CaptureProvider: Send + Sync {
     }
 }
 
-/// Input injection (wlr virtual pointer/keyboard, uinput, portal).
+/// Input injection (wlr virtual pointer/keyboard, portal).
 #[async_trait]
 pub trait InputProvider: Send + Sync {
     async fn mouse_move(&self, x: i32, y: i32) -> Result<()>;

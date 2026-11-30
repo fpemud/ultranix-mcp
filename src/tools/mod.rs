@@ -174,7 +174,6 @@ fn metric_backend(name: &str, providers: &Providers) -> &'static str {
         | "key_control"
         | "mouse_move_path" => &[
             "wlr-virtual-input",
-            "uinput",
             "portal-remote-desktop",
             "mock-input",
         ],

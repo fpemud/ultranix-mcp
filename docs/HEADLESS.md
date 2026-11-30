@@ -20,9 +20,12 @@ treats them very differently:
 `SessionInfo::from_env` (src/backend/detect.rs) resolves the session in
 this order:
 
-1. `XDG_SESSION_TYPE=wayland` -> `Wayland`; `=x11` -> `X11`.
+1. `XDG_SESSION_TYPE=wayland` -> `Wayland`; anything else (including
+   `=x11` - X11-only sessions have nothing to automate) is not a Wayland
+   session.
 2. Otherwise, inference: non-empty `WAYLAND_DISPLAY` -> `Wayland`;
-   non-empty `DISPLAY` -> `X11`.
+   a bare `DISPLAY` without `WAYLAND_DISPLAY` is an X11-only session and
+   still resolves **`Headless`**.
 3. Otherwise -> **`Headless`**.
 
 So "headless" to ultranix-mcp is *exactly*: no display variable set.
@@ -38,11 +41,11 @@ display to automate, and each slot fails closed.
 
 ### Consequences people get wrong
 
-- **`/dev/uinput` is not probed headless.**The uinput rung only exists on
-  the Wayland/X11 input ladders. On a true headless boot the evdev
-  fallback is never attempted - input tools return `-32010` even if the
-  udev rule and device node are perfect. (Kernel input with no session to
-  receive it would be meaningless anyway.)
+- **Portal input is not probed headless.**The input ladder is empty on
+  `SessionType::Headless`, so no input backend - not even the portal - is
+  opened. Input tools return `-32010` even with a perfect portal stack.
+  (Input injection with no session to receive it would be meaningless
+  anyway.)
 - **`web_query` is not available headless.**The CDP browser ladder is
   empty too - `CdpBrowser::new()`'s loopback probe of `127.0.0.1:9222` is
   never run, so the tool returns `-32010 ProviderUnavailable` even with a
@@ -67,8 +70,8 @@ Works (provider-independent - "core" backend in metrics):
 - `plugin_list`, `plugin_reload`, `plugin_run` - plugin host is
   compositor-independent (what a plugin *does* is up to the plugin)
 - `system_command` - still dispatches through the pinned-binary whitelist;
-  the whitelisted helpers that need a display (`grim`, `scrot`,
-  `xdotool`, `wmctrl`, `hyprctl`) fail inside the helper, not at dispatch
+  the whitelisted helpers that need a display (`grim`, `slurp`,
+  `hyprctl`) fail inside the helper, not at dispatch
 
 Everything else - all `mouse_*`, `type_text`, `key_control`,
 `mouse_move_path`, `screenshot`, `screen_info`, `screen_highlight`,

@@ -129,15 +129,11 @@ CMD ["--help"]
 #     -v "$XDG_RUNTIME_DIR:$XDG_RUNTIME_DIR" \           # wayland-N, hypr/, sway-ipc, bus
 #     -e HYPRLAND_INSTANCE_SIGNATURE="$HYPRLAND_INSTANCE_SIGNATURE" \
 #     -e DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus" \
-#     --device /dev/uinput \                             # evdev fallback input only
 #     -v "$HOME/.ultranix-mcp:/home/ultranix/.ultranix-mcp" \  # persistent state
 #     ghcr.io/jxoesneon/ultranix-mcp:latest \
 #       --transport http --bind 127.0.0.1:3010
 #
 # Notes:
-#   * /dev/uinput is only needed for the evdev fallback rung; wlroots
-#     virtual-input needs no device. The container user must have write
-#     permission (host udev rule / group, or --group-add).
 #   * The HTTP transport has NO TLS - keep it on loopback (--network host
 #     + --bind 127.0.0.1) and set ULTRANIX_MCP_API_KEY. See
 #     docs/HEADLESS_AUTH.md.

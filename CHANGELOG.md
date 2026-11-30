@@ -56,6 +56,12 @@ for frames.
   `Headless` with honest-empty ladders; `kdotool` still drives KWin on
   Wayland Plasma. X11 binaries were dropped from the command whitelist,
   the pin set, and the packaging optdepends.
+- **uinput backend removed** - the `/dev/uinput` evdev `InputProvider`
+  fallback (`uinput_input.rs`), its `uinput` cargo feature and `uinput`
+  crate dependency, the opt-in udev rule, and the evdev key table's
+  uinput arm are gone. Input now falls back from wlroots virtual-input
+  directly to the XDG portal `RemoteDesktop` path; the kernel-input
+  privilege edge (physical-keyboard equivalence) no longer exists.
 
 ### Added
 
@@ -212,7 +218,7 @@ shape changed - `toolSurfaceVersion` stays `"2.0"`). See
   without it the rung fails detection and GNOME reports
   `ProviderUnavailable` as before. `floating`/`fullscreen` report `None`
   (the `List()` payload does not carry them). Backend name
-  `"gnome-shell"`. GNOME-X11 ladders try `GnomeShell` then `wmctrl`.
+  `"gnome-shell"`.
 - **`screen_stream` (vision)**- continuous live capture with a
   `start`/`status`/`latest`/`stop` lifecycle
   (`src/tools/stream.rs`): `start` spawns a background task capturing
@@ -411,16 +417,13 @@ schema or response shape changed).
   `clipboard_clear` over a new `ClipboardProvider` trait
   (`src/traits.rs`, `src/providers/clipboard.rs`, `src/tools/clipboard.rs`).
   `WlClipboard` drives `wl-copy`/`wl-paste` on Wayland (requires
-  `WAYLAND_DISPLAY` + both helpers pinned at startup); `XclipClipboard`
-  drives `xclip` (+ `xsel` for `clear`) on X11 and serves as the XWayland
-  rung on Wayland (requires `DISPLAY`). Reads are text-first - binary
-  MIME payloads never cross the provider boundary; `mime: "list"`
-  enumerates offered types; `text/*` and the X11 text atoms
-  (`UTF8_STRING`, `STRING`, `TEXT`, `COMPOUND_TEXT`) are accepted.
+  `WAYLAND_DISPLAY` + both helpers pinned at startup). Reads are
+  text-first - binary MIME payloads never cross the provider boundary;
+  `mime: "list"` enumerates offered types; `text/*` types are accepted.
   `clipboard_set` is capped at 1 MiB; writes feed the payload over stdin,
   never argv. `clipboard_set`/`clipboard_clear` joined the destructive
   consent class (`-32015 ConsentRequired`); `clipboard_get` is ungated.
-  Backend names: `"wl-clipboard"`, `"xclip"`.
+  Backend name: `"wl-clipboard"`.
 - **Plugin tool-macros (3 admin tools)**- `plugin_list`, `plugin_run`,
   `plugin_reload` over declarative manifests in
   `<state-root>/plugins/*.json` (`src/plugins.rs`,
@@ -459,10 +462,9 @@ schema or response shape changed).
   `"sway-ipc"`.
 - **`KdotoolWindow` provider**- `WindowProvider` over the `kdotool` CLI
   (`src/providers/kdotool_window.rs`), the KDE rung of the window ladder
-  on Wayland *and* X11 Plasma sessions (it drives KWin through its
-  scripting API either way). `search ""` lists every managed window; a
-  single chained spawn per window gathers title/class/geometry/pid/
-  desktop, best-effort like `x11_window`'s enrichment. Window ids are
+  on Wayland Plasma (it drives KWin through its scripting API). `search
+  ""` lists every managed window; a single chained spawn per window
+  gathers title/class/geometry/pid/desktop. Window ids are
   KWin `internalId`s (`{uuid}`, never XIDs) and are shape-validated
   before reuse. Dispatch is a closed set (`windowactivate`,
   `windowmove`/`--relative`, `windowsize`, `windowminimize`,
@@ -478,14 +480,12 @@ schema or response shape changed).
   `Plasma` -> `GNOME`. The wlroots family (Hyprland/sway/Wayfire/river)
   keeps the `wlr-*` capture/input/overlay rungs; KDE and GNOME Wayland
   route to the portal backends they actually implement (wlr probing can
-  never succeed there); X11 keeps `Scrot`/`Xdotool`/`Wmctrl`. Window
-  ladders: `Hyprctl` (Hyprland), `SwayIpc` (sway), `Kdotool` (KDE -
-  `KdotoolWindow`, driving KWin on Wayland and X11 alike; falls through
-  when the session marker or pinned binary is absent), `Wmctrl`
-  (GNOME/Other X11). Wayfire, river, and GNOME-Wayland honestly get an
-  empty window ladder.
-- **Per-backend Cargo features**- `default = ["wayland", "uinput",
-  "a11y", "pipewire", "vision", "browser", "sentry"]`; each feature gates
+  never succeed there). Window ladders: `Hyprctl` (Hyprland), `SwayIpc`
+  (sway), `Kdotool` (KDE - `KdotoolWindow`, driving KWin on Wayland;
+  falls through when the session marker or pinned binary is absent).
+  Wayfire, river, and GNOME-Wayland honestly get an empty window ladder.
+- **Per-backend Cargo features**- `default = ["wayland", "a11y",
+  "pipewire", "vision", "browser", "sentry"]`; each feature gates
   its provider modules, so `--no-default-features` builds a lean core
   (mock + subprocess providers) that compiles clean with the gated
   backends honestly unregistered (`ProviderUnavailable`, not build
@@ -513,10 +513,9 @@ schema or response shape changed).
   rather than rescanning every poll. Staleness is bounded by TTL + one
   poll (~550 ms + scan time); `path:/i/j` index queries bypass the cache
   (direct navigation is cheaper and stays exact).
-- **`wl-copy`, `wl-paste`, `xclip`, `xsel`, `kdotool`**joined the
-  startup pin set as provider-internal helpers - like `xrandr`/`xprop`
-  they have no `validate_command` arm, so `system_command` still cannot
-  invoke them.
+- **`wl-copy`, `wl-paste`, `kdotool`**joined the
+  startup pin set as provider-internal helpers - they have no
+  `validate_command` arm, so `system_command` still cannot invoke them.
 
 ### Changed
 
@@ -542,8 +541,7 @@ schema or response shape changed).
 - GNOME window management: no provider module exists (gnome-shell's only
   window channel is an arbitrary-JS primitive we do not use) - window
   tools report `ProviderUnavailable` on GNOME. KDE is covered:
-  `KdotoolWindow` drives KWin via the pinned `kdotool` helper on Wayland
-  and X11 alike.
+  `KdotoolWindow` drives KWin via the pinned `kdotool` helper on Wayland.
 - Wayfire/river window management and GNOME-Wayland window/overlay rungs:
   no usable compositor IPC - intentionally empty ladders.
 - Live streaming capture: `screen_record` is the bounded version; true
@@ -568,21 +566,13 @@ post-v1" that had a real implementation path has now landed.
 - `OverlayProvider` + real `screen_highlight` - `src/providers/overlay.rs`
   draws a short-lived `zwlr_layer_shell_v1` overlay surface (translucent
   fill + opaque border, click-through empty input region, per-output
-  placement by rect centre, bounded 5 s configure wait). On X11, headless,
-  or layer-shell-less compositors the tool returns `-32010
+  placement by rect centre, bounded 5 s configure wait). On headless or
+  layer-shell-less compositors the tool returns `-32010
   ProviderUnavailable` with `data.provider = "OverlayProvider"`.
 - `find_element` is now multi-match: it returns up to 10 matches
   (`name`/`role`/`states`/`bounds`/`center` each) via
   `UIAutomationProvider::find_elements`. `wait_for_ui_element` emits the
   same match-entry shape.
-- X11-native providers: `x11_capture.rs` (`scrot` frames, `xdotool
-  getmouselocation`, `xrandr`/`xdotool` geometry), `x11_input.rs`
-  (`xdotool`), `x11_window.rs` (`wmctrl` + `xdotool` + `xprop`). Detect
-  ladders on X11: capture `Scrot -> Portal`, input `Xdotool -> UInput ->
-  Portal`, window `Wmctrl` (non-Hyprland X11). Backend names: `"scrot"`,
-  `"xdotool"`, `"wmctrl"`. `xrandr`/`xprop` joined the startup pin set as
-  provider-internal helpers - they have no `validate_command` arm, so
-  `system_command` still cannot invoke them.
 - PipeWire stream consumption in `PortalCapture`: when a portal backend
   advertises `RemoteDesktop` but not `Screenshot`, capture runs
   `CreateSession -> SelectSources -> Start -> OpenPipeWireRemote` and pulls
@@ -602,9 +592,9 @@ post-v1" that had a real implementation path has now landed.
   real.
 - `server.json` registry manifest at repo root (schema 2025-09-29,
   camelCase fields; passes `mcp-publisher validate`).
-- `providers/common.rs` - shared hyprctl degraded-read helpers, the evdev
-  key/button table, and `wl_output` geometry records deduplicated out of
-  the individual backends.
+- `providers/common.rs` - shared hyprctl degraded-read helpers, the
+  evdev key/button table (used by the portal input rung), and `wl_output`
+  geometry records deduplicated out of the individual backends.
 
 ### Changed
 
@@ -683,8 +673,8 @@ remaining drift before tagging.
 - `ULTRANIX_MCP_SENTRY_DSN` is documented but not wired (planned, post-v1).
 - Portal `RemoteDesktop` is input-only - the granted PipeWire stream is
   deliberately not consumed.
-- X11-native providers (`xdotool`/`wmctrl`/`scrot` backends) are post-v1;
-  the whitelist entries for them apply to `system_command` on X11
+- portal input/capture and the `system_command` whitelist are the
+  non-wlroots paths; they ship in the v1.1.0 wave
   sessions only.
 - The unsecured `call_tool` path retains a labelled `phase0_stub`
   `system_command` response - production always attaches a
@@ -753,15 +743,10 @@ remaining drift before tagging.
   (`role:`/`name:`/`desc:`/`path:` query prefixes -> screen bounding
   rect), `wait_for_ui_element`, `invoke_element` (Action do_action(0)).
   Lazy zbus connection bound to the server runtime; session-agnostic
-  rung applied on Wayland and X11. Live-verified against the real
+  rung applied on Wayland. Live-verified against the real
   a11y bus; `invoke_element` never exercised live.
-- `UinputInput` - `/dev/uinput` evdev `InputProvider` fallback
-  (display-agnostic): EV_ABS absolute pointer moves, REL wheel scroll
-  with sub-detent accumulator, full `key_binding` table (chars, mods,
-  nav, keypad, F1-F24, media), probe-only `new()`; udev rule expects
-  dedicated `ultranix-input` group.
 - `UiAutomationBackend::Atspi` rung in `backend::detect`
-  (`Wlr -> Grim`, `Wlr -> UInput`, `Hyprctl`, `Atspi` ladders).
+  (`Wlr -> Grim`, `Hyprctl`, `Atspi` ladders).
 
 ## [0.2.0] - 2026-09-15
 
@@ -774,10 +759,10 @@ remaining drift before tagging.
   `HyprctlWindow` (IPC socket / `hyprctl -j` window control)
 - `backend::detect` - session probing (`XDG_SESSION_TYPE`,
   `XDG_CURRENT_DESKTOP`, `HYPRLAND_INSTANCE_SIGNATURE`) with the
-  wlroots-native -> uinput -> portal fallback ladder
+  wlroots-native -> portal fallback ladder
 - `security/` scaffolding: input sanitization, arg-constrained +
-  startup-pinned command whitelist (`grim`/`slurp`/`hyprctl`/`scrot`/
-  `xdotool`/`wmctrl`), canonicalized path whitelist, CSPRNG consent gate
+  startup-pinned command whitelist (`grim`/`slurp`/`hyprctl`),
+  canonicalized path whitelist, CSPRNG consent gate
   (`-32015 ConsentRequired`, 60 s single-use tokens bound to
   caller+tool+args_hash+resolved target), hash-chained JSONL audit log,
   `0700` capture dirs with `O_NOFOLLOW` server opens
@@ -822,8 +807,8 @@ remaining drift before tagging.
   `screen_record`, sway/Wayfire/river/KDE/GNOME detection + sway window
   provider, per-backend cargo features (incl. `vision-rocm`), Nix flake
   (unverified), history v2 framed appends, AT-SPI scan cache. 39 tools.
-- **1.1.0**: Post-v1 wave - layer-shell overlay, X11-native providers,
-  PipeWire portal capture, Sentry, OCR cache, 4 new metrics.
+- **1.1.0**: Post-v1 wave - layer-shell overlay, PipeWire portal
+  capture, Sentry, OCR cache, 4 new metrics.
 - **1.0.0**: First stable release - all six delivery phases
   landed across 0.1.0-0.5.0.
 - **0.1.0-0.5.0**(2026-09-15): Phase-by-phase delivery on the verified

@@ -45,7 +45,7 @@ allow = [
   # `webpki-roots`/`webpki-root-certs` (via `ureq` -> ort/sentry) ship
   # the Mozilla CA bundle under the permissive Community Data License.
   "CDLA-Permissive-2.0",
-  # `uinput`/`uinput-sys` (/dev/uinput input provider) are WTFPL.
+  # Permissive license; no current dependency ships it.
   "WTFPL",
 ]
 exceptions = []

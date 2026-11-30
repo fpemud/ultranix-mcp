@@ -140,7 +140,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
 # Deliberately NOT set:
-# PrivateDevices=yes        - would hide /dev/uinput from the evdev fallback.
+# PrivateDevices=yes        - would hide the portal/dev nodes the providers need.
 # MemoryDenyWriteExecute=yes - ONNX Runtime JIT may need W+X.
 # RestrictNamespaces=yes    - portals spawn helper sockets via userns.
 
@@ -173,7 +173,6 @@ listener defaults to `127.0.0.1:3010`.
 | Screenshot / capture | wlr-screencopy | | no compositor |
 | Screenshot | portal Screenshot | (consent dialog) | **portals unavailable**- no `org.freedesktop.portal.*` without a session |
 | Input injection | zwlr_virtual_pointer_v1 + virtual-keyboard | | |
-| Input injection | uinput/evdev | | never probed - the input ladder is empty on `SessionType::Headless`, so `/dev/uinput` is not even opened (see docs/HEADLESS.md §1) |
 | Input injection | portal RemoteDesktop | (consent) | unavailable |
 | Window/app control | hyprctl IPC | | no Hyprland |
 | a11y tree | AT-SPI2 | | `-32010` - the ui_automation ladder is empty headless, even under `dbus-run-session` |
@@ -196,11 +195,11 @@ unattended graphical session**- everything works, and there is no human to
 notice an agent clicking. If you enable this:
 
 - Keep `ULTRANIX_MCP_DISABLE_AUTH` unset - no exceptions.
-- Prefer the Wayland virtual-input backend over uinput, so injected input
+- Prefer the Wayland virtual-input backend over the portal, so injected input
   stays compositor-scoped.
 - Watch `audit.jsonl`; an unattended session makes the audit log your only
   witness.
-- Consider a screen-lock policy on idle - but note uinput-level input is
+- Consider a screen-lock policy on idle - but note portal input is
   physical-equivalent and **can interact with the lock screen itself**
   (THREAT_MODEL §4.1, R-7).
 

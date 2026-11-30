@@ -18,9 +18,9 @@
 //! Live rungs: `providers::wlr_capture`, `providers::grim_capture`,
 //! `providers::hyprctl`, `providers::sway_window`,
 //! `providers::kdotool_window`, `providers::wlr_input` and
-//! `providers::uinput_input` are all wired below. Each backend's
+//! `providers::portal_input` are all wired below. Each backend's
 //! `pub fn new() -> Option<Self>` performs its own runtime availability
-//! probe (protocol advertisement, `/dev/uinput` writability, IPC socket,
+//! probe (protocol advertisement, IPC socket,
 //! session marker + binary pin), so a missing backend simply falls
 //! through to the next rung.
 //!
@@ -209,8 +209,6 @@ pub enum CaptureBackend {
 pub enum InputBackend {
     /// wlr-virtual-pointer + virtual-keyboard (compositor-native).
     Wlr,
-    /// `/dev/uinput` kernel-level injection - display-agnostic fallback.
-    UInput,
     /// XDG `org.freedesktop.portal.RemoteDesktop` - universal last resort.
     Portal,
 }
@@ -305,7 +303,7 @@ pub struct DetectionPlan {
 ///   implement neither wlr-screencopy nor grim-compatible protocols, so
 ///   probing those rungs could never succeed - the portal is the real
 ///   mechanism).
-/// - input: `Wlr -> UInput -> Portal -> None` on wlroots and unknown
+/// - input: `Wlr -> Portal -> None` on wlroots and unknown
 ///   Wayland; `Portal -> None` on KDE/GNOME Wayland.
 /// - window: `Hyprctl -> WlrToplevel -> None` on Hyprland; `SwayIpc ->
 ///   WlrToplevel -> None` on sway; `WayfireIpc -> WlrToplevel -> None` on
@@ -347,11 +345,7 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
 
     let input = match session.session_type {
         SessionType::Wayland if portal_desktop => vec![InputBackend::Portal],
-        SessionType::Wayland => vec![
-            InputBackend::Wlr,
-            InputBackend::UInput,
-            InputBackend::Portal,
-        ],
+        SessionType::Wayland => vec![InputBackend::Wlr, InputBackend::Portal],
         SessionType::Headless => vec![],
     };
 
@@ -526,7 +520,7 @@ fn detect_capture(
     None
 }
 
-/// Walk the input ladder: `Wlr -> UInput -> None`.
+/// Walk the input ladder: `Wlr -> Portal -> None`.
 fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, &'static str)> {
     for &candidate in candidates {
         match candidate {
@@ -536,13 +530,6 @@ fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, 
                 if let Some(p) = crate::providers::wlr_input::WlrInput::new() {
                     tracing::info!(backend = "wlr-virtual-input", "input provider registered");
                     return Some((Arc::new(p), "wlr-virtual-input"));
-                }
-            }
-            InputBackend::UInput => {
-                #[cfg(feature = "uinput")]
-                if let Some(p) = crate::providers::uinput_input::UinputInput::new() {
-                    tracing::info!(backend = "uinput", "input provider registered");
-                    return Some((Arc::new(p), "uinput"));
                 }
             }
             InputBackend::Portal => {
@@ -747,11 +734,7 @@ mod tests {
         );
         assert_eq!(
             plan.input,
-            vec![
-                InputBackend::Wlr,
-                InputBackend::UInput,
-                InputBackend::Portal,
-            ]
+            vec![InputBackend::Wlr, InputBackend::Portal]
         );
         assert_eq!(
             plan.window,
@@ -790,11 +773,7 @@ mod tests {
         );
         assert_eq!(
             plan.input,
-            vec![
-                InputBackend::Wlr,
-                InputBackend::UInput,
-                InputBackend::Portal,
-            ]
+            vec![InputBackend::Wlr, InputBackend::Portal]
         );
         // labwc is wlroots-based - foreign-toplevel is its window rung.
         assert_eq!(plan.window, vec![WindowBackend::WlrToplevel]);
@@ -835,11 +814,7 @@ mod tests {
             );
             assert_eq!(
                 plan.input,
-                vec![
-                    InputBackend::Wlr,
-                    InputBackend::UInput,
-                    InputBackend::Portal,
-                ]
+                vec![InputBackend::Wlr, InputBackend::Portal]
             );
             assert_eq!(
                 plan.window,
@@ -879,11 +854,7 @@ mod tests {
             );
             assert_eq!(
                 plan.input,
-                vec![
-                    InputBackend::Wlr,
-                    InputBackend::UInput,
-                    InputBackend::Portal,
-                ]
+                vec![InputBackend::Wlr, InputBackend::Portal]
             );
             // Wayfire's `ipc` plugin exposes `list-views` + view ops over
             // `$WAYFIRE_SOCKET` - a real window rung.
@@ -916,11 +887,7 @@ mod tests {
         );
         assert_eq!(
             plan.input,
-            vec![
-                InputBackend::Wlr,
-                InputBackend::UInput,
-                InputBackend::Portal,
-            ]
+            vec![InputBackend::Wlr, InputBackend::Portal]
         );
         // riverctl manages the *focused* view - a partial rung; list/
         // active window calls error honestly at the provider.
