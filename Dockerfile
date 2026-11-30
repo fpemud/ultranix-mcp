@@ -73,12 +73,7 @@ FROM debian:trixie-slim
 # are resolved on PATH / pinned at startup - missing ones simply drop that
 # backend rung):
 #   grim, slurp           - wlroots capture/region (system_command whitelist)
-#   scrot                 - X11 capture (whitelist)
-#   xdotool, wmctrl       - X11 input / EWMH window management (whitelist)
 #   wl-clipboard          - wl-copy/wl-paste (Wayland clipboard)
-#   xclip, xsel           - X11 clipboard get/set/clear
-#   x11-xserver-utils     - xrandr output-geometry enrichment
-#   x11-utils             - xprop _NET_WM_STATE enrichment
 #   dbus                  - session bus for zbus (AT-SPI2 / portals) when the
 #                           host bus socket is not mounted
 #   ca-certificates       - HTTPS: ONNX model downloads, CDP /json, Sentry
@@ -96,14 +91,7 @@ RUN apt-get update \
       dbus \
       grim \
       slurp \
-      scrot \
-      xdotool \
-      wmctrl \
       wl-clipboard \
-      xclip \
-      xsel \
-      x11-xserver-utils \
-      x11-utils \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root service user. A real HOME is required: StateDir::bootstrap()

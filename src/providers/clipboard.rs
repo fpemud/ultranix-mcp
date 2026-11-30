@@ -1,12 +1,8 @@
-//! Clipboard backends - `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland,
-//! `xclip` (plus `xsel` for clearing) on X11/XWayland.
+//! Clipboard backend - `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland.
 //!
 //! [`WlClipboard`] is the Wayland rung of the clipboard fallback ladder;
 //! it constructs only when `WAYLAND_DISPLAY` is set and both helpers were
-//! pinned on `PATH` at startup. [`XclipClipboard`] is the X11 rung - the
-//! primary backend under `XDG_SESSION_TYPE=x11` and the XWayland fallback
-//! behind `WlClipboard` on Wayland sessions; it constructs only when
-//! `DISPLAY` is set (mirroring [`super::x11_capture::X11Capture`]).
+//! pinned on `PATH` at startup.
 //!
 //! All spawns go through [`crate::security::spawn`]: the canonicalized
 //! absolute paths pinned by [`crate::security::whitelist`] at
@@ -15,15 +11,15 @@
 //! trojan, and a wedged child cannot hang a call.
 //!
 //! Reads are text-first: `get_text` never surfaces binary payloads. A
-//! non-zero read exit is the helpers' "empty/no-text selection" signal
-//! (`wl-paste` exits 1 with "Nothing is copied"; `xclip -o` fails with
-//! "target STRING not available") and maps to `Ok(None)` - a dead session
-//! still surfaces as an error on the write paths, which check exit status.
+//! non-zero read exit is the helper's "empty/no-text selection" signal
+//! (`wl-paste` exits 1 with "Nothing is copied") and maps to `Ok(None)` -
+//! a dead session still surfaces as an error on the write paths, which
+//! check exit status.
 //!
 //! Writes feed the payload over stdin - never argv - so copied secrets
 //! cannot leak through the process list, and so `sanitize_arg` never has
-//! to bless arbitrary text. `wl-copy`/`xclip -i` daemonize to serve the
-//! selection; their stdout/stderr are set to null because an inherited or
+//! to bless arbitrary text. `wl-copy` daemonizes to serve the
+//! selection; its stdout/stderr are set to null because an inherited or
 //! piped fd would be held open by the serving child and stall the wait
 //! until the timeout.
 
@@ -46,33 +42,15 @@ pub struct WlClipboard {
     wl_paste: PathBuf,
 }
 
-/// Clipboard via `xclip` (`xsel` for `clear` when pinned), X11-only.
-pub struct XclipClipboard {
-    /// Pinned `xclip` - `-selection clipboard -o`/`-i` and the TARGETS
-    /// target query for `list_mimes`.
-    xclip: PathBuf,
-    /// Pinned `xsel` - `clear` path (`xclip` cannot disown a selection,
-    /// only overwrite it); `None` when `xsel` was absent at pin time.
-    xsel: Option<PathBuf>,
-}
-
 /// Compile-time contract: `ClipboardProvider` requires `Send + Sync`.
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<WlClipboard>();
-    assert_send_sync::<XclipClipboard>();
 };
 
 /// Session gate for the Wayland backend: a non-empty `WAYLAND_DISPLAY`.
 fn wayland_display() -> Option<()> {
     let d = std::env::var_os("WAYLAND_DISPLAY")?;
-    (!d.is_empty()).then_some(())
-}
-
-/// Session gate shared by the X11 backends: a non-empty `DISPLAY`.
-/// (Sibling copies live in `x11_capture.rs` / `x11_input.rs`.)
-fn x11_display() -> Option<()> {
-    let d = std::env::var_os("DISPLAY")?;
     (!d.is_empty()).then_some(())
 }
 
@@ -87,7 +65,7 @@ async fn run_status(bin: &Path, args: &[&str]) -> Result<Output> {
 }
 
 /// [`run_status`] + the usual "non-zero exit is an error" contract -
-/// the write paths (`wl-copy --clear`, `xsel --clear`).
+/// the write paths (`wl-copy --clear`).
 async fn run(bin: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = run_status(bin, args).await?;
     if !out.status.success() {
@@ -201,76 +179,6 @@ impl ClipboardProvider for WlClipboard {
     }
 }
 
-impl XclipClipboard {
-    /// Available iff `DISPLAY` is set (non-empty) and `xclip` was pinned
-    /// on `PATH` at construction. `xsel` is an optional extra pinned the
-    /// same way - it supplies the real `clear` primitive.
-    pub fn new() -> Option<Self> {
-        x11_display()?;
-        Self::with_pins(&whitelist::resolve_binaries())
-    }
-
-    /// [`Self::new`] against a caller-supplied pin set, minus the
-    /// `DISPLAY` session gate - the testable seam (see
-    /// [`WlClipboard::with_pins`]).
-    pub fn with_pins(pins: &whitelist::PinnedBins) -> Option<Self> {
-        Some(Self {
-            xclip: pins.get("xclip")?.to_path_buf(),
-            xsel: pins.get("xsel").map(Path::to_path_buf),
-        })
-    }
-}
-
-#[async_trait]
-impl ClipboardProvider for XclipClipboard {
-    /// `xclip -selection clipboard -o` -> text; a non-zero exit
-    /// ("target STRING not available" on an empty/non-text selection)
-    /// reads as `Ok(None)`.
-    async fn get_text(&self) -> Result<Option<String>> {
-        let out = run_status(&self.xclip, &["-selection", "clipboard", "-o"]).await?;
-        if !out.status.success() || out.stdout.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
-    }
-
-    /// `xclip -selection clipboard -i` with the text on stdin - xclip
-    /// daemonizes to serve the selection.
-    async fn set_text(&self, text: &str) -> Result<()> {
-        run_stdin(
-            &self.xclip,
-            &["-selection", "clipboard", "-i"],
-            text.as_bytes(),
-        )
-        .await
-    }
-
-    /// `xsel --clipboard --clear` when `xsel` was pinned (the real
-    /// clear); otherwise the xclip approximation - installing empty
-    /// content. `xclip` cannot disown a selection, so the fallback leaves
-    /// an empty-string owner: reads still report an empty clipboard.
-    async fn clear(&self) -> Result<()> {
-        match &self.xsel {
-            Some(xsel) => run(xsel, &["--clipboard", "--clear"]).await.map(|_| ()),
-            None => run_stdin(&self.xclip, &["-selection", "clipboard", "-i"], b"").await,
-        }
-    }
-
-    /// `xclip -selection clipboard -o -t TARGETS` -> offered target atoms;
-    /// an empty selection yields an empty list, not an error.
-    async fn list_mimes(&self) -> Result<Vec<String>> {
-        let out = run_status(
-            &self.xclip,
-            &["-selection", "clipboard", "-o", "-t", "TARGETS"],
-        )
-        .await?;
-        if !out.status.success() {
-            return Ok(Vec::new());
-        }
-        Ok(parse_mimes(&String::from_utf8_lossy(&out.stdout)))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -329,48 +237,6 @@ mod tests {
         )
     }
 
-    /// Fake `xclip`: `<dir>/clip` is the selection. `-i` stores stdin;
-    /// `-o -t TARGETS` prints the target list; `-o` prints the selection
-    /// or exits 1 with xclip's "target not available" error.
-    fn xclip_script(dir: &Path) -> String {
-        format!(
-            "#!/bin/sh\n\
-             f='{d}/clip'\n\
-             mode=out; targets=0\n\
-             for a in \"$@\"; do\n\
-             \tcase \"$a\" in\n\
-             \t\t-i) mode=in;;\n\
-             \t\t-o) mode=out;;\n\
-             \t\tTARGETS) targets=1;;\n\
-             \tesac\n\
-             done\n\
-             if [ \"$mode\" = in ]; then cat > \"$f\"; exit 0; fi\n\
-             if [ \"$targets\" = 1 ]; then\n\
-             \tif [ -f \"$f\" ]; then printf 'TARGETS\\ntext/plain\\nUTF8_STRING\\n'; exit 0; fi\n\
-             \techo 'Error: target TARGETS not available' >&2; exit 1\n\
-             fi\n\
-             if [ -f \"$f\" ]; then cat \"$f\"; exit 0; fi\n\
-             echo 'Error: target STRING not available' >&2\n\
-             exit 1\n",
-            d = dir.display()
-        )
-    }
-
-    /// Fake `xsel`: `--clear` removes the clip file.
-    fn xsel_script(dir: &Path) -> String {
-        format!(
-            "#!/bin/sh\n\
-             f='{d}/clip'\n\
-             for a in \"$@\"; do\n\
-             \tcase \"$a\" in\n\
-             \t\t--clear|-c) rm -f \"$f\"; exit 0;;\n\
-             \tesac\n\
-             done\n\
-             exit 0\n",
-            d = dir.display()
-        )
-    }
-
     // ---- pure parsing -------------------------------------------------
 
     #[test]
@@ -403,35 +269,14 @@ mod tests {
     }
 
     #[test]
-    fn xclip_with_pins_requires_xclip_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        assert!(XclipClipboard::with_pins(&pins).is_none());
-
-        write_exe(dir.path(), "xclip", &xclip_script(dir.path()));
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = XclipClipboard::with_pins(&pins).expect("xclip pin resolves");
-        assert!(cb.xclip.is_absolute());
-        assert!(cb.xsel.is_none()); // optional - absent here
-    }
-
-    #[test]
     fn new_is_none_without_session_vars() {
         // SAFETY: test-only env mutation, restored before returning -
-        // the same pattern the sibling gate tests in x11_capture.rs /
-        // wlr_capture.rs use.
+        // the same pattern the sibling gate tests in wlr_capture.rs use.
         let saved_w = std::env::var_os("WAYLAND_DISPLAY");
         unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
         assert!(WlClipboard::new().is_none());
         if let Some(v) = saved_w {
             unsafe { std::env::set_var("WAYLAND_DISPLAY", v) };
-        }
-
-        let saved_d = std::env::var_os("DISPLAY");
-        unsafe { std::env::remove_var("DISPLAY") };
-        assert!(XclipClipboard::new().is_none());
-        if let Some(v) = saved_d {
-            unsafe { std::env::set_var("DISPLAY", v) };
         }
     }
 
@@ -482,51 +327,4 @@ mod tests {
         assert!(cb.clear().await.is_err());
     }
 
-    #[tokio::test]
-    async fn xclip_clipboard_roundtrip_via_fakes() {
-        let dir = tempfile::tempdir().unwrap();
-        write_exe(dir.path(), "xclip", &xclip_script(dir.path()));
-        write_exe(dir.path(), "xsel", &xsel_script(dir.path()));
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = XclipClipboard::with_pins(&pins).unwrap();
-
-        assert_eq!(cb.get_text().await.unwrap(), None);
-        assert!(cb.list_mimes().await.unwrap().is_empty());
-
-        cb.set_text("x11 text").await.unwrap();
-        assert_eq!(cb.get_text().await.unwrap().as_deref(), Some("x11 text"));
-        let mimes = cb.list_mimes().await.unwrap();
-        assert!(mimes.contains(&"UTF8_STRING".to_string()), "{mimes:?}");
-
-        // xsel is pinned -> the real clear primitive runs.
-        cb.clear().await.unwrap();
-        assert_eq!(cb.get_text().await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn xclip_clear_falls_back_to_empty_write_without_xsel() {
-        let dir = tempfile::tempdir().unwrap();
-        write_exe(dir.path(), "xclip", &xclip_script(dir.path()));
-        // No xsel in the pin set -> clear installs empty content.
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = XclipClipboard::with_pins(&pins).unwrap();
-
-        cb.set_text("data").await.unwrap();
-        cb.clear().await.unwrap();
-        assert_eq!(cb.get_text().await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn xclip_failures_surface_on_write_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        write_exe(dir.path(), "xclip", "#!/bin/sh\nexit 1\n");
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = XclipClipboard::with_pins(&pins).unwrap();
-
-        // Reads of a dead selection still map to "empty", not an error.
-        assert_eq!(cb.get_text().await.unwrap(), None);
-        assert!(cb.list_mimes().await.unwrap().is_empty());
-        // Writes check the exit status.
-        assert!(cb.set_text("x").await.is_err());
-    }
 }

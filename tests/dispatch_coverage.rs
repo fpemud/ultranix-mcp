@@ -56,7 +56,7 @@ struct Ctx {
 
 fn ctx(providers: Providers) -> Ctx {
     let tmp = tempfile::tempdir().unwrap();
-    let sec = SecurityContext::new(tmp.path(), false, false).unwrap();
+    let sec = SecurityContext::new(tmp.path(), false).unwrap();
     Ctx {
         _tmp: tmp,
         sec,
@@ -68,7 +68,7 @@ fn ctx(providers: Providers) -> Ctx {
 /// validation/dispatch branches of gated tools are reachable.
 fn ctx_destructive(providers: Providers) -> Ctx {
     let tmp = tempfile::tempdir().unwrap();
-    let sec = SecurityContext::new(tmp.path(), true, false).unwrap();
+    let sec = SecurityContext::new(tmp.path(), true).unwrap();
     Ctx {
         _tmp: tmp,
         sec,
@@ -2302,10 +2302,6 @@ async fn system_command_secured_exec_paths() {
     for (a, code) in [
         (
             json!({"command": "hyprctl", "args": ["keyword", "gaps_in", "0"]}),
-            ARG_CONSTRAINT,
-        ),
-        (
-            json!({"command": "xdotool", "args": ["getactivewindow"]}),
             ARG_CONSTRAINT,
         ),
         (json!({"command": "slurp", "args": ["-o"]}), ARG_CONSTRAINT),

@@ -111,7 +111,7 @@ dirs = "6"
 [features]
 # Per-backend feature split (v1.2.0): every backend group is default-on so
 # `cargo install` is unchanged; `--no-default-features` builds the lean core
-# (mock + subprocess providers: grim/scrot/xdotool/wmctrl/hyprctl). Detected
+# (mock + subprocess providers: grim/slurp/hyprctl). Detected
 # backends whose feature is off simply don't register - tools then answer
 # ProviderUnavailable honestly.
 default = ["wayland", "uinput", "a11y", "pipewire", "vision", "browser", "sentry"]

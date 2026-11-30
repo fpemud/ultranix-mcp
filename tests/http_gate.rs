@@ -145,7 +145,7 @@ fn spawn_server_with_policy(
         .expect("local_addr")
         .port();
 
-    let mut security = SecurityContext::new(state_dir, false, false).expect("security context");
+    let mut security = SecurityContext::new(state_dir, false).expect("security context");
     security.set_policy(policy);
     let server = UltraNixServer::new(Providers::all_mocks(), vec![])
         .with_security(security, "test-session".into());

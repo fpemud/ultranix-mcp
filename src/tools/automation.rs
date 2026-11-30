@@ -53,9 +53,6 @@ enum CommandName {
     Grim,
     Slurp,
     Hyprctl,
-    Scrot,
-    Xdotool,
-    Wmctrl,
 }
 
 impl CommandName {
@@ -64,9 +61,6 @@ impl CommandName {
             Self::Grim => "grim",
             Self::Slurp => "slurp",
             Self::Hyprctl => "hyprctl",
-            Self::Scrot => "scrot",
-            Self::Xdotool => "xdotool",
-            Self::Wmctrl => "wmctrl",
         }
     }
 }

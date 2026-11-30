@@ -77,7 +77,7 @@ pub trait StreamCapture: Send {
     fn next_frame(&mut self, wait: std::time::Duration) -> Result<Option<Frame>>;
 }
 
-/// Screen capture (wlr-screencopy / portal / X11).
+/// Screen capture (wlr-screencopy / portal).
 #[async_trait]
 pub trait CaptureProvider: Send + Sync {
     /// Capture the full compositor output, or `region` when given.
@@ -127,7 +127,7 @@ pub trait CaptureProvider: Send + Sync {
     }
 }
 
-/// Input injection (wlr virtual pointer/keyboard, uinput, portal, X11).
+/// Input injection (wlr virtual pointer/keyboard, uinput, portal).
 #[async_trait]
 pub trait InputProvider: Send + Sync {
     async fn mouse_move(&self, x: i32, y: i32) -> Result<()>;
@@ -231,7 +231,7 @@ pub trait BrowserProvider: Send + Sync {
     async fn ensure_ready(&self) -> Result<()>;
 }
 
-/// Clipboard access (wl-clipboard on Wayland, xclip/xsel on X11).
+/// Clipboard access (wl-clipboard on Wayland).
 ///
 /// The contract is text-first: reads surface UTF-8 text only - binary
 /// payloads are never moved through the provider boundary (a clipboard

@@ -1,6 +1,6 @@
 //! XDG Desktop Portal `RemoteDesktop` input backend - the last-resort
 //! rung of the input fallback ladder (`wlr-virtual` -> `/dev/uinput` ->
-//! portal -> `xdotool`; ADR 0004, ARCHITECTURE.md §5).
+//! portal; ADR 0004, ARCHITECTURE.md §5).
 //!
 //! This is the only input path that works on compositors with neither
 //! `zwlr_virtual_pointer_manager_v1`/`virtual-keyboard-unstable-v1` nor a

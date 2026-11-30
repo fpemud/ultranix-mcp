@@ -1,9 +1,9 @@
-//! KDE `WindowProvider` - `kdotool`, the xdotool clone for KWin. The KDE
-//! rung of the window fallback ladder ([`WindowBackend::Kdotool`]), live
-//! on both Wayland and X11 Plasma sessions: kdotool drives KWin through
-//! its scripting API (each invocation generates a KWin script, loads it
-//! over `org.kde.KWin` D-Bus, runs it, and deletes it), so the transport
-//! is compositor-native on either display protocol.
+//! KDE `WindowProvider` - `kdotool`, the xdotool-style helper for KWin.
+//! The KDE rung of the window fallback ladder
+//! ([`WindowBackend::Kdotool`]), live on Wayland Plasma sessions:
+//! kdotool drives KWin through its scripting API (each invocation
+//! generates a KWin script, loads it over `org.kde.KWin` D-Bus, runs it,
+//! and deletes it), so the transport is compositor-native.
 //!
 //! Every spawn is the canonicalized absolute path pinned by
 //! [`crate::security::whitelist`] at construction, under the scrubbed
@@ -15,23 +15,23 @@
 //! Listing and query semantics:
 //!
 //! - Window ids are KWin `internalId`s - `{xxxxxxxx-...}` UUIDs, printed
-//!   braced. They are **not**X11 window ids even on X11 sessions, and
-//!   `%N`/`%@` stack references are meaningless across invocations
+//!   braced. They are **not** X11-style window ids, and `%N`/`%@` stack
+//!   references are meaningless across invocations
 //!   (each spawn is a fresh script with an empty stack), so only the
 //!   braced shape is accepted back from callers.
 //! - `list_windows` = `search ""` (empty regex matches every managed
-//!   window - panels/OSDs included, like `wmctrl -l`'s sticky/desktop
-//!   entries) + `getactivewindow` for `focused`. Per-window fields come
+//!   window - panels/OSDs included) + `getactivewindow` for `focused`.
+//!   Per-window fields come
 //!   from one chained spawn per window - `getwindowname`,
 //!   `getwindowclassname`, `getwindowgeometry`, `getwindowpid`,
 //!   `get_desktop_for_window` - each getter emits exactly one result
 //!   line (`"null"` when KWin has no value), so the block parses
 //!   positionally around the `Window {id}` marker `getwindowgeometry`
 //!   prints. A failed or empty describe degrades the window's fields,
-//!   never the listing (mirroring `x11_window`'s enrichment).
-//! - `workspace` is the window's x11 desktop number; KWin
-//!   `onAllDesktops` windows report `null` -> `-1`, the same "sticky"
-//!   convention `wmctrl` uses.
+//!   never the listing.
+//! - `workspace` is the window's desktop number; KWin
+//!   `onAllDesktops` windows report `null` -> `-1` (the "sticky"
+//!   convention).
 //! - `floating`/`fullscreen`/`monitor` have no kdotool readout -> `None`.
 //!   `pid` is best-effort (`w.pid` is `null` for clients that don't
 //!   report it, and non-positive pids are never real clients).
@@ -88,7 +88,6 @@ fn kde_session() -> Option<()> {
 }
 
 /// Pinned `<bin> <args>` -> stdout bytes; non-zero exit is an error.
-/// (Sibling copies live in `x11_window.rs` / `clipboard.rs`.)
 async fn run(bin: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = spawn::command(bin, args);
     let out = spawn::output_within(&mut cmd, spawn::SUBPROCESS_TIMEOUT)
@@ -196,8 +195,7 @@ impl WindowProvider for KdotoolWindow {
         };
         let d = self.describe(&id).await;
         // A vanished/unanswerable active window still gets a minimal
-        // record rather than being dropped - same contract as
-        // `x11_window`'s fallback for ids absent from the EWMH list.
+        // record rather than being dropped.
         Ok(Some(window_info(&id, d.as_ref(), true)))
     }
 
@@ -701,9 +699,7 @@ mod tests {
 
     #[test]
     fn new_is_none_outside_kde_session() {
-        // SAFETY: test-only env mutation, restored before returning -
-        // the same pattern the sibling gate tests in x11_window.rs /
-        // clipboard.rs use.
+        // SAFETY: test-only env mutation, restored before returning.
         let saved_v = std::env::var_os("KDE_SESSION_VERSION");
         let saved_d = std::env::var_os("XDG_CURRENT_DESKTOP");
         unsafe {

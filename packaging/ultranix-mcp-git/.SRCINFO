@@ -24,14 +24,7 @@ pkgbase = ultranix-mcp-git
 	optdepends = onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds
 	optdepends = grim: whitelisted system_command capture helper (wlroots)
 	optdepends = slurp: whitelisted system_command region-picker (wlroots)
-	optdepends = xdotool: X11 input fallback + pointer position (X11 sessions only)
-	optdepends = scrot: X11 capture fallback (X11 sessions only)
-	optdepends = wmctrl: X11 window-management fallback (X11 sessions only)
-	optdepends = xclip: X11 clipboard tool used by the clipboard backend
-	optdepends = xsel: X11 clipboard clear helper used by the clipboard backend
 	optdepends = kdotool: KDE KWin window-management helper
-	optdepends = xorg-xrandr: X11 output-geometry enrichment for the capture backend (X11 sessions only)
-	optdepends = xorg-xprop: X11 _NET_WM_STATE enrichment for the window backend (X11 sessions only)
 	provides = ultranix-mcp
 	conflicts = ultranix-mcp
 	conflicts = ultranix-mcp-bin

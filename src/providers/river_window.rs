@@ -81,8 +81,6 @@ fn river_session() -> Option<()> {
 }
 
 /// Pinned `<bin> <args>` -> stdout bytes; non-zero exit is an error.
-/// (Sibling copies live in `kdotool_window.rs` / `x11_window.rs` /
-/// `clipboard.rs`.)
 async fn run(bin: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = spawn::command(bin, args);
     let out = spawn::output_within(&mut cmd, spawn::SUBPROCESS_TIMEOUT)

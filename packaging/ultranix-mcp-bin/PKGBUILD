@@ -22,15 +22,8 @@ optdepends=(
   'at-spi2-core: semantic UI tree (a11y backend)'
   'grim: whitelisted system_command capture helper (wlroots)'
   'slurp: whitelisted system_command region-picker (wlroots)'
-  'xdotool: X11 input fallback + pointer position (X11 sessions only)'
-  'scrot: X11 capture fallback (X11 sessions only)'
-  'wmctrl: X11 window-management fallback (X11 sessions only)'
-  'xclip: X11 clipboard tool used by the clipboard backend'
-  'xsel: X11 clipboard clear helper used by the clipboard backend'
   'kdotool: KDE KWin window-management helper'
   'river: riverctl for the river window rung (focused-view window_control only - no list IPC) - v1.4.0+'
-  'xorg-xrandr: X11 output-geometry enrichment for the capture backend (X11 sessions only)'
-  'xorg-xprop: X11 _NET_WM_STATE enrichment for the window backend (X11 sessions only)'
 )
 provides=('ultranix-mcp')
 conflicts=('ultranix-mcp' 'ultranix-mcp-git')

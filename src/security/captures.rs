@@ -1,8 +1,8 @@
 //! Capture scratch directories and no-follow opens - docs/TOOLS.md
 //! "Capture Output Writes" and THREAT_MODEL.md §4.6.
 //!
-//! Capture tools and capture-adjacent whitelist binaries (`grim`, `scrot`)
-//! never write to a caller-chosen path. The server creates a **fresh
+//! Capture tools and capture-adjacent whitelist binaries (`grim`) never
+//! write to a caller-chosen path. The server creates a **fresh
 //! `mktemp`-style directory**(mode `0700`) per capture under
 //! `~/.ultranix-mcp/captures/` (preferred) - falling back to `/tmp` when
 //! the state directory is unavailable - and passes the spawned binary a

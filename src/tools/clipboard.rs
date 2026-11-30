@@ -28,16 +28,11 @@ use crate::traits::ClipboardProvider;
 /// MCP payload and what a pasted-secret sized blob can occupy.
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 
-/// X11 selection atoms that mean "text" - accepted in `clipboard_get`'s
-/// `mime` alongside real `text/*` types (an X11 TARGETS list speaks
-/// atoms, not MIME strings).
-const X11_TEXT_ATOMS: &[&str] = &["UTF8_STRING", "STRING", "TEXT", "COMPOUND_TEXT"];
-
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ClipboardGetParams {
-    /// MIME type to read - "text/plain" (default), another text/* type
-    /// or X11 text atom, or "list" to enumerate offered types
+    /// MIME type to read - "text/plain" (default), another text/* type,
+    /// or "list" to enumerate offered types
     #[serde(default = "default_mime")]
     #[schemars(length(min = 1, max = 256))]
     mime: String,
@@ -104,16 +99,15 @@ fn clipboard_provider(p: &Providers) -> Result<&dyn ClipboardProvider, ErrorData
         .ok_or_else(|| provider_unavailable("ClipboardProvider"))
 }
 
-/// Whether `mime` names the text read channel: any `text/*` type or an
-/// X11 text atom ([`X11_TEXT_ATOMS`]), case-insensitive. The provider
-/// contract is text-first, so every accepted value reads the same
-/// channel - `mime` is a selection/validation surface, not a decoder.
+/// Whether `mime` names the text read channel: any `text/*` type,
+/// case-insensitive. The provider contract is text-first, so every
+/// accepted value reads the same channel - `mime` is a
+/// selection/validation surface, not a decoder.
 fn is_text_mime(mime: &str) -> bool {
     mime.len() <= 256
-        && (mime
+        && mime
             .get(..5)
             .is_some_and(|p| p.eq_ignore_ascii_case("text/"))
-            || X11_TEXT_ATOMS.iter().any(|a| a.eq_ignore_ascii_case(mime)))
 }
 
 async fn clipboard_get(
@@ -232,17 +226,8 @@ mod tests {
     }
 
     #[test]
-    fn is_text_mime_accepts_text_types_and_x11_atoms() {
-        for m in [
-            "text/plain",
-            "TEXT/html",
-            "text/plain;charset=utf-8",
-            "UTF8_STRING",
-            "utf8_string",
-            "STRING",
-            "TEXT",
-            "text",
-        ] {
+    fn is_text_mime_accepts_text_types() {
+        for m in ["text/plain", "TEXT/html", "text/plain;charset=utf-8"] {
             assert!(is_text_mime(m), "{m}");
         }
         for m in [
@@ -250,7 +235,7 @@ mod tests {
             "application/octet-stream",
             "textx/plain",
             "textplain",
-            "UTF8_STRIN",
+            "UTF8_STRING",
         ] {
             assert!(!is_text_mime(m), "{m}");
         }
@@ -278,8 +263,8 @@ mod tests {
         let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
         assert_eq!(v["mimes"], json!(["text/plain", "UTF8_STRING"]));
 
-        // X11 atom and other text/* types read the same text channel.
-        for mime in ["UTF8_STRING", "text/html"] {
+        // Other text/* types read the same text channel.
+        for mime in ["text/html", "text/plain;charset=utf-8"] {
             let r = dispatch("clipboard_get", &args(json!({"mime": mime})), &p)
                 .await
                 .unwrap()
@@ -415,7 +400,7 @@ mod tests {
         // both mutating tools must challenge without a token, accept the
         // retry bound to the same args, and leave `clipboard_get` ungated.
         let tmp = tempfile::tempdir().unwrap();
-        let sec = crate::security::SecurityContext::new(tmp.path(), false, false).unwrap();
+        let sec = crate::security::SecurityContext::new(tmp.path(), false).unwrap();
         let p = providers();
         const SESSION: &str = "clipboard-test-session";
 

@@ -47,6 +47,16 @@ portal-backed sessions hold one RemoteDesktop PipeWire stream per
 stream, and `latest` learns to long-poll so agents stop busy-polling
 for frames.
 
+### Removed
+
+- **X11 backend removed - Wayland-only** - the X11/XWayland fallback
+  providers (`scrot` capture, `xdotool` input, `wmctrl` window
+  management, `xclip`/`xsel` clipboard) and their detect/whitelist
+  plumbing are gone. A session with no Wayland display resolves
+  `Headless` with honest-empty ladders; `kdotool` still drives KWin on
+  Wayland Plasma. X11 binaries were dropped from the command whitelist,
+  the pin set, and the packaging optdepends.
+
 ### Added
 
 - **`WlrToplevelWindow` provider** - `WindowProvider` over

@@ -832,7 +832,7 @@ mod tests {
     async fn run_through_secured_dispatch_executes() {
         let (_t, store) = store_with(&[("nap.json", SLEEP_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
 
         let res = run_by_name(
             &store,
@@ -861,7 +861,7 @@ mod tests {
         }"#;
         let (_t, store) = store_with(&[("s.json", manifest)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
 
         let err = run_by_name(
             &store,
@@ -894,7 +894,7 @@ mod tests {
     async fn run_secured_records_audit_for_each_step() {
         let (_t, store) = store_with(&[("nap.json", SLEEP_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         run_by_name(
             &store,
             "nap",
@@ -1035,7 +1035,7 @@ mod tests {
         // call plugin tools even when the tool's own name passes.
         let (_t, store) = store_with(&[("d.json", EXPOSED_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.deny_tools.insert("plugin_run".to_string());
         sec.set_policy(p);
@@ -1058,7 +1058,7 @@ mod tests {
         // not dispatch them (MethodNotFound + CategoryDisabled).
         let (_t, store) = store_with(&[("d.json", EXPOSED_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         sec.categories = Some(vec!["mouse".to_string()]);
         let err = run_exposed_tool(
             &store,
@@ -1088,7 +1088,7 @@ mod tests {
         let prev = std::env::var_os("ULTRANIX_MCP_STATE_DIR");
         unsafe { std::env::set_var("ULTRANIX_MCP_STATE_DIR", state.path()) };
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let res = crate::tools::call_tool_secured(
             "deploy_notes",
             args(json!({"ms": 0})),
@@ -1116,7 +1116,7 @@ mod tests {
         // primary policy check - before dispatch, so no manifest is
         // needed.
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.deny_tools.insert("deploy_notes".to_string());
         sec.set_policy(p);
@@ -1141,7 +1141,7 @@ mod tests {
         // `allow_tools` without the plugin tool's name -> denied by the
         // primary check, consistent with `Role::allows` semantics.
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.allow_tools = Some(
             ["plugin_run".to_string(), "metrics".to_string()]
@@ -1178,7 +1178,7 @@ mod tests {
         // manifest is reachable under either name.
         let (_t, store) = store_with(&[("d.json", EXPOSED_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.deny_tools.insert("deploy-notes".to_string());
         sec.set_policy(p);
@@ -1202,7 +1202,7 @@ mod tests {
         // the name-addressed path would bypass the tool deny.
         let (_t, store) = store_with(&[("d.json", EXPOSED_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.deny_tools.insert("deploy_notes".to_string());
         sec.set_policy(p);
@@ -1225,7 +1225,7 @@ mod tests {
         // `plugin_run` call too, not only the exposed `deploy_notes`.
         let (_t, store) = store_with(&[("d.json", EXPOSED_PLUGIN)]);
         let sec_tmp = tempfile::tempdir().unwrap();
-        let mut sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.deny_tools.insert("deploy-notes".to_string());
         sec.set_policy(p);

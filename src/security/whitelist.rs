@@ -1,14 +1,13 @@
 //! Arg-constrained command whitelist - SECURITY.md "Arg-constrained command
 //! whitelist" and docs/TOOLS.md `system_command`.
 //!
-//! Membership in the closed set `{grim, slurp, hyprctl, scrot, xdotool,
-//! wmctrl}` is necessary but not sufficient: each member's argv is
-//! constrained here, and every binary is resolved to an absolute path at
-//! startup and pinned so a later `PATH` hijack cannot substitute a trojan.
-//! The pin set is wider than the invocable set - provider-internal
-//! helpers (`xrandr`, `xprop`, `wl-copy`, `wl-paste`, `xclip`, `xsel`,
-//! `kdotool`) are resolved-and-spawned by providers but have no
-//! `validate_command` arm, so `system_command` can never reach them.
+//! Membership in the closed set `{grim, slurp, hyprctl}` is necessary but
+//! not sufficient: each member's argv is constrained here, and every
+//! binary is resolved to an absolute path at startup and pinned so a later
+//! `PATH` hijack cannot substitute a trojan. The pin set is wider than the
+//! invocable set - provider-internal helpers (`wl-copy`, `wl-paste`,
+//! `kdotool`, `riverctl`) are resolved-and-spawned by providers but have
+//! no `validate_command` arm, so `system_command` can never reach them.
 //!
 //! `busctl`/`gdbus` are deliberately absent - generic D-Bus clients are
 //! arbitrary-exec primitives (THREAT_MODEL.md §4.10); D-Bus work happens
@@ -21,14 +20,12 @@ use crate::security::paths;
 use crate::security::sanitize::{SanitizeError, sanitize_arg};
 
 /// Binaries that may ever be spawned by `system_command`.
-/// Pin set - includes provider-internal helpers (`xrandr`, `xprop`,
-/// `wl-copy`, `wl-paste`, `xclip`, `xsel`, `kdotool`, `riverctl`) that
-/// are resolved-and-spawned by X11/clipboard/compositor providers but
-/// have no `validate_command` arm, so `system_command` cannot invoke
-/// them.
+/// Pin set - includes provider-internal helpers (`wl-copy`, `wl-paste`,
+/// `kdotool`, `riverctl`) that are resolved-and-spawned by
+/// clipboard/compositor providers but have no `validate_command` arm, so
+/// `system_command` cannot invoke them.
 pub const WHITELIST: &[&str] = &[
-    "grim", "slurp", "hyprctl", "scrot", "xdotool", "wmctrl", "xrandr", "xprop", "wl-copy",
-    "wl-paste", "xclip", "xsel", "kdotool", "riverctl",
+    "grim", "slurp", "hyprctl", "wl-copy", "wl-paste", "kdotool", "riverctl",
 ];
 
 /// Schema-level cap on argv length (docs/TOOLS.md `system_command.args.maxItems`).
@@ -135,19 +132,15 @@ impl PinnedBins {
     /// Validate `cmd` + `args` against the per-binary constraints and return
     /// a spawn-ready [`AbsoluteInvocation`].
     ///
-    /// `x11_active` gates `xdotool`/`wmctrl` - they are refused on native
-    /// Wayland sessions (they are the X11/XWayland fallback backend).
-    ///
-    /// `capture_out` is the **server-supplied**output path for `grim`/
-    /// `scrot` (inside a fresh `0700` dir from [`crate::security::captures`]);
-    /// required for those two, forbidden for every other command. Callers
+    /// `capture_out` is the **server-supplied** output path for `grim`
+    /// (inside a fresh `0700` dir from [`crate::security::captures`]);
+    /// required for `grim`, forbidden for every other command. Callers
     /// never supply an output file argument - the whitelist enforces that
     /// structurally.
     pub fn validate_command(
         &self,
         cmd: &str,
         args: &[String],
-        x11_active: bool,
         capture_out: Option<&Path>,
     ) -> Result<AbsoluteInvocation, WhitelistError> {
         if args.len() > MAX_ARGS {
@@ -175,10 +168,6 @@ impl PinnedBins {
                 validate_grim(cmd, args, &mut argv)?;
                 argv.push(capture_arg(cmd, capture_out)?);
             }
-            "scrot" => {
-                validate_scrot(cmd, args, &mut argv)?;
-                argv.push(capture_arg(cmd, capture_out)?);
-            }
             "slurp" => {
                 reject_capture_out(cmd, capture_out)?;
                 validate_slurp(cmd, args, &mut argv)?;
@@ -186,28 +175,6 @@ impl PinnedBins {
             "hyprctl" => {
                 reject_capture_out(cmd, capture_out)?;
                 validate_hyprctl(cmd, args, &mut argv)?;
-            }
-            "xdotool" => {
-                reject_capture_out(cmd, capture_out)?;
-                if !x11_active {
-                    return Err(arg_constraint(
-                        cmd,
-                        "permitted only under the X11/XWayland fallback backend",
-                    ));
-                }
-                validate_xdotool(cmd, args, &mut argv)?;
-            }
-            "wmctrl" => {
-                reject_capture_out(cmd, capture_out)?;
-                if !x11_active {
-                    return Err(arg_constraint(
-                        cmd,
-                        "permitted only under the X11/XWayland fallback backend",
-                    ));
-                }
-                // wmctrl exposes no exec-capable subcommand - the X11
-                // gate + sanitization are the constraint.
-                argv.extend(args.iter().cloned());
             }
             _ => return Err(WhitelistError::NotWhitelisted(cmd.to_string())),
         }
@@ -233,7 +200,7 @@ fn is_executable(path: &Path) -> bool {
             .unwrap_or(false)
 }
 
-/// `grim`/`scrot` output path: server-supplied only. Validated against the
+/// `grim` output path: server-supplied only. Validated against the
 /// path whitelist's *parent* rule (the leaf does not exist yet - the spawned
 /// binary creates it).
 fn capture_arg(cmd: &str, capture_out: Option<&Path>) -> Result<String, WhitelistError> {
@@ -285,129 +252,6 @@ fn validate_grim(cmd: &str, args: &[String], argv: &mut Vec<String>) -> Result<(
         argv.push(flag.to_string());
         argv.push(val.clone());
     }
-    Ok(())
-}
-
-/// `scrot [-s] [-d <sec>]` - no caller `[file]` argument.
-fn validate_scrot(
-    cmd: &str,
-    args: &[String],
-    argv: &mut Vec<String>,
-) -> Result<(), WhitelistError> {
-    let mut seen_s = false;
-    let mut seen_d = false;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "-s" => {
-                if seen_s {
-                    return Err(arg_constraint(cmd, "duplicate -s"));
-                }
-                seen_s = true;
-                argv.push("-s".into());
-            }
-            "-d" => {
-                if seen_d {
-                    return Err(arg_constraint(cmd, "duplicate -d"));
-                }
-                seen_d = true;
-                let val = it
-                    .next()
-                    .ok_or_else(|| arg_constraint(cmd, "-d requires a seconds value"))?;
-                if val.parse::<f64>().map(|v| v >= 0.0).unwrap_or(false) {
-                    argv.push("-d".into());
-                    argv.push(val.clone());
-                } else {
-                    return Err(arg_constraint(
-                        cmd,
-                        format!("-d expects a non-negative number of seconds, got {val:?}"),
-                    ));
-                }
-            }
-            _ => {
-                return Err(arg_constraint(
-                    cmd,
-                    format!("unsupported argument {a:?} - only -s and -d <sec> are allowed"),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// `xdotool` subcommands that `system_command` may invoke. Pointing,
-/// typing, and window queries only - the exec-capable primitives
-/// (`exec`, `execsync`, `behave`, `behave_screen_edge`) are denied the
-/// same way `hyprctl dispatch exec` is (THREAT_MODEL §7).
-const XDOTOOL_SUBCOMMANDS: &[&str] = &[
-    // pointer
-    "mousemove",
-    "mousemove_relative",
-    "click",
-    "mousedown",
-    "mouseup",
-    "getmouselocation",
-    // keyboard
-    "type",
-    "key",
-    "keydown",
-    "keyup",
-    // window ops / queries (no exec primitives)
-    "windowactivate",
-    "windowfocus",
-    "windowraise",
-    "windowminimize",
-    "windowmap",
-    "windowunmap",
-    "windowsize",
-    "windowmove",
-    "windowclose",
-    "getactivewindow",
-    "getwindowname",
-    "getwindowpid",
-    "getwindowgeometry",
-    "getwindowfocus",
-    "getdisplaygeometry",
-    "get_desktop",
-    "get_num_desktops",
-    "search",
-];
-
-fn validate_xdotool(
-    cmd: &str,
-    args: &[String],
-    argv: &mut Vec<String>,
-) -> Result<(), WhitelistError> {
-    // The first non-flag argument is the subcommand. xdotool takes
-    // global flags before it; the value-taking ones must be skipped so
-    // their operand isn't mistaken for the subcommand.
-    const VALUE_FLAGS: &[&str] = &[
-        "--delay",
-        "--repeat-delay",
-        "--repeat",
-        "--window",
-        "--screen",
-    ];
-    let mut it = args.iter();
-    let mut sub = None;
-    while let Some(a) = it.next() {
-        if a.starts_with('-') {
-            if VALUE_FLAGS.contains(&a.as_str()) {
-                it.next(); // consume the flag's operand
-            }
-            continue;
-        }
-        sub = Some(a.as_str());
-        break;
-    }
-    let sub = sub.ok_or_else(|| arg_constraint(cmd, "missing subcommand"))?;
-    if !XDOTOOL_SUBCOMMANDS.contains(&sub) {
-        return Err(arg_constraint(
-            cmd,
-            format!("unsupported subcommand {sub:?} - exec-capable and unlisted verbs are denied"),
-        ));
-    }
-    argv.extend(args.iter().cloned());
     Ok(())
 }
 
@@ -551,7 +395,7 @@ mod tests {
             s(&["-g", "0,0 100x100", "-o", "HDMI-A-1"]),
         ] {
             let inv = pins
-                .validate_command("grim", &args, false, Some(&out))
+                .validate_command("grim", &args, Some(&out))
                 .unwrap_or_else(|e| panic!("grim {args:?} should pass: {e}"));
             assert_eq!(inv.abs_path, Path::new("/pinned/grim"));
             assert_eq!(inv.argv.last().unwrap(), &out.to_string_lossy());
@@ -573,50 +417,13 @@ mod tests {
             s(&["-o", "a", "-o", "b"]), // duplicate
         ] {
             assert!(
-                pins.validate_command("grim", &args, false, Some(&out))
+                pins.validate_command("grim", &args, Some(&out))
                     .is_err(),
                 "grim {args:?} must be denied"
             );
         }
         // And without a server-supplied path grim is refused outright.
-        assert!(pins.validate_command("grim", &[], false, None).is_err());
-    }
-
-    // ---- scrot -----------------------------------------------------------
-
-    #[test]
-    fn scrot_accepts_sanctioned_forms() {
-        let pins = pins_all(Path::new("/pinned"));
-        let cap = capture_dir();
-        let out = cap.path().join("shot.png");
-        for args in [vec![], s(&["-s"]), s(&["-d", "2"]), s(&["-s", "-d", "1"])] {
-            assert!(
-                pins.validate_command("scrot", &args, false, Some(&out))
-                    .is_ok(),
-                "scrot {args:?} should pass"
-            );
-        }
-    }
-
-    #[test]
-    fn scrot_denies_paths_and_bad_flags() {
-        let pins = pins_all(Path::new("/pinned"));
-        let cap = capture_dir();
-        let out = cap.path().join("shot.png");
-        for args in [
-            s(&["out.png"]),
-            s(&["-o", "x"]),
-            s(&["-d", "abc"]),
-            s(&["-d", "-1"]),
-            s(&["-u"]),
-            s(&["-d", "1", "-d", "2"]),
-        ] {
-            assert!(
-                pins.validate_command("scrot", &args, false, Some(&out))
-                    .is_err(),
-                "scrot {args:?} must be denied"
-            );
-        }
+        assert!(pins.validate_command("grim", &[], None).is_err());
     }
 
     // ---- slurp -----------------------------------------------------------
@@ -633,7 +440,7 @@ mod tests {
             s(&["-d", "-f", "%w"]),
         ] {
             let inv = pins
-                .validate_command("slurp", &args, false, None)
+                .validate_command("slurp", &args, None)
                 .unwrap_or_else(|e| panic!("slurp {args:?} should pass: {e}"));
             assert_eq!(inv.argv[0], "slurp");
         }
@@ -652,7 +459,7 @@ mod tests {
             s(&["-f", "a", "-z"]), // unknown trailing flag
         ] {
             assert!(
-                pins.validate_command("slurp", &args, false, None).is_err(),
+                pins.validate_command("slurp", &args, None).is_err(),
                 "slurp {args:?} must be denied"
             );
         }
@@ -662,7 +469,7 @@ mod tests {
     fn slurp_rejects_metachars_via_defense_in_depth() {
         let pins = pins_all(Path::new("/pinned"));
         let err = pins
-            .validate_command("slurp", &s(&["-f", "%x;rm -rf /"]), false, None)
+            .validate_command("slurp", &s(&["-f", "%x;rm -rf /"]), None)
             .unwrap_err();
         assert!(matches!(err, WhitelistError::Sanitize(_)));
     }
@@ -681,7 +488,7 @@ mod tests {
             s(&["-j", "monitors"]),
         ] {
             assert!(
-                pins.validate_command("hyprctl", &args, false, None).is_ok(),
+                pins.validate_command("hyprctl", &args, None).is_ok(),
                 "hyprctl {args:?} should pass"
             );
         }
@@ -699,7 +506,7 @@ mod tests {
             s(&["-j", "dispatch", "workspace", "1"]),
         ] {
             assert!(
-                pins.validate_command("hyprctl", &args, false, None).is_ok(),
+                pins.validate_command("hyprctl", &args, None).is_ok(),
                 "hyprctl {args:?} should pass"
             );
         }
@@ -725,73 +532,9 @@ mod tests {
             s(&["-j", "-j", "clients"]),        // -j only once, leading
         ] {
             assert!(
-                pins.validate_command("hyprctl", &args, false, None)
+                pins.validate_command("hyprctl", &args, None)
                     .is_err(),
                 "hyprctl {args:?} must be denied"
-            );
-        }
-    }
-
-    // ---- xdotool / wmctrl ------------------------------------------------
-
-    #[test]
-    fn x11_tools_gated_on_session() {
-        let pins = pins_all(Path::new("/pinned"));
-        // X11 fallback active -> permitted
-        assert!(
-            pins.validate_command("xdotool", &s(&["key", "Return"]), true, None)
-                .is_ok()
-        );
-        assert!(
-            pins.validate_command("wmctrl", &s(&["-l"]), true, None)
-                .is_ok()
-        );
-        // Wayland session -> ArgConstraintViolation
-        for cmd in ["xdotool", "wmctrl"] {
-            let err = pins
-                .validate_command(cmd, &s(&["-l"]), false, None)
-                .unwrap_err();
-            assert!(
-                matches!(err, WhitelistError::ArgConstraint { .. }),
-                "{cmd} on Wayland must be ArgConstraint, got {err:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn xdotool_exec_primitives_denied() {
-        let pins = pins_all(Path::new("/pinned"));
-        for bad in [
-            s(&["exec", "firefox"]),
-            s(&["execsync", "sh"]),
-            s(&["behave", "1", "exec", "xterm"]),
-            s(&["behave_screen_edge", "top-left", "exec", "xterm"]),
-            s(&["desktops_follow_windows"]), // unknown verb
-            s(&[]),                          // missing subcommand
-        ] {
-            let err = pins
-                .validate_command("xdotool", &bad, true, None)
-                .unwrap_err();
-            assert!(
-                matches!(err, WhitelistError::ArgConstraint { .. }),
-                "xdotool {bad:?} must be ArgConstraint, got {err:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn xdotool_allowed_subcommands_pass() {
-        let pins = pins_all(Path::new("/pinned"));
-        for ok in [
-            s(&["key", "Return"]),
-            s(&["mousemove", "100", "200"]),
-            s(&["type", "--delay", "0", "--", "hello"]),
-            s(&["getmouselocation", "--shell"]),
-            s(&["--delay", "10", "click", "1"]), // global flag before verb
-        ] {
-            assert!(
-                pins.validate_command("xdotool", &ok, true, None).is_ok(),
-                "xdotool {ok:?} must be permitted"
             );
         }
     }
@@ -802,7 +545,7 @@ mod tests {
     fn unlisted_commands_rejected() {
         let pins = pins_all(Path::new("/pinned"));
         for cmd in ["curl", "sh", "busctl", "gdbus", "bash", "grim2"] {
-            let err = pins.validate_command(cmd, &[], false, None).unwrap_err();
+            let err = pins.validate_command(cmd, &[], None).unwrap_err();
             assert!(
                 matches!(err, WhitelistError::NotWhitelisted(_)),
                 "{cmd} must be NotWhitelisted, got {err:?}"
@@ -815,7 +558,7 @@ mod tests {
         // grim resolved but hyprctl absent from PATH at pin time.
         let pins = pins_some(Path::new("/pinned"), &["grim"]);
         let err = pins
-            .validate_command("hyprctl", &s(&["clients"]), false, None)
+            .validate_command("hyprctl", &s(&["clients"]), None)
             .unwrap_err();
         assert!(matches!(err, WhitelistError::NotWhitelisted(_)));
     }
@@ -823,9 +566,9 @@ mod tests {
     #[test]
     fn kdotool_is_pin_only_never_invocable() {
         // `kdotool` is a WHITELIST member (providers may pin+spawn it
-        // internally) but has no `validate_command` arm - same contract
-        // as `xrandr`/`xprop` - so `system_command` must reject it as
-        // NotWhitelisted even though the pin resolves.
+        // internally) but has no `validate_command` arm - so
+        // `system_command` must reject it as NotWhitelisted even though
+        // the pin resolves.
         assert!(WHITELIST.contains(&"kdotool"));
         let pins = pins_all(Path::new("/pinned"));
         assert!(pins.is_available("kdotool"));
@@ -835,7 +578,7 @@ mod tests {
             s(&["windowactivate", "1"]),
         ] {
             let err = pins
-                .validate_command("kdotool", &args, true, None)
+                .validate_command("kdotool", &args, None)
                 .unwrap_err();
             assert!(
                 matches!(err, WhitelistError::NotWhitelisted(_)),
@@ -846,17 +589,16 @@ mod tests {
 
     #[test]
     fn clipboard_helpers_are_pin_only_never_invocable() {
-        // `wl-copy`/`wl-paste`/`xclip`/`xsel`/`riverctl` are WHITELIST
-        // members - the clipboard/river providers pin+spawn them
-        // internally - but none has a `validate_command` arm (same
-        // contract as `xrandr`/`xprop`/`kdotool`), so `system_command`
-        // must reject every one as NotWhitelisted even though the pins
-        // resolve.
+        // `wl-copy`/`wl-paste`/`riverctl` are WHITELIST members - the
+        // clipboard/river providers pin+spawn them internally - but none
+        // has a `validate_command` arm (same contract as `kdotool`), so
+        // `system_command` must reject every one as NotWhitelisted even
+        // though the pins resolve.
         let pins = pins_all(Path::new("/pinned"));
-        for cmd in ["wl-copy", "wl-paste", "xclip", "xsel", "riverctl"] {
+        for cmd in ["wl-copy", "wl-paste", "riverctl"] {
             assert!(WHITELIST.contains(&cmd), "{cmd} must be a member");
             assert!(pins.is_available(cmd), "{cmd} must resolve a pin");
-            let err = pins.validate_command(cmd, &s(&[]), true, None).unwrap_err();
+            let err = pins.validate_command(cmd, &s(&[]), None).unwrap_err();
             assert!(
                 matches!(err, WhitelistError::NotWhitelisted(_)),
                 "{cmd} must be NotWhitelisted, got {err:?}"
@@ -869,9 +611,9 @@ mod tests {
         let pins = pins_all(Path::new("/pinned"));
         let cap = capture_dir();
         let out = cap.path().join("x.png");
-        for cmd in ["slurp", "hyprctl", "xdotool", "wmctrl"] {
+        for cmd in ["slurp", "hyprctl"] {
             assert!(
-                pins.validate_command(cmd, &[], true, Some(&out)).is_err(),
+                pins.validate_command(cmd, &[], Some(&out)).is_err(),
                 "{cmd} must not accept a capture path"
             );
         }
@@ -883,7 +625,7 @@ mod tests {
         // /etc exists and canonicalizes, but is not an allowed root -
         // a path-whitelist failure (-32004), not an arg constraint.
         let err = pins
-            .validate_command("grim", &[], false, Some(Path::new("/etc/evil.png")))
+            .validate_command("grim", &[], Some(Path::new("/etc/evil.png")))
             .unwrap_err();
         assert!(matches!(err, WhitelistError::Path(_)));
     }
@@ -895,7 +637,7 @@ mod tests {
         // (-32006), not merely "not whitelisted" (-32003) - callers map
         // the variants to distinct error codes.
         let err = pins
-            .validate_command("grim;rm", &[], false, None)
+            .validate_command("grim;rm", &[], None)
             .unwrap_err();
         assert!(matches!(err, WhitelistError::Sanitize(_)));
     }
@@ -904,7 +646,7 @@ mod tests {
     fn argv_too_long_rejected() {
         let pins = pins_all(Path::new("/pinned"));
         let args: Vec<String> = (0..MAX_ARGS + 1).map(|i| i.to_string()).collect();
-        assert!(pins.validate_command("slurp", &args, false, None).is_err());
+        assert!(pins.validate_command("slurp", &args, None).is_err());
     }
 
     // ---- pinning ---------------------------------------------------------

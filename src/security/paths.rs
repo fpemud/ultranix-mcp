@@ -5,7 +5,7 @@
 //! - `/tmp`
 //! - `~/.ultranix-mcp/**`
 //!
-//! `$HOME` at large is **not**an allowed root - a `scrot -o ~/.bashrc`-style
+//! `$HOME` at large is **not** an allowed root - a `grim -o ~/.bashrc`-style
 //! call would turn a capture tool into a dotfile-overwrite vector. Symlinks
 //! are resolved *before* the prefix check, so a symlink inside `/tmp` that
 //! points at `$HOME` is rejected.

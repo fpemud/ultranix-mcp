@@ -89,13 +89,8 @@
             grim
             slurp
             wl-clipboard
-            xclip
-            xsel
             sway
             kdotool
-            xdotool
-            scrot
-            wmctrl
           ];
         };
 

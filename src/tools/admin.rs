@@ -974,7 +974,7 @@ mod tests {
     async fn replay_of_destructive_action_rechallenges_consent() {
         let (_tmp, store) = tmp_store();
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let rec_args = json!({"command": "slurp", "args": ["-f", "%x"]});
         record(&store, "system_command", rec_args.clone());
 
@@ -1008,7 +1008,7 @@ mod tests {
     async fn replay_non_destructive_through_secured_path_executes() {
         let (_tmp, store) = tmp_store();
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         record(&store, "sleep", json!({"ms": 0}));
 
         let secured = Secured {
@@ -1033,7 +1033,7 @@ mod tests {
         // End-to-end through call_tool_secured: the destructive class is
         // challenged before dispatch ever reaches the store.
         let sec_tmp = tempfile::tempdir().unwrap();
-        let sec = SecurityContext::new(sec_tmp.path(), false, false).unwrap();
+        let sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let p = providers();
 
         for (name, a) in [

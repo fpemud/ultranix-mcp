@@ -45,8 +45,7 @@ use crate::traits::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionType {
     Wayland,
-    X11,
-    /// tty / ssh / container - no display to automate.
+    /// tty / ssh / container / X11 - no Wayland display to automate.
     Headless,
 }
 
@@ -129,12 +128,12 @@ impl SessionInfo {
 
         let session_type = match raw_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("wayland") => SessionType::Wayland,
-            Some("x11") => SessionType::X11,
-            // "tty", "unspecified", unset: infer from display vars before
-            // declaring the session headless - e.g. a Wayland session
-            // entered via `dbus-run-session` may lack XDG_SESSION_TYPE.
+            // "tty", "unspecified", unset: infer from the Wayland display
+            // var before declaring the session headless - e.g. a Wayland
+            // session entered via `dbus-run-session` may lack
+            // XDG_SESSION_TYPE. X11-only sessions carry no Wayland
+            // display and resolve to Headless (nothing to automate).
             _ if wayland_display.is_some() => SessionType::Wayland,
-            _ if display.is_some() => SessionType::X11,
             _ => SessionType::Headless,
         };
 
@@ -186,11 +185,6 @@ impl SessionInfo {
         self.session_type == SessionType::Wayland
     }
 
-    /// X11 transport (`XDG_SESSION_TYPE=x11` or inferred).
-    pub fn is_x11(&self) -> bool {
-        self.session_type == SessionType::X11
-    }
-
     /// wlroots-family session - Hyprland, sway, Wayfire, river. These
     /// route to the `wlr-*` capture/input rungs and the layer-shell
     /// overlay; KDE/GNOME do not.
@@ -208,8 +202,6 @@ pub enum CaptureBackend {
     Grim,
     /// XDG `org.freedesktop.portal.Screenshot` - universal last resort.
     Portal,
-    /// `scrot` subprocess - X11-native capture.
-    Scrot,
 }
 
 /// Ordered candidates for the input slot.
@@ -217,8 +209,6 @@ pub enum CaptureBackend {
 pub enum InputBackend {
     /// wlr-virtual-pointer + virtual-keyboard (compositor-native).
     Wlr,
-    /// `xdotool` subprocess - X11-native injection.
-    Xdotool,
     /// `/dev/uinput` kernel-level injection - display-agnostic fallback.
     UInput,
     /// XDG `org.freedesktop.portal.RemoteDesktop` - universal last resort.
@@ -232,10 +222,9 @@ pub enum WindowBackend {
     Hyprctl,
     /// sway IPC direct to `$SWAYSOCK` - `providers::sway_window`.
     SwayIpc,
-    /// `kdotool` subprocess - KWin window management on Wayland *and*
-    /// X11 (KDE rung). `providers::kdotool_window`, backend name
-    /// `"kdotool"`; drops out when the pin or KDE session marker is
-    /// absent.
+    /// `kdotool` subprocess - KWin window management on Wayland.
+    /// `providers::kdotool_window`, backend name `"kdotool"`; drops out
+    /// when the pin or KDE session marker is absent.
     Kdotool,
     /// Wayfire `ipc` plugin socket (`$WAYFIRE_SOCKET`), length-prefixed
     /// JSON. `providers::wayfire_window`, backend name `"wayfire-ipc"`.
@@ -256,8 +245,6 @@ pub enum WindowBackend {
     /// fallback for every wlroots compositor and the only rung on
     /// niri/labwc/unknown-wlroots sessions.
     WlrToplevel,
-    /// `wmctrl` + `xdotool` - X11 EWMH window management.
-    Wmctrl,
 }
 
 /// Ordered candidates for the visual-overlay slot (`screen_highlight`).
@@ -294,8 +281,6 @@ pub enum BrowserBackend {
 pub enum ClipboardBackend {
     /// `wl-copy`/`wl-paste` (wl-clipboard) - Wayland-native clipboard.
     WlClipboard,
-    /// `xclip` (+ `xsel` for clear) - X11 and XWayland clipboard.
-    Xclip,
 }
 
 /// The ordered ladders [`detect_providers`] walks, resolved from session
@@ -319,36 +304,30 @@ pub struct DetectionPlan {
 ///   Wayland sessions; `Portal -> None` on KDE/GNOME Wayland (they
 ///   implement neither wlr-screencopy nor grim-compatible protocols, so
 ///   probing those rungs could never succeed - the portal is the real
-///   mechanism); `Scrot -> Portal -> None` on X11.
+///   mechanism).
 /// - input: `Wlr -> UInput -> Portal -> None` on wlroots and unknown
-///   Wayland; `Portal -> None` on KDE/GNOME Wayland;
-///   `Xdotool -> UInput -> Portal -> None` on X11 (X11-native first -
-///   uinput needs the udev rule).
+///   Wayland; `Portal -> None` on KDE/GNOME Wayland.
 /// - window: `Hyprctl -> WlrToplevel -> None` on Hyprland; `SwayIpc ->
 ///   WlrToplevel -> None` on sway; `WayfireIpc -> WlrToplevel -> None` on
 ///   Wayfire (`$WAYFIRE_SOCKET` `ipc`/`ipc-rules` plugins - drops out when
 ///   the socket is absent); `Riverctl -> WlrToplevel -> None` on river
 ///   (`riverctl` owns focused-view geometry, foreign-toplevel owns
-///   enumeration + per-window ops); `Kdotool -> None` on KDE Wayland;
-///   `Kdotool -> Wmctrl -> None` on KDE X11 (`kdotool` drives KWin on both
-///   transports and drops out when the pin or session marker is absent,
-///   but a Plasma X11 session always has EWMH `wmctrl` behind it);
-///   `GnomeShell -> None` on GNOME Wayland and `GnomeShell -> Wmctrl ->
-///   None` on GNOME X11 (the Window Calls extension -
-///   `org.gnome.Shell.Eval` stays deliberately unused); `WlrToplevel ->
-///   None` on other Wayland sessions (niri, labwc, ... - the only rung
-///   they get); `Wmctrl -> None` on other X11 sessions.
+///   enumeration + per-window ops); `Kdotool -> None` on KDE Wayland
+///   (`kdotool` drives KWin and drops out when the pin or session marker
+///   is absent); `GnomeShell -> None` on GNOME Wayland (the Window Calls
+///   extension - `org.gnome.Shell.Eval` stays deliberately unused);
+///   `WlrToplevel -> None` on other Wayland sessions (niri, labwc, ... -
+///   the only rung they get).
 /// - overlay: `WlrLayerShell -> None` on wlroots and unknown Wayland
-///   (the layer-shell protocol has no X11 analogue and no KDE/GNOME
-///   implementation - those sessions get an honest empty ladder).
+///   (the layer-shell protocol has no KDE/GNOME implementation - those
+///   sessions get an honest empty ladder).
 /// - ui_automation: `Atspi -> None` on any non-headless session - the
-///   accessibility bus is compositor-agnostic (Wayland and X11 alike).
+///   accessibility bus is compositor-agnostic.
 /// - vision: `Onnx -> None` on any non-headless session - frames come
 ///   from the capture slot, which is empty headless anyway.
 /// - browser: `Cdp -> None` on any non-headless session - the loopback
 ///   probe is cheap and no-op when nothing listens on :9222.
-/// - clipboard: `WlClipboard -> Xclip -> None` on Wayland (the X11 helpers
-///   still serve the selection through XWayland); `Xclip -> None` on X11.
+/// - clipboard: `WlClipboard -> None` on Wayland.
 /// - headless: every ladder is empty - there is no display to automate.
 pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
     // KDE/GNOME Wayland sessions are portal-native for capture, input
@@ -363,7 +342,6 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
             CaptureBackend::Grim,
             CaptureBackend::Portal,
         ],
-        SessionType::X11 => vec![CaptureBackend::Scrot, CaptureBackend::Portal],
         SessionType::Headless => vec![],
     };
 
@@ -371,11 +349,6 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
         SessionType::Wayland if portal_desktop => vec![InputBackend::Portal],
         SessionType::Wayland => vec![
             InputBackend::Wlr,
-            InputBackend::UInput,
-            InputBackend::Portal,
-        ],
-        SessionType::X11 => vec![
-            InputBackend::Xdotool,
             InputBackend::UInput,
             InputBackend::Portal,
         ],
@@ -395,19 +368,9 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
         }
         SessionKind::River => vec![WindowBackend::Riverctl, WindowBackend::WlrToplevel],
         SessionKind::Kde if session.is_wayland() => vec![WindowBackend::Kdotool],
-        // Plasma X11: kdotool is still the KWin-native rung, but a
-        // session without the pin/marker is not window-less - EWMH
-        // `wmctrl` manages X11 clients under KWin.
-        SessionKind::Kde if session.is_x11() => {
-            vec![WindowBackend::Kdotool, WindowBackend::Wmctrl]
-        }
         // GNOME: the "Window Calls" Shell extension is the only real
-        // window IPC; on X11 sessions EWMH stays the fallback rung.
+        // window IPC.
         SessionKind::Gnome if session.is_wayland() => vec![WindowBackend::GnomeShell],
-        SessionKind::Gnome if session.is_x11() => {
-            vec![WindowBackend::GnomeShell, WindowBackend::Wmctrl]
-        }
-        SessionKind::Other if session.is_x11() => vec![WindowBackend::Wmctrl],
         // Unknown/other Wayland desktops (niri, labwc, ...) - most are
         // wlroots-based, so foreign-toplevel is probed as the only rung.
         SessionKind::Other if session.is_wayland() => vec![WindowBackend::WlrToplevel],
@@ -416,27 +379,26 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
 
     let overlay = match session.session_type {
         SessionType::Wayland if !portal_desktop => vec![OverlayBackend::WlrLayerShell],
-        SessionType::Wayland | SessionType::X11 | SessionType::Headless => vec![],
+        SessionType::Wayland | SessionType::Headless => vec![],
     };
 
     let ui_automation = match session.session_type {
-        SessionType::Wayland | SessionType::X11 => vec![UiAutomationBackend::Atspi],
+        SessionType::Wayland => vec![UiAutomationBackend::Atspi],
         SessionType::Headless => vec![],
     };
 
     let vision = match session.session_type {
-        SessionType::Wayland | SessionType::X11 => vec![VisionBackend::Onnx],
+        SessionType::Wayland => vec![VisionBackend::Onnx],
         SessionType::Headless => vec![],
     };
 
     let browser = match session.session_type {
-        SessionType::Wayland | SessionType::X11 => vec![BrowserBackend::Cdp],
+        SessionType::Wayland => vec![BrowserBackend::Cdp],
         SessionType::Headless => vec![],
     };
 
     let clipboard = match session.session_type {
-        SessionType::Wayland => vec![ClipboardBackend::WlClipboard, ClipboardBackend::Xclip],
-        SessionType::X11 => vec![ClipboardBackend::Xclip],
+        SessionType::Wayland => vec![ClipboardBackend::WlClipboard],
         SessionType::Headless => vec![],
     };
 
@@ -558,12 +520,6 @@ fn detect_capture(
                     return Some((Arc::new(p), "portal-screenshot"));
                 }
             }
-            CaptureBackend::Scrot => {
-                if let Some(p) = crate::providers::x11_capture::X11Capture::new() {
-                    tracing::info!(backend = "scrot", "capture provider registered");
-                    return Some((Arc::new(p), "scrot"));
-                }
-            }
         }
     }
     tracing::debug!("capture: no backend registered");
@@ -599,12 +555,6 @@ fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, 
                     return Some((Arc::new(p), "portal-remote-desktop"));
                 }
             }
-            InputBackend::Xdotool => {
-                if let Some(p) = crate::providers::x11_input::X11Input::new() {
-                    tracing::info!(backend = "xdotool", "input provider registered");
-                    return Some((Arc::new(p), "xdotool"));
-                }
-            }
         }
     }
     tracing::debug!("input: no backend registered");
@@ -614,7 +564,7 @@ fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, 
 /// Walk the window ladder - see [`plan_backends`] for the full table:
 /// native IPC first (hyprctl/sway-ipc/wayfire-ipc/riverctl/kdotool/
 /// gnome-shell), `WlrToplevel` as the shared wlroots fallback and the
-/// only rung on other Wayland sessions, `Wmctrl` on X11.
+/// only rung on other Wayland sessions.
 fn detect_window(candidates: &[WindowBackend]) -> Option<(Arc<dyn WindowProvider>, &'static str)> {
     for &candidate in candidates {
         match candidate {
@@ -660,12 +610,6 @@ fn detect_window(candidates: &[WindowBackend]) -> Option<(Arc<dyn WindowProvider
                 if let Some(p) = crate::providers::wlr_toplevel::WlrToplevelWindow::new() {
                     tracing::info!(backend = "wlr-toplevel", "window provider registered");
                     return Some((Arc::new(p), "wlr-toplevel"));
-                }
-            }
-            WindowBackend::Wmctrl => {
-                if let Some(p) = crate::providers::x11_window::X11Window::new() {
-                    tracing::info!(backend = "wmctrl", "window provider registered");
-                    return Some((Arc::new(p), "wmctrl"));
                 }
             }
         }
@@ -745,8 +689,7 @@ fn detect_overlay(
     None
 }
 
-/// Walk the clipboard ladder: `WlClipboard -> Xclip -> None` on Wayland,
-/// `Xclip -> None` on X11.
+/// Walk the clipboard ladder: `WlClipboard -> None` on Wayland.
 fn detect_clipboard(
     candidates: &[ClipboardBackend],
 ) -> Option<(Arc<dyn ClipboardProvider>, &'static str)> {
@@ -756,12 +699,6 @@ fn detect_clipboard(
                 if let Some(p) = crate::providers::clipboard::WlClipboard::new() {
                     tracing::info!(backend = "wl-clipboard", "clipboard provider registered");
                     return Some((Arc::new(p), "wl-clipboard"));
-                }
-            }
-            ClipboardBackend::Xclip => {
-                if let Some(p) = crate::providers::clipboard::XclipClipboard::new() {
-                    tracing::info!(backend = "xclip", "clipboard provider registered");
-                    return Some((Arc::new(p), "xclip"));
                 }
             }
         }
@@ -837,7 +774,6 @@ mod tests {
         assert_eq!(s.session_type, SessionType::Wayland);
         assert_eq!(s.kind, SessionKind::Other);
         assert!(s.is_wayland());
-        assert!(!s.is_x11());
         assert!(!s.is_hyprland);
         assert!(!s.is_wlroots());
         assert!(s.desktop_contains("labwc"));
@@ -1019,11 +955,10 @@ mod tests {
             // Portal is the only real capture/input mechanism on KWin.
             assert_eq!(plan.capture, vec![CaptureBackend::Portal]);
             assert_eq!(plan.input, vec![InputBackend::Portal]);
-            // kdotool drives KWin on Wayland and X11 alike; the rung
-            // drops out at detect time when the pin or the KDE session
-            // marker is absent. On Wayland there is no EWMH behind it -
-            // the single-rung ladder is honest (the KDE-X11 case below
-            // adds `wmctrl`).
+            // kdotool drives KWin on Wayland; the rung drops out at
+            // detect time when the pin or the KDE session marker is
+            // absent. There is no EWMH behind it - the single-rung ladder
+            // is honest.
             assert_eq!(plan.window, vec![WindowBackend::Kdotool]);
             // No layer-shell on KWin -> honest empty overlay.
             assert!(plan.overlay.is_empty());
@@ -1031,30 +966,24 @@ mod tests {
     }
 
     #[test]
-    fn kde_x11_keeps_kdotool_window_rung() {
-        // Plasma X11: X11-native capture/input ladders, and kdotool is
-        // still the first window rung (it drives KWin on both
-        // transports) - with EWMH `wmctrl` behind it so a session
-        // lacking the pin/marker is not left window-less.
+    fn kde_x11_session_is_unsupported() {
+        // Plasma X11 carries no Wayland display, so the session resolves
+        // Headless and every ladder is honest-empty - X11 support was
+        // removed (Wayland only). kdotool still drives KWin, but only on
+        // a Wayland Plasma session (covered above).
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "x11"),
             ("XDG_CURRENT_DESKTOP", "KDE"),
             ("KDE_SESSION_VERSION", "5"),
             ("DISPLAY", ":0"),
         ]));
-        assert_eq!(s.session_type, SessionType::X11);
-        assert!(s.is_x11());
+        assert_eq!(s.session_type, SessionType::Headless);
         assert_eq!(s.kind, SessionKind::Kde);
 
         let plan = plan_backends(&s);
-        assert_eq!(
-            plan.capture,
-            vec![CaptureBackend::Scrot, CaptureBackend::Portal]
-        );
-        assert_eq!(
-            plan.window,
-            vec![WindowBackend::Kdotool, WindowBackend::Wmctrl]
-        );
+        assert!(plan.capture.is_empty());
+        assert!(plan.input.is_empty());
+        assert!(plan.window.is_empty());
         assert!(plan.overlay.is_empty());
     }
 
@@ -1078,21 +1007,17 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_ladder_follows_session_transport() {
-        // Wayland: wl-clipboard first, the X11 helpers behind it - they
-        // still serve the selection through XWayland.
+    fn clipboard_ladder_is_wl_only() {
+        // Wayland: wl-clipboard is the sole clipboard rung (X11 helpers
+        // were removed - Wayland only).
         let wl = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "wayland"),
             ("WAYLAND_DISPLAY", "wayland-0"),
         ]));
         assert_eq!(
             plan_backends(&wl).clipboard,
-            vec![ClipboardBackend::WlClipboard, ClipboardBackend::Xclip]
+            vec![ClipboardBackend::WlClipboard]
         );
-
-        // X11: xclip only - no Wayland selection exists to serve.
-        let x = SessionInfo::from_env(fake_env(&[("XDG_SESSION_TYPE", "x11"), ("DISPLAY", ":0")]));
-        assert_eq!(plan_backends(&x).clipboard, vec![ClipboardBackend::Xclip]);
 
         // Headless: no display -> no clipboard.
         let h = SessionInfo::from_env(fake_env(&[]));
@@ -1160,33 +1085,21 @@ mod tests {
     }
 
     #[test]
-    fn x11_session() {
+    fn x11_session_is_unsupported() {
+        // An X11 session carries no Wayland display - Wayland-only
+        // support means every ladder is honest-empty.
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "x11"),
             ("XDG_CURRENT_DESKTOP", "XFCE"),
             ("DISPLAY", ":0"),
         ]));
-        assert_eq!(s.session_type, SessionType::X11);
+        assert_eq!(s.session_type, SessionType::Headless);
         assert!(!s.is_hyprland);
 
         let plan = plan_backends(&s);
-        // X11-native `scrot` first, the portal behind it.
-        assert_eq!(
-            plan.capture,
-            vec![CaptureBackend::Scrot, CaptureBackend::Portal]
-        );
-        // X11-native `xdotool` first, then the display-agnostic rungs.
-        assert_eq!(
-            plan.input,
-            vec![
-                InputBackend::Xdotool,
-                InputBackend::UInput,
-                InputBackend::Portal,
-            ]
-        );
-        // EWMH window management via `wmctrl`.
-        assert_eq!(plan.window, vec![WindowBackend::Wmctrl]);
-        // No layer-shell protocol on X11.
+        assert!(plan.capture.is_empty());
+        assert!(plan.input.is_empty());
+        assert!(plan.window.is_empty());
         assert!(plan.overlay.is_empty());
     }
 
@@ -1222,9 +1135,12 @@ mod tests {
     }
 
     #[test]
-    fn session_type_inferred_from_display() {
+    fn session_type_not_inferred_from_display_alone() {
+        // DISPLAY alone (XWayland or X11) no longer implies a usable
+        // transport - Wayland-only: without a Wayland display the session
+        // is headless from the automation point of view.
         let s = SessionInfo::from_env(fake_env(&[("DISPLAY", ":0")]));
-        assert_eq!(s.session_type, SessionType::X11);
+        assert_eq!(s.session_type, SessionType::Headless);
     }
 
     #[test]
@@ -1245,7 +1161,7 @@ mod tests {
             ("WAYLAND_DISPLAY", ""),
             ("DISPLAY", ":0"),
         ]));
-        assert_eq!(s.session_type, SessionType::X11);
+        assert_eq!(s.session_type, SessionType::Headless);
         assert!(!s.is_hyprland);
         assert_eq!(s.desktop, None);
         assert_eq!(s.wayland_display, None);
@@ -1281,12 +1197,6 @@ mod tests {
         assert_eq!(plan.vision, vec![VisionBackend::Onnx]);
         assert_eq!(plan.browser, vec![BrowserBackend::Cdp]);
 
-        let x = SessionInfo::from_env(fake_env(&[("DISPLAY", ":0")]));
-        let plan = plan_backends(&x);
-        assert_eq!(plan.ui_automation, vec![UiAutomationBackend::Atspi]);
-        assert_eq!(plan.vision, vec![VisionBackend::Onnx]);
-        assert_eq!(plan.browser, vec![BrowserBackend::Cdp]);
-
         // Headless: nothing to automate -> all three slots empty.
         let h = SessionInfo::from_env(fake_env(&[]));
         let plan = plan_backends(&h);
@@ -1296,11 +1206,10 @@ mod tests {
     }
 
     #[test]
-    fn hyprland_signature_wins_even_on_x11_typed_session() {
+    fn hyprland_signature_wins_even_on_unsupported_typed_session() {
         // A session that reports `x11` but carries the instance
-        // signature (e.g. Xwayland-only display var) still gets the
-        // hyprctl window backend - the signature check precedes the
-        // X11 fallback.
+        // signature still gets the hyprctl window backend - the signature
+        // check routes on `kind`, not `session_type`.
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "x11"),
             ("HYPRLAND_INSTANCE_SIGNATURE", "deadbeef_1700000000"),

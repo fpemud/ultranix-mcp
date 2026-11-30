@@ -176,14 +176,12 @@ fn metric_backend(name: &str, providers: &Providers) -> &'static str {
             "wlr-virtual-input",
             "uinput",
             "portal-remote-desktop",
-            "xdotool",
             "mock-input",
         ],
         "screenshot" | "screen_info" | "color_at" | "screen_record" | "screen_stream" => &[
             "wlr-screencopy",
             "grim",
             "portal-screenshot",
-            "scrot",
             "mock-capture",
         ],
         "screen_highlight" => &["wlr-layer-shell", "mock-overlay"],
@@ -195,7 +193,7 @@ fn metric_backend(name: &str, providers: &Providers) -> &'static str {
         "find_text_on_screen" | "find_icon" => &["onnx", "mock-vision"],
         "web_query" => &["cdp", "mock-browser"],
         "clipboard_get" | "clipboard_set" | "clipboard_clear" => {
-            &["wl-clipboard", "xclip", "mock-clipboard"]
+            &["wl-clipboard", "mock-clipboard"]
         }
         "window_control" | "get_windows" | "get_active_window" => &[
             "hyprctl",
@@ -204,7 +202,6 @@ fn metric_backend(name: &str, providers: &Providers) -> &'static str {
             "wayfire-ipc",
             "riverctl",
             "gnome-shell",
-            "wmctrl",
             "mock-window",
         ],
         // These execute entirely in the server even when they inspect or
@@ -932,8 +929,8 @@ async fn exec_system_command(
         })
         .unwrap_or_default();
 
-    // grim/scrot need a server-supplied output path inside a fresh 0700 dir.
-    let capture_dir = if matches!(command, "grim" | "scrot") {
+    // grim needs a server-supplied output path inside a fresh 0700 dir.
+    let capture_dir = if command == "grim" {
         Some(crate::security::captures::fresh_capture_dir().map_err(|e| {
             ErrorData::new(ErrorCode::INTERNAL_ERROR, format!("capture dir: {e}"), None)
         })?)
@@ -944,12 +941,7 @@ async fn exec_system_command(
 
     let inv = security
         .pins
-        .validate_command(
-            command,
-            &cmd_args,
-            security.x11_active,
-            capture_out.as_deref(),
-        )
+        .validate_command(command, &cmd_args, capture_out.as_deref())
         .map_err(|e| whitelist_error_data(&e))?;
 
     // Pinned absolute path, scrubbed environment (S-10), kill-on-drop so
@@ -1441,7 +1433,7 @@ mod tests {
     // --- dispatch instrumentation: metrics + complete audit coverage ---
 
     fn security_in(dir: &std::path::Path) -> crate::security::SecurityContext {
-        crate::security::SecurityContext::new(dir, false, false).expect("security context")
+        crate::security::SecurityContext::new(dir, false).expect("security context")
     }
 
     #[tokio::test]

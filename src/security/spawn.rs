@@ -68,8 +68,6 @@ const PASS_ENV: &[&str] = &[
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",
-    // X11 fallback paths (scrot/xdotool/wmctrl on non-Hyprland sessions).
-    "DISPLAY",
     // Portal helpers may need to reach the session bus.
     "DBUS_SESSION_BUS_ADDRESS",
 ];

@@ -176,15 +176,8 @@ async fn main() -> anyhow::Result<()> {
     let audit_secret = std::env::var(HMAC_SECRET_ENV)
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let mut security = SecurityContext::new(
-        state.root(),
-        cli.allow_destructive,
-        matches!(
-            session.session_type,
-            ultranix_mcp::backend::detect::SessionType::X11
-        ),
-    )?
-    .with_audit_secret(audit_secret);
+    let mut security = SecurityContext::new(state.root(), cli.allow_destructive)?
+        .with_audit_secret(audit_secret);
     let default_policy_path = dirs::config_dir()
         .map(|p| p.join("ultranix-mcp").join("policy.toml"))
         .filter(|p| p.is_file());

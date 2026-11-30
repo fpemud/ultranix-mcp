@@ -40,10 +40,6 @@ pub mod wlr_input;
 pub mod wlr_stream;
 #[cfg(feature = "wayland")]
 pub mod wlr_toplevel;
-pub mod x11_capture;
-pub mod x11_input;
-pub mod x11_window;
-
 use std::sync::Arc;
 
 use crate::traits::{
@@ -62,7 +58,7 @@ pub struct Providers {
     pub browser: Option<Arc<dyn BrowserProvider>>,
     /// Visual overlay (`screen_highlight`) - layer-shell or equivalent.
     pub overlay: Option<Arc<dyn OverlayProvider>>,
-    /// Clipboard backend (`clipboard_*` tools) - wl-clipboard or xclip.
+    /// Clipboard backend (`clipboard_*` tools) - wl-clipboard.
     pub clipboard: Option<Arc<dyn ClipboardProvider>>,
     /// Backend names that actually initialised (e.g. `"wlr-screencopy"`,
     /// `"atspi2"`) - surfaced in `capabilities.ultranix.providers`.
