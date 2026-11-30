@@ -42,9 +42,8 @@ surface and zero real backends.
 - [x] `rmcp` (official `modelcontextprotocol/rust-sdk`) server core with
       stdio and streamable-HTTP (`:3010`) transports
 - [x] `src/traits.rs`: `CaptureProvider`, `InputProvider`,
-      `UIAutomationProvider`, `WindowProvider`, `VisionProvider`,
-      `BrowserProvider` - all held as `Option<Arc<dyn Trait>>` in a provider
-      registry
+      `UIAutomationProvider`, `WindowProvider`, `VisionProvider` - all held
+      as `Option<Arc<dyn Trait>>` in a provider registry
 - [x] Mock implementations of all six traits; tool dispatch returns typed
       "provider unavailable" errors when a backend is `None`
 - [x] Tool schema registration for the complete 32-tool surface and
@@ -181,9 +180,9 @@ Semantic access to application UI through the accessibility bus.
 
 ---
 
-## Phase 3 - Vision & Browser
+## Phase 3 - Vision
 
-Local inference for OCR and icon finding, plus browser automation over CDP.
+Local inference for OCR and icon finding.
 
 ### Deliverables
 
@@ -191,9 +190,6 @@ Local inference for OCR and icon finding, plus browser automation over CDP.
       `find_text_on_screen`; OWL-ViT zero-shot detection for `find_icon`
 - [x] Execution providers: CPU default; OpenVINO and CUDA behind cargo
       features (`vision-openvino`, `vision-cuda`)
-- [x] `BrowserProvider`: CDP bridge on `127.0.0.1:9222` driving `web_query`
-      (attach to an existing browser or launch with
-      `--remote-debugging-port=9222`)
 - [x] Model-artifact management: versioned download-on-first-use with
       checksum verification into `~/.ultranix-mcp/models/`
 
@@ -201,12 +197,10 @@ Local inference for OCR and icon finding, plus browser automation over CDP.
 
 - `find_text_on_screen` locates real desktop text on the target environment
 - `find_icon` locates a known icon via OWL-ViT with a confidence score
-- `web_query` drives a CDP-enabled browser end-to-end
 
 ### Dependencies
 
-`ort` (ONNX Runtime), model artifacts, `tokio-tungstenite`/CDP client,
-Chromium-family browser for `web_query`
+`ort` (ONNX Runtime), model artifacts.
 
 ### Risks
 
@@ -216,8 +210,6 @@ Chromium-family browser for `web_query`
   installs.
 - **CPU latency for OWL-ViT**: icon finding is seconds-scale on CPU; EP
   features and result caching are the mitigation path.
-- **CDP port collisions**: the bridge binds `127.0.0.1` only and reports the
-  bound port in `screen_info`/`metrics`.
 
 ---
 
@@ -243,13 +235,8 @@ them.)
       skeleton to every tool invocation: `key_id`, `args_hash` (never raw
       args), duration, outcome, `prev_hash` chaining; 30-day rotation
       (configurable via `ULTRANIX_MCP_AUDIT_RETENTION_DAYS`)
-- [x] Prometheus `/metrics` (4 series at v1.0.0; 8 as of v1.1.0; 10 since
-      v1.3.0 - see ARCHITECTURE.md §7); `/health` and `/readyz` endpoints;
-      `ultranix-mcp keygen` CLI
-- [x] Optional Sentry error reporting via `ULTRANIX_MCP_SENTRY_DSN` -
-      **shipped at v1.1.0**(opt-in; the `sentry-tracing` layer attaches
-      only when the DSN parses, malformed DSN warns and disables)
-- [x] Admin tools: `metrics`, `get_action_history`, `replay_action`,
+- [x] `/health` and `/readyz` endpoints; `ultranix-mcp keygen` CLI
+- [x] Admin tools: `get_action_history`, `replay_action`,
       `clear_action_history`
 
 ### Exit criteria
@@ -264,9 +251,8 @@ them.)
 
 ### Dependencies
 
-`aes-gcm` (or `ring`), the dependency-free Prometheus text exporter in
-`src/metrics.rs` (no `prometheus` crate), HTTP middleware on the rmcp
-streamable-HTTP transport
+`aes-gcm` (or `ring`), HTTP middleware on the rmcp streamable-HTTP
+transport
 
 ### Risks
 
@@ -343,9 +329,6 @@ path - all delivered:
       matches with name/role/states/bounds/center
 - [x] **PipeWire stream consumption**- portal `RemoteDesktop` capture path
       consumes the granted PipeWire fd when `Screenshot` is absent
-- [x] **Sentry**- opt-in via `ULTRANIX_MCP_SENTRY_DSN`
-- [x] **Four additional metrics**- `auth_failures_total`,
-      `backend_active`, `action_history_size`, `ocr_cache_entries`
 - [x] **OCR result cache**- blake3-keyed `DashMap`, 10 s TTL, 64-entry cap
 - [x] **Parallel AT-SPI traversal**- `join_all` child-proxy builds and
       per-app scans (budgets/ordering unchanged)
@@ -370,7 +353,7 @@ surface grew from 32 to **39 tools in 6 categories**:
       over declarative `<state>/plugins/*.json` manifests (`${param}`
       templating, `$$` escape, typed string/number/boolean params, 1-32
       steps). Steps re-enter the secured dispatch - per-step consent,
-      audit, history, metrics; `plugin_*` steps rejected (no macro
+      audit, and history; `plugin_*` steps rejected (no macro
       recursion); new `-32017 PluginStepError`
 - [x] **Bounded screen recording**- `screen_record` (vision): one frame
       per `interval_ms` up to `duration_ms`, 600-frame + 512 MiB caps,
@@ -382,7 +365,7 @@ surface grew from 32 to **39 tools in 6 categories**:
       `KdotoolWindow` (`kdotool` subprocess) is the KDE window provider -
       it drives KWin on Wayland
 - [x] **Per-backend cargo features**- `wayland`/`a11y`/
-      `pipewire`/`vision`/`browser`/`sentry` (all default-on);
+      `pipewire`/`vision` (all default-on);
       `--no-default-features` builds a lean core that reports
       `ProviderUnavailable` honestly; `vision-rocm` joins the EP ladder
 - [x] **Nix flake**- `flake.nix` (package + devShell + app).
@@ -418,10 +401,6 @@ security/ops knob ([ADR 0010](docs/adr/0010-policy-controls.md)):
       `--readonly`), `--deny-tools` adds to it; denials surface as
       `-32018 ReadOnlyMode` / `-32019 NotInToolList` with an audited
       `denial_reason`
-- [x] **Backend metrics + build info**-
-      `ultranix_mcp_backend_calls_total{backend,outcome}` and
-      `ultranix_mcp_build_info{version}` (10 shipped series); `denied`
-      joined the tool-call outcome vocabulary
 - [x] **Audit HMAC**- `ULTRANIX_MCP_AUDIT_SECRET` signs every
       `audit.jsonl` line (HMAC-SHA256 over the canonical record;
       `prev_hash` covers the signed line). Rollout caveat: enable on a

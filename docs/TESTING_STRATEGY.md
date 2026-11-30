@@ -1,8 +1,8 @@
 # Testing Strategy
 
 > **Status:**Implemented - describes the test pyramid as of v1.4.0
-> (Phases 0-5 complete, plus the v1.1.0 wave: OCR cache,
-> Sentry, additional metrics - and the v1.2.0 wave: clipboard, plugin macros,
+> (Phases 0-5 complete, plus the v1.1.0 wave: OCR cache -
+> and the v1.2.0 wave: clipboard, plugin macros,
 > `screen_record`, sway IPC, per-backend features, history v2, AT-SPI scan
 > cache - and the v1.4.0 reach wave: Wayfire/river/GNOME window providers,
 > `screen_stream`, dynamic plugin tools).
@@ -96,7 +96,7 @@ The MCP surface is a public contract (ADR 0006); it is pinned by fixtures.
 | `tools/call` result shape | mock providers | every result conforms to `CallToolResult` (`content[]` with `type: text`/`image`) |
 | `tools/call` unknown tool | `{"name": "nope"}` | typed `MethodNotFound`/`InvalidParams` error, matching golden |
 | Initialize/shutdown | rmcp handshake fixture | capabilities negotiated per spec |
-| HTTP transport | spawn server on :3010 test port | auth required (401 without `uxcp_*` key), `ULTRANIX_MCP_DISABLE_AUTH=true` bypass honored, `/health` `/readyz` `/metrics` respond |
+| HTTP transport | spawn server on :3010 test port | auth required (401 without `uxcp_*` key), `ULTRANIX_MCP_DISABLE_AUTH=true` bypass honored, `/health` `/readyz` respond |
 | stdio transport | spawn binary, JSON-RPC over pipes | identical `tools/list` to HTTP golden | Golden regeneration is explicit (`cargo test -- --ignored regenerate_goldens` or
 an env-gated update mode), never automatic in CI - diffs in goldens are PR
 review items because they represent public API changes.
@@ -106,7 +106,7 @@ review items because they represent public API changes.
 | Layer | Tests |
 | ----- | ----- |
 | `uxcp_*` auth | valid key -> 200; wrong/missing/malformed prefix -> 401; constant-time path exercised; disable-env honored and audit-logged |
-| Rate limiter | 10 req/s bucket: 11th request in-window -> 429; refill timing; per-client isolation; `/metrics`+health exempt |
+| Rate limiter | 10 req/s bucket: 11th request in-window -> 429; refill timing; per-client isolation; health endpoints exempt |
 | Sanitization | shell metacharacters (`;`, `|`, `` ` ``, `$()`, null bytes) stripped/rejected; length caps enforced |
 | Command whitelist | each of the 3 binaries allowed via pinned absolute paths: `grim`, `slurp`, `hyprctl`; `sh`, `bash`, `curl`, `busctl`, `gdbus`, and path-prefixed variants (`/bin/hyprctl` must resolve to the pinned absolute path, not merely the same basename) rejected |
 | Arg constraints | exec-capable subcommands denied: `hyprctl dispatch exec`/`exec-once` rejected even though `hyprctl` is whitelisted; arg-injected escapes (`--help; rm`) rejected |
@@ -150,7 +150,6 @@ Environment: CachyOS + Hyprland/Wayland + PipeWire + xdg-desktop-portal-hyprland
 | `get_ui_tree`, `get_focused_element`, `find_element` | live AT-SPI2 tree from a launched GTK test app; `find_element` bounds land inside the window's reported geometry |
 | `find_text_on_screen` | OCR a window rendered with known text; ≥1 expected word found with correct bounds; second identical-frame call within 10s hits the OCR cache (<1ms) |
 | `find_icon` | OWL-ViT locates a known icon in a test scene |
-| `web_query` | Chromium with `--remote-debugging-port=9222`; CSS selector eval returns expected node |
 | Degradation drill | restart without `HYPRLAND_INSTANCE_SIGNATURE` / AT-SPI2 bus stopped -> `/readyz` reports `None`; tools return capability-unavailable | ### 2.2 Nested compositor (disposable sessions)
 
 For CI where a full seat is unavailable:
@@ -207,16 +206,15 @@ Executed on the verified environment before tagging:
 - [ ] Fresh `systemctl --user` install boots; `journalctl --user -u ultranix-mcp` shows the provider-resolution table
 - [ ] `tools/list` over stdio and HTTP returns identical catalogs
 - [ ] HTTP request without `uxcp_*` key -> 401; with `ULTRANIX_MCP_DISABLE_AUTH=true` -> served; audit records both
-- [ ] 11 rapid calls -> at least one 429; `/metrics` still responds
+- [ ] 11 rapid calls -> at least one 429; health endpoints still respond
 - [ ] `system_command` accepts `hyprctl -j activewindow`; rejects `sh -c`, `curl`, `busctl`, `../../etc` path arg, and `hyprctl dispatch exec`; first destructive call -> `-32015 ConsentRequired`, retry with `consent_token` succeeds
 - [ ] `screenshot` <50ms (wlr path); `mouse_click` dispatch <10ms; `get_ui_tree` <500ms; `find_text_on_screen` uncached <2s
 - [ ] `history.json` encrypted at rest (not greppable); `replay_action` reproduces a recorded `mouse_click`
-- [ ] `get_action_history` -> `clear_action_history` -> history empty; gauge `ultranix_mcp_action_history_size` = 0
+- [ ] `get_action_history` -> `clear_action_history` -> history empty
 - [ ] Kill AT-SPI2 bus -> `/readyz` reports provider `None`; `get_ui_tree` returns structured capability error; restore -> next boot resolves again
 - [ ] Non-Hyprland Wayland session (GNOME/KDE): portal chain resolves; documented degraded tools behave per spec
 - [ ] Model cache: `find_icon` downloads once to `~/.ultranix-mcp/models/`; second boot reuses; digest mismatch re-fetches
-- [ ] Prometheus: all 10 shipped metrics present, correct types/labels; with `ULTRANIX_MCP_SENTRY_DSN` set, a forced error is captured by Sentry (a malformed DSN warns and disables)
-- [ ] `--category=vision` serves exactly the 14 vision tools; `--category` omitted serves all 40
+- [ ] `--category=vision` serves exactly the 14 vision tools; `--category` omitted serves all 38
 - [ ] Upgrade path: stop unit -> replace binary -> start; `history.json` and logs preserved under `~/.ultranix-mcp/`
 
 ## Phase-to-Test Mapping
@@ -226,6 +224,6 @@ Executed on the verified environment before tagging:
 | 0 - scaffold + mocks | all Tier-1 harness, goldens, CI matrix skeleton |
 | 1 - Hyprland I/O | Tier-2.1 capture/input/window tests; Tier-1 security-scaffolding tests (arg constraints, consent gate, audit hash chain); nested-compositor job |
 | 2 - AT-SPI2 | UI-tree/focus/find integration; `None`-degradation drill |
-| 3 - vision + CDP | OCR/icon goldens, `web_query` on :9222; OCR cache-TTL tests (shipped at v1.1.0) |
-| 4 - enterprise | full security table, metrics/health assertions, crypto round-trip |
+| 3 - vision | OCR/icon goldens; OCR cache-TTL tests (shipped at v1.1.0) |
+| 4 - enterprise | full security table, health assertions, crypto round-trip |
 | 5 - portability | non-Hyprland Wayland run, packaging smoke test |

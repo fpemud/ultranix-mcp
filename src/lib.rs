@@ -3,7 +3,6 @@
 
 pub mod backend;
 pub mod error;
-pub mod metrics;
 pub mod plugins;
 pub mod providers;
 pub mod security;

@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ErrorData};
 use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 
-/// The frozen catalog: `(tool_name, category)` - 40 entries, order matches
+/// The frozen catalog: `(tool_name, category)` - 38 entries, order matches
 /// the Tool Summary table in docs/TOOLS.md.
 pub const TOOLS: &[(&str, &str)] = &[
     // mouse (7)
@@ -35,16 +35,14 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("invoke_element", "vision"),
     ("screen_record", "vision"),
     ("screen_stream", "vision"),
-    // automation (4)
+    // automation (3)
     ("sleep", "automation"),
     ("mouse_move_path", "automation"),
     ("system_command", "automation"),
-    ("web_query", "automation"),
-    // admin (10)
+    // admin (9)
     ("window_control", "admin"),
     ("get_windows", "admin"),
     ("get_active_window", "admin"),
-    ("metrics", "admin"),
     ("get_action_history", "admin"),
     ("replay_action", "admin"),
     ("clear_action_history", "admin"),
@@ -82,11 +80,9 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "sleep",
     "mouse_move_path",
     "system_command",
-    "web_query",
     "window_control",
     "get_windows",
     "get_active_window",
-    "metrics",
     "get_action_history",
     "replay_action",
     "clear_action_history",
@@ -111,7 +107,6 @@ pub fn is_provider_backed(name: &str) -> bool {
         "sleep"
             | "set_spatial_focus"
             | "system_command"
-            | "metrics"
             | "get_action_history"
             | "replay_action"
             | "clear_action_history"
@@ -154,7 +149,7 @@ pub async fn call(
     ultranix_mcp::tools::call_tool(name, arguments, providers).await
 }
 
-/// Schema-valid arguments for each of the 40 tools (happy path).
+/// Schema-valid arguments for each of the 38 tools (happy path).
 pub fn valid_args(name: &str) -> Map<String, Value> {
     match name {
         "mouse_click" => args(json!({"x": 640, "y": 420, "button": "left"})),
@@ -189,11 +184,9 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
             "duration_ms": 0
         })),
         "system_command" => args(json!({"command": "slurp", "args": ["-f", "%x %y %w %h"]})),
-        "web_query" => args(json!({"selector": "button.submit"})),
         "window_control" => args(json!({"action": "focus", "window": "0x0"})),
         "get_windows" => args(json!({})),
         "get_active_window" => args(json!({})),
-        "metrics" => args(json!({})),
         "get_action_history" => args(json!({"limit": 5})),
         "replay_action" => args(json!({"index": 0})),
         "clear_action_history" => args(json!({})),
@@ -260,13 +253,10 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "mouse_move_path" => args(json!({"points": [{"x": 0, "y": 0}]})),
         // command outside the enum
         "system_command" => args(json!({"command": "curl"})),
-        // missing required `selector`
-        "web_query" => args(json!({})),
         // action outside the enum
         "window_control" => args(json!({"action": "explode"})),
         "get_windows" => args(json!({"bogus": 1})),
         "get_active_window" => args(json!({"bogus": 1})),
-        "metrics" => args(json!({"bogus": 1})),
         // limit below minimum 1
         "get_action_history" => args(json!({"limit": 0})),
         // neither selector present (anyOf fails)

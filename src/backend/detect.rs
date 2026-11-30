@@ -36,8 +36,8 @@ use std::sync::Arc;
 
 use crate::providers::Providers;
 use crate::traits::{
-    BrowserProvider, CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider,
-    UIAutomationProvider, VisionProvider, WindowProvider,
+    CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider, UIAutomationProvider,
+    VisionProvider, WindowProvider,
 };
 
 /// Session class derived from `XDG_SESSION_TYPE`, with display-variable
@@ -267,13 +267,6 @@ pub enum VisionBackend {
     Onnx,
 }
 
-/// Ordered candidates for the browser slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BrowserBackend {
-    /// Chrome DevTools Protocol bridge on `127.0.0.1:9222`.
-    Cdp,
-}
-
 /// Ordered candidates for the clipboard slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardBackend {
@@ -290,7 +283,6 @@ pub struct DetectionPlan {
     pub window: Vec<WindowBackend>,
     pub ui_automation: Vec<UiAutomationBackend>,
     pub vision: Vec<VisionBackend>,
-    pub browser: Vec<BrowserBackend>,
     pub overlay: Vec<OverlayBackend>,
     pub clipboard: Vec<ClipboardBackend>,
 }
@@ -323,8 +315,6 @@ pub struct DetectionPlan {
 ///   accessibility bus is compositor-agnostic.
 /// - vision: `Onnx -> None` on any non-headless session - frames come
 ///   from the capture slot, which is empty headless anyway.
-/// - browser: `Cdp -> None` on any non-headless session - the loopback
-///   probe is cheap and no-op when nothing listens on :9222.
 /// - clipboard: `WlClipboard -> None` on Wayland.
 /// - headless: every ladder is empty - there is no display to automate.
 pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
@@ -386,11 +376,6 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
         SessionType::Headless => vec![],
     };
 
-    let browser = match session.session_type {
-        SessionType::Wayland => vec![BrowserBackend::Cdp],
-        SessionType::Headless => vec![],
-    };
-
     let clipboard = match session.session_type {
         SessionType::Wayland => vec![ClipboardBackend::WlClipboard],
         SessionType::Headless => vec![],
@@ -402,7 +387,6 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
         window,
         ui_automation,
         vision,
-        browser,
         overlay,
         clipboard,
     }
@@ -448,10 +432,6 @@ pub fn detect_providers(session: &SessionInfo) -> Providers {
     if let Some((_, name)) = &vision {
         backend_names.push(*name);
     }
-    let browser = detect_browser(&plan.browser);
-    if let Some((_, name)) = &browser {
-        backend_names.push(*name);
-    }
     let overlay = detect_overlay(&plan.overlay);
     if let Some((_, name)) = &overlay {
         backend_names.push(*name);
@@ -467,7 +447,6 @@ pub fn detect_providers(session: &SessionInfo) -> Providers {
         window: window.map(|(p, _)| p),
         ui_automation: ui_automation.map(|(p, _)| p),
         vision: vision.map(|(p, _)| p),
-        browser: browser.map(|(p, _)| p),
         overlay: overlay.map(|(p, _)| p),
         clipboard: clipboard.map(|(p, _)| p),
         backend_names,
@@ -479,7 +458,6 @@ pub fn detect_providers(session: &SessionInfo) -> Providers {
         window = providers.window.is_some(),
         ui_automation = providers.ui_automation.is_some(),
         vision = providers.vision.is_some(),
-        browser = providers.browser.is_some(),
         overlay = providers.overlay.is_some(),
         clipboard = providers.clipboard.is_some(),
         "provider detection complete"
@@ -637,24 +615,6 @@ fn detect_vision(candidates: &[VisionBackend]) -> Option<(Arc<dyn VisionProvider
         }
     }
     tracing::debug!("vision: no backend registered");
-    None
-}
-
-fn detect_browser(
-    candidates: &[BrowserBackend],
-) -> Option<(Arc<dyn BrowserProvider>, &'static str)> {
-    for &candidate in candidates {
-        match candidate {
-            BrowserBackend::Cdp => {
-                #[cfg(feature = "browser")]
-                if let Some(p) = crate::providers::cdp_browser::CdpBrowser::new() {
-                    tracing::info!(backend = "cdp", "browser provider registered");
-                    return Some((Arc::new(p), "cdp"));
-                }
-            }
-        }
-    }
-    tracing::debug!("browser: no backend registered");
     None
 }
 
@@ -1156,20 +1116,18 @@ mod tests {
 
     #[test]
     fn session_wide_slots_follow_display_presence() {
-        // ui_automation / vision / browser ride along on any session
+        // ui_automation / vision ride along on any session
         // with a display - they are compositor-agnostic.
         let wl = SessionInfo::from_env(fake_env(&[("WAYLAND_DISPLAY", "wayland-0")]));
         let plan = plan_backends(&wl);
         assert_eq!(plan.ui_automation, vec![UiAutomationBackend::Atspi]);
         assert_eq!(plan.vision, vec![VisionBackend::Onnx]);
-        assert_eq!(plan.browser, vec![BrowserBackend::Cdp]);
 
         // Headless: nothing to automate -> all three slots empty.
         let h = SessionInfo::from_env(fake_env(&[]));
         let plan = plan_backends(&h);
         assert!(plan.ui_automation.is_empty());
         assert!(plan.vision.is_empty());
-        assert!(plan.browser.is_empty());
     }
 
     #[test]
@@ -1227,6 +1185,5 @@ mod tests {
         assert!(providers.window.is_none());
         assert!(providers.ui_automation.is_none());
         assert!(providers.vision.is_none());
-        assert!(providers.browser.is_none());
     }
 }

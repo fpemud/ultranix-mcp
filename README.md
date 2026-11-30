@@ -25,13 +25,13 @@ desktop without giving up control themselves.
 
 > **Status:**v1.4.0 implemented. Phases 0-5 of
 > [ROADMAP.md](ROADMAP.md) have shipped, plus the v1.1.0 wave (layer-shell
-> overlay, PipeWire portal capture, opt-in Sentry,
-> OCR cache, additional metrics), the v1.2.0 breadth wave (clipboard
+> overlay, PipeWire portal capture, OCR cache),
+> the v1.2.0 breadth wave (clipboard
 > tools, plugin tool-macros, `screen_record`, sway/Wayfire/river/KDE/GNOME
 > session detection, per-backend cargo features, framed history v2), the
 > v1.3.0 policy wave (runtime access-control policy with per-key
-> roles, `--readonly`/`--allow-tools`/`--deny-tools`, per-backend
-> invocation metrics, optional HMAC-signed audit lines), and the v1.4.0
+> roles, `--readonly`/`--allow-tools`/`--deny-tools`, optional
+> HMAC-signed audit lines), and the v1.4.0
 > reach wave (Wayfire/river/GNOME window rungs, live `screen_stream`
 > capture, plugin-exposed dynamic tools, OCI image + `-bin` package) - see
 > [CHANGELOG.md](CHANGELOG.md) for per-release notes. The verified target
@@ -114,7 +114,6 @@ tool surface testable without a Wayland session.
 | `UIAutomationProvider` | UI tree, focused element, element search | AT-SPI2 via `atspi` |
 | `WindowProvider` | Window list/focus/move/close | `hyprctl` IPC socket (new vs. ultrawin) |
 | `VisionProvider` | OCR, icon finding | `ort` (ONNX Runtime; CPU, OpenVINO, CUDA, ROCm EPs) |
-| `BrowserProvider` | Web queries, DOM access | CDP bridge on `127.0.0.1:9222` |
 | `OverlayProvider` | `screen_highlight` overlay | `zwlr_layer_shell_v1` (Wayland-only) |
 | `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (Wayland) | **Backend priority ladder.**At startup the server detects the session via
 `XDG_CURRENT_DESKTOP` plus compositor signatures
@@ -174,7 +173,6 @@ graph TB
         UIA[UIAutomationProvider]
         WIN[WindowProvider]
         VIS[VisionProvider]
-        BRW[BrowserProvider]
         CLIP[ClipboardProvider]
     end
 
@@ -190,7 +188,6 @@ graph TB
         KDOT[kdotool - KDE]
         ATSPI[AT-SPI2 bus]
         ORT[ONNX Runtime - ort]
-        CDP[CDP 127.0.0.1:9222]
         WLC[wl-clipboard]
     end
 
@@ -205,7 +202,6 @@ graph TB
     TOOLS --> UIA
     TOOLS --> WIN
     TOOLS --> VIS
-    TOOLS --> BRW
     TOOLS --> CLIP
     CAP --> WLR
     INP --> WLR --> UIN --> PORTAL
@@ -217,7 +213,6 @@ graph TB
     WIN --> KDOT
     UIA --> ATSPI
     VIS --> ORT
-    BRW --> CDP
     CLIP --> WLC
 ```
 
@@ -231,7 +226,7 @@ ultranix-mcp --transport stdio --category=mouse,keyboard
 ```
 
 Categories: `mouse`, `keyboard`, `vision` (capture/OCR/UI-tree/recording),
-`automation` (misc), `admin` (window/history/metrics/plugins), `clipboard`.
+`automation` (misc), `admin` (window/history/plugins), `clipboard`.
 Default: all.
 
 ---
@@ -288,8 +283,7 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 - [Rust](https://rustup.rs/) 1.98+ (2024 edition; verified on 1.98.1)
 - Session tools used at runtime: `hyprctl`, `grim`, `slurp`
 - Optional: `xdg-desktop-portal-hyprland` (portal fallback path), an
-  AT-SPI2 accessibility bus (UI inspection), Chromium/Chrome with
-  `--remote-debugging-port=9222` (browser tools), `wl-clipboard`
+  AT-SPI2 accessibility bus (UI inspection), `wl-clipboard`
   (`wl-copy`/`wl-paste` - clipboard tools on Wayland), `kdotool` (window
   tools on KDE),
   `riverctl` (river focused-view geometry; enumeration and per-window
@@ -340,8 +334,6 @@ default so `cargo install` is unchanged:
 | `a11y` | on | AT-SPI2 UI automation + the D-Bus portal providers |
 | `pipewire` | on | PipeWire stream consumption inside the portal capture path (requires `a11y`) |
 | `vision` | on | ONNX vision backend (`ort` + model fetch + tokenizer + result cache) |
-| `browser` | on | CDP browser bridge |
-| `sentry` | on | Optional Sentry error reporting (`ULTRANIX_MCP_SENTRY_DSN`) |
 | `vision-cuda` | off | CUDA execution provider (implies `ort/load-dynamic`; point `ORT_DYLIB_PATH` at a matching ONNX Runtime build) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
 | `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) | `--no-default-features` builds the **lean core**: mock + subprocess
@@ -409,7 +401,7 @@ following variables are supported:
 | `ULTRANIX_MCP_DISABLE_AUTH` | Escape hatch: disable HTTP auth (dev only; stdio is always unauthenticated). | `false` | No |
 | `ULTRANIX_MCP_LOG_LEVEL` | `tracing` verbosity (`error`, `warn`, `info`, `debug`, `trace`). | `info` | No |
 | `ULTRANIX_MCP_BIND` | Bind address for the streamable-HTTP server (equivalent to the `--bind` flag). | `127.0.0.1:3010` | No |
-| `ULTRANIX_MCP_SENTRY_DSN` | DSN for Sentry error tracking - opt-in; the `sentry-tracing` layer attaches only when the DSN parses (unset/empty/malformed = disabled, with a warning on malformed). | _Unset - disabled_ | No | **Key-dir fallback.**When neither `ULTRANIX_MCP_API_KEY` nor
+| **Key-dir fallback.**When neither `ULTRANIX_MCP_API_KEY` nor
 `ULTRANIX_MCP_API_KEY_FILE` is set, the server scans
 `~/.ultranix-mcp/api-keys/*.json` - one key-record file per key (JSON
 record or line format, mode `0600` enforced per file) - see
@@ -471,11 +463,11 @@ catalog (full schemas, per-tool errors, and consent semantics).*
 
 ### Automation (`--category=automation`)
 
-`sleep`, `mouse_move_path`, `system_command`, `web_query`
+`sleep`, `mouse_move_path`, `system_command`
 
 ### Admin (`--category=admin`)
 
-`window_control`, `get_windows`, `get_active_window`, `metrics`,
+`window_control`, `get_windows`, `get_active_window`,
 `get_action_history`, `replay_action`, `clear_action_history`,
 `plugin_list`, `plugin_run`, `plugin_reload`
 
@@ -488,17 +480,17 @@ catalog (full schemas, per-tool errors, and consent semantics).*
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md) for the delivery plan - all of Phases 0-5
-(scaffold -> Hyprland I/O -> AT-SPI2 -> vision/CDP -> enterprise ->
+(scaffold -> Hyprland I/O -> AT-SPI2 -> vision -> enterprise ->
 portability/packaging) shipped as of v1.0.0, the v1.1.0 wave added the
 layer-shell `screen_highlight` overlay, PipeWire
-portal capture, opt-in Sentry, the OCR result cache, and four more
-Prometheus metrics, and the v1.2.0 wave added clipboard tools, plugin
+portal capture, and the OCR result cache, and the v1.2.0 wave added
+clipboard tools, plugin
 tool-macros, bounded `screen_record`, sway/Wayfire/river/KDE/GNOME session
 detection with a sway window provider, per-backend cargo features, and the
 framed v2 action-history format, and the v1.3.0 wave added the runtime
 policy layer (TOML roles, per-key scoping, `--readonly` and tool
-allow/deny flags), per-backend invocation metrics, and optional
-HMAC-signed audit records, and the v1.4.0 wave closed the window-provider
+allow/deny flags), and optional HMAC-signed audit records, and the
+v1.4.0 wave closed the window-provider
 coverage (Wayfire IPC, river `riverctl`, GNOME Window Calls), shipped
 live `screen_stream` rolling capture and plugin-exposed dynamic tools,
 and added the OCI image and `ultranix-mcp-bin` distribution artifacts -

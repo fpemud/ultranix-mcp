@@ -1,6 +1,6 @@
 //! Secured-dispatch coverage: every tool is driven through
-//! `call_tool_secured` (consent gate -> dispatch -> audit + metrics +
-//! history) against deterministic providers - happy paths, per-tool
+//! `call_tool_secured` (consent gate -> dispatch -> audit + history)
+//! against deterministic providers - happy paths, per-tool
 //! param-validation branches, provider-absent `-32010`s, the consent
 //! challenge/verify/bypass arms, and the backend-error arms that only a
 //! failing or non-empty mock can reach.
@@ -25,8 +25,8 @@ use ultranix_mcp::security::SecurityContext;
 use ultranix_mcp::security::history::NewActionRecord;
 use ultranix_mcp::tools::{call_tool, call_tool_secured};
 use ultranix_mcp::traits::{
-    BrowserProvider, CaptureProvider, Detection, Frame, InputProvider, Rect, UIAutomationProvider,
-    VisionProvider, WindowInfo, WindowProvider,
+    CaptureProvider, Detection, Frame, InputProvider, Rect, UIAutomationProvider, VisionProvider,
+    WindowInfo, WindowProvider,
 };
 
 const INVALID_PARAMS: i32 = -32602;
@@ -502,32 +502,6 @@ impl VisionProvider for OcrVision {
     }
 }
 
-/// `ensure_ready` fails - `web_query`'s readiness `backend!` arm.
-struct FailBrowser;
-
-#[async_trait]
-impl BrowserProvider for FailBrowser {
-    async fn query_selector(&self, _s: &str) -> anyhow::Result<Value> {
-        anyhow::bail!("cdp down")
-    }
-    async fn ensure_ready(&self) -> anyhow::Result<()> {
-        anyhow::bail!("cdp down")
-    }
-}
-
-/// Returns a fixed payload - `web_query` envelope-normalization arms.
-struct RawBrowser(Value);
-
-#[async_trait]
-impl BrowserProvider for RawBrowser {
-    async fn query_selector(&self, _s: &str) -> anyhow::Result<Value> {
-        Ok(self.0.clone())
-    }
-    async fn ensure_ready(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
-}
-
 /// `capture_frame` fails - screenshot/color_at `backend!` arms.
 struct FailCapture;
 
@@ -610,11 +584,9 @@ async fn happy_path_every_ungated_tool() {
         "wait_for_ui_element",
         "sleep",
         "mouse_move_path",
-        "web_query",
         "window_control",
         "get_windows",
         "get_active_window",
-        "metrics",
         "get_action_history",
     ] {
         let res = secured(&c, name, valid_args(name)).await;
@@ -1625,74 +1597,6 @@ async fn mouse_move_path_shapes() {
     .unwrap();
     assert_eq!(res.is_error, Some(true));
 }
-
-#[tokio::test]
-async fn web_query_envelope_normalization() {
-    // Mock browser returns {"matches": []} -> found:false inserted.
-    let c = ctx(Providers::all_mocks());
-    let res = secured(&c, "web_query", args(json!({"selector": "button"})))
-        .await
-        .unwrap();
-    assert_eq!(json_of(&res)["found"], false);
-
-    // Non-empty matches -> first match normalised into the spec element
-    // shape, `bounds_space` defaulted, `matches` folded away.
-    let c = ctx(providers_with(|p| {
-        p.browser = Some(Arc::new(RawBrowser(
-            json!({"matches": [{"tag": "a", "rect": {"x":1,"y":2,"w":3,"h":4}}]}),
-        )))
-    }));
-    let res = secured(&c, "web_query", args(json!({"selector": "a"})))
-        .await
-        .unwrap();
-    let v = json_of(&res);
-    assert_eq!(v["found"], true);
-    assert_eq!(v["bounds_space"], "viewport");
-    assert_eq!(v["element"]["tag"], "a");
-    assert_eq!(v["element"]["classes"], json!([]));
-    assert_eq!(v["element"]["attributes"], json!({}));
-    assert_eq!(v["element"]["bounds"], json!({"x":1,"y":2,"w":3,"h":4}));
-    assert!(v.get("matches").is_none());
-
-    // Envelope already present -> passthrough.
-    let c = ctx(providers_with(|p| {
-        p.browser = Some(Arc::new(RawBrowser(json!({"found": true, "extra": 1}))))
-    }));
-    let res = secured(&c, "web_query", args(json!({"selector": "a"})))
-        .await
-        .unwrap();
-    assert_eq!(json_of(&res)["extra"], 1);
-
-    // Non-object provider payload -> no normalization.
-    let c = ctx(providers_with(|p| {
-        p.browser = Some(Arc::new(RawBrowser(json!(["x"]))))
-    }));
-    let res = secured(&c, "web_query", args(json!({"selector": "a"})))
-        .await
-        .unwrap();
-    assert_eq!(json_of(&res), json!(["x"]));
-
-    // ensure_ready failure -> isError.
-    let c = ctx(providers_with(|p| p.browser = Some(Arc::new(FailBrowser))));
-    let res = secured(&c, "web_query", args(json!({"selector": "a"})))
-        .await
-        .unwrap();
-    assert_eq!(res.is_error, Some(true));
-    assert!(text_of(&res).contains("cdp down"));
-}
-
-#[tokio::test]
-async fn web_query_sanitization() {
-    let c = ctx(Providers::all_mocks());
-    for a in [
-        json!({"selector": "javascript:alert(1)"}),
-        json!({"selector": "a\u{1}b"}),
-    ] {
-        let res = secured(&c, "web_query", args(a)).await;
-        assert_error_code(&res, &[SANITIZATION_REJECTED], "web_query sanitize");
-    }
-}
-
 // --- admin ---
 
 #[tokio::test]
@@ -1881,13 +1785,6 @@ async fn get_windows_and_active_window() {
     assert_eq!(json_of(&res), json!({"focused": null}));
 }
 
-#[tokio::test]
-async fn metrics_returns_exposition() {
-    let c = ctx(Providers::empty());
-    let res = secured(&c, "metrics", args(json!({}))).await.unwrap();
-    assert!(text_of(&res).contains("ultranix_mcp_tool_calls_total"));
-}
-
 // ---------------------------------------------------------------------------
 // 2. Param-validation branches - -32602 through the secured gate.
 //    (allow_destructive so consent never pre-empts validation.)
@@ -1974,9 +1871,6 @@ async fn invalid_params_matrix_through_secured_gate() {
             json!({"points": [{"x":0,"y":0},{"x":1,"y":1}], "duration_ms": 30001}),
         ),
         ("system_command", json!({})),
-        ("web_query", json!({})),
-        ("web_query", json!({"selector": ""})),
-        ("web_query", json!({"selector": "s".repeat(1025)})),
         ("window_control", json!({"action": "explode"})),
         ("window_control", json!({"action": "move"})),
         ("window_control", json!({"action": "move", "x": 1})),
@@ -1987,7 +1881,6 @@ async fn invalid_params_matrix_through_secured_gate() {
         ),
         ("get_windows", json!({"bogus": 1})),
         ("get_active_window", json!({"bogus": 1})),
-        ("metrics", json!({"bogus": 1})),
         ("get_action_history", json!({"limit": 0})),
         ("get_action_history", json!({"limit": 1001})),
         ("replay_action", json!({})),
@@ -2075,7 +1968,6 @@ async fn provider_absent_matrix() {
             json!({"points":[{"x":0,"y":0},{"x":1,"y":1}]}),
             "InputProvider",
         ),
-        ("web_query", json!({"selector":"a"}), "BrowserProvider"),
         (
             "window_control",
             json!({"action":"focus"}),
@@ -2429,7 +2321,7 @@ async fn replay_action_secured_replays_and_audits() {
 
     // Non-replayable recorded tool -> -32602.
     let c4 = ctx_destructive(Providers::all_mocks());
-    let rec = record(&c4, "metrics", json!({}));
+    let rec = record(&c4, "plugin_list", json!({}));
     let res = secured(&c4, "replay_action", args(json!({"id": rec.id}))).await;
     assert_error_code(&res, &[INVALID_PARAMS], "replay non-replayable");
 }
@@ -2477,7 +2369,7 @@ async fn window_control_non_close_not_gated() {
 #[test]
 fn tool_registration_and_category_filter() {
     let all = ultranix_mcp::tools::list_tools(None);
-    assert_eq!(all.len(), 40);
+    assert_eq!(all.len(), 38);
     assert!(
         all.iter()
             .all(|t| t.input_schema.get("type").and_then(Value::as_str) == Some("object"))

@@ -560,11 +560,11 @@ mod tests {
     const SLEEP_PLUGIN: &str = r#"{
         "name": "nap",
         "version": "1.0.0",
-        "description": "sleep then report metrics",
+        "description": "sleep then report a step result",
         "params": {"ms": {"type": "number", "required": true}},
         "steps": [
             {"tool": "sleep", "args": {"ms": "${ms}"}},
-            {"tool": "metrics"}
+            {"tool": "sleep", "args": {"ms": 0}}
         ]
     }"#;
 
@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(arr.len(), 1);
         assert_eq!(arr[0]["name"], "nap");
         assert_eq!(arr[0]["version"], "1.0.0");
-        assert_eq!(arr[0]["description"], "sleep then report metrics");
+        assert_eq!(arr[0]["description"], "sleep then report a step result");
         assert_eq!(arr[0]["steps"], 2);
         assert_eq!(arr[0]["params"]["ms"]["type"], "number");
         assert_eq!(arr[0]["params"]["ms"]["required"], true);
@@ -651,14 +651,8 @@ mod tests {
         let results = body["results"].as_array().unwrap();
         assert_eq!(results[0]["tool"], "sleep");
         assert_eq!(results[0]["result"], "Slept 0 ms");
-        assert_eq!(results[1]["tool"], "metrics");
-        assert!(
-            results[1]["result"]
-                .as_str()
-                .unwrap()
-                .contains("ultranix_mcp_tool_calls_total"),
-            "metrics step result: {body}"
-        );
+        assert_eq!(results[1]["tool"], "sleep");
+        assert_eq!(results[1]["result"], "Slept 0 ms");
     }
 
     #[tokio::test]
@@ -687,7 +681,7 @@ mod tests {
             "steps": [
                 {"tool": "sleep", "args": {"ms": 0}},
                 {"tool": "sleep", "args": {"ms": 99999}},
-                {"tool": "metrics"}
+                {"tool": "sleep", "args": {"ms": 0}}
             ]
         }"#;
         let (_t, store) = store_with(&[("m.json", manifest)]);
@@ -732,7 +726,7 @@ mod tests {
             "version": "1.0.0",
             "steps": [
                 {"tool": "window_control", "args": {"action": "focus"}},
-                {"tool": "metrics"}
+                {"tool": "sleep", "args": {"ms": 0}}
             ]
         }"#;
         let (_t, store) = store_with(&[("m.json", manifest)]);
@@ -910,7 +904,7 @@ mod tests {
         let lines: Vec<&str> = audit.lines().collect();
         assert_eq!(lines.len(), 2, "one audit record per step: {audit}");
         assert!(audit.contains("\"tool\":\"sleep\""), "{audit}");
-        assert!(audit.contains("\"tool\":\"metrics\""), "{audit}");
+        assert!(audit.contains("\"tool\":\"sleep\""), "{audit}");
     }
 
     // --- no manifest-mutation surface ----------------------------------------
@@ -959,7 +953,7 @@ mod tests {
         },
         "steps": [
             {"tool": "sleep", "args": {"ms": "${ms}"}},
-            {"tool": "metrics"}
+            {"tool": "sleep", "args": {"ms": 0}}
         ]
     }"#;
 
@@ -1144,7 +1138,7 @@ mod tests {
         let mut sec = SecurityContext::new(sec_tmp.path(), false).unwrap();
         let mut p = crate::security::policy::Policy::default();
         p.default_role.allow_tools = Some(
-            ["plugin_run".to_string(), "metrics".to_string()]
+            ["plugin_run".to_string(), "sleep".to_string()]
                 .into_iter()
                 .collect(),
         );

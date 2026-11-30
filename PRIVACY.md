@@ -21,8 +21,8 @@ third-party SDKs phoning home - unless you turn one on.
 
 1. **No default egress.**The server opens no outbound connections during
    normal operation. The only listening socket it creates is the HTTP
-   transport (`127.0.0.1:3010`, only when `--transport http` is used), which
-   also serves the Prometheus `/metrics` endpoint - you control both.
+   transport (`127.0.0.1:3010`, only when `--transport http` is used) - you
+   control it.
 2. **No hidden persistence.**Every artifact the server writes lives under
    `~/.ultranix-mcp/`. There is no state anywhere else except temporary
    screenshot files under `/tmp` (created via `mktemp`, mode `0600`, deleted
@@ -49,7 +49,7 @@ third-party SDKs phoning home - unless you turn one on.
 | **Plugin manifests**(v1.2.0) | Declarative tool-macro JSON you (or your agent) install | `~/.ultranix-mcp/plugins/*.json` | State dir `0700`; read-only scan per call | Until deleted |
 | **API keys**| `uxcp_*` keys | Env `ULTRANIX_MCP_API_KEY` | SHA-256 hash in memory; plaintext only in your env/config | Until rotation |
 | **ONNX models**| Local vision/inference models | `~/.ultranix-mcp/models/` | SHA-256-verified at download | Until deleted |
-| **Metrics**| Tool-call counts, latencies, error rates | In-memory, exposed at `/metrics` | None (counters only, no content) | Process lifetime | ### Notes on the sensitive items
+### Notes on the sensitive items
 
 - **Screenshots are the crown jewels.**Frame data is processed in memory and
   returned directly to the requesting client. A file under `/tmp` is only
@@ -94,30 +94,6 @@ third-party SDKs phoning home - unless you turn one on.
 
 ---
 
-## Optional Telemetry - Strictly Opt-In
-
-### Sentry error reporting - *opt-in, shipped at v1.1.0*
-
-`ULTRANIX_MCP_SENTRY_DSN` enables Sentry error reporting. It is **strictly
-opt-in**: unset, empty, or malformed values leave it disabled (a malformed
-DSN logs a startup warning and the server continues without Sentry). When
-enabled, the contract is:
-
-- Only panic/error reports and stack frames are sent - never screenshots,
-  tool arguments, history, or a11y-tree content.
-- Redaction rules applied before send: environment variables are stripped,
-  file paths are hashed to their basename + a hash of the parent dir, and any
-  argument matching the `uxcp_*` key format is replaced with `[REDACTED]`.
-- We recommend reviewing one captured event in your Sentry project before
-  leaving it enabled.
-
-### Prometheus `/metrics`
-
-Exposes counters and histograms only (invocations per tool, latency,
-rate-limit rejections). It contains **no payload data**, but it does reveal
-*usage patterns* (when you automate, how often). Bind it to loopback or
-protect it like the HTTP port.
-
 ---
 
 ## Third-Party / Network Interactions
@@ -125,8 +101,6 @@ protect it like the HTTP port.
 | Interaction | When | Destination | Opt-out |
 | ----------- | ---- | ----------- | ------- |
 | ONNX model download | **Once**, on first use of a vision tool | Model host (checksum-pinned) | Place models manually in `~/.ultranix-mcp/models/` - no download occurs |
-| CDP (Chrome DevTools Protocol) | Browser automation tools | `127.0.0.1:9222` - **localhost only, never remote**| Don't launch a browser with `--remote-debugging-port` |
-| Sentry (opt-in, shipped at v1.1.0) | Only fires if `ULTRANIX_MCP_SENTRY_DSN` is set to a valid DSN | Your configured DSN | Off by default - unset/malformed DSN disables it |
 | Everything else | - | **None**| - | There is no update checker, no license phone-home, no feature-flag service.
 
 ---

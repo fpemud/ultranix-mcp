@@ -4,9 +4,9 @@
 > [Implementation Phases](#implementation-phases) have shipped, the
 > v1.1.0 wave landed the layer-shell `OverlayProvider`/`screen_highlight`,
 > PipeWire
-> stream consumption on the portal RemoteDesktop path, opt-in Sentry
-> reporting, the OCR result cache, and the four additional metrics in §7 -
-> and the v1.2.0 breadth wave added the `ClipboardProvider` + clipboard
+> stream consumption on the portal RemoteDesktop path, the OCR result
+> cache - and the v1.2.0 breadth wave added the `ClipboardProvider` +
+> clipboard
 > tool category, plugin tool-macros (`plugin_list`/`plugin_run`/
 > `plugin_reload`), bounded `screen_record`, compositor-breadth session
 > detection (sway/Wayfire/river/KDE/GNOME) with the `sway-ipc` window
@@ -95,7 +95,6 @@ graph TB
         PUIA[UIAutomationProvider]
         PWIN[WindowProvider]
         PVIS[VisionProvider]
-        PBRW[BrowserProvider]
         POVL[OverlayProvider]
         PCLIP[ClipboardProvider]
     end
@@ -107,7 +106,6 @@ graph TB
         SWAY[sway IPC<br/>$SWAYSOCK - i3-flavoured wire protocol]
         ATSPI[AT-SPI2<br/>atspi crate]
         ORT[ort / ONNX Runtime<br/>CPU -> OpenVINO -> CUDA -> ROCm]
-        CDP[Chrome DevTools Protocol<br/>127.0.0.1:9222]
         WLC[Clipboard helpers<br/>wl-copy/wl-paste]
     end
 
@@ -120,10 +118,8 @@ graph TB
 
     subgraph "Observability"
         HEALTH[Health Endpoints<br/>/health - /readyz]
-        METRICS[Prometheus /metrics<br/>10 shipped series]
         AUDIT[JSONL Audit Log]
         HISTORY[AES-256-GCM<br/>Action History]
-        SENTRY[Optional Sentry<br/>opt-in via ULTRANIX_MCP_SENTRY_DSN]
     end
 
     AI --> MCP
@@ -162,7 +158,6 @@ graph TB
     PWIN --> HYPR
     PWIN --> SWAY
     PVIS --> ORT
-    PBRW --> CDP
     VISION --> POVL
     POVL --> WLR
     PCLIP --> WLC
@@ -176,10 +171,8 @@ graph TB
     COMPOSITOR --> PIPEWIRE
     WLC --> WAYLAND
     RMCP --> HEALTH
-    RMCP --> METRICS
     RMCP --> AUDIT
     RMCP --> HISTORY
-    RMCP --> SENTRY
 ```
 
 ## Component Architecture
@@ -202,9 +195,9 @@ JSON-RPC framing, and upstream tracking of the MCP specification.
   rather than listen unauthenticated, and no development key is ever generated.
   `ULTRANIX_MCP_DISABLE_AUTH=true` is an explicit operator opt-out that bypasses
   HTTP auth for trusted local development.
-- **Health endpoints**(`/health`, `/readyz`) and `/metrics` ride the same HTTP
-  listener but are exempt from rate limiting so Prometheus scrapes and systemd
-  watchdog checks are not starved. The canonical MCP JSON-RPC endpoint on that
+- **Health endpoints**(`/health`, `/readyz`) ride the same HTTP listener
+  but are exempt from rate limiting so systemd watchdog checks are not
+  starved. The canonical MCP JSON-RPC endpoint on that
   listener is `POST /mcp` - the path other documents (HEADLESS_AUTH.md,
   API_KEY_MANAGEMENT.md, PACKAGING.md) reference.
 
@@ -284,10 +277,10 @@ control token cost of `tools/list` for context-sensitive agents
 | **mouse**(7) | `mouse_click`, `mouse_double_click`, `mouse_move`, `mouse_get_position`, `mouse_scroll`, `mouse_drag`, `mouse_button_control` | `InputProvider` |
 | **keyboard**(2) | `type_text`, `key_control` | `InputProvider` |
 | **vision**(14) | `screenshot`, `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element`, `screen_record`, `screen_stream` | `CaptureProvider`, `UIAutomationProvider`, `VisionProvider` |
-| **automation**(4) | `sleep`, `mouse_move_path`, `system_command`, `web_query` | `InputProvider`, `BrowserProvider`, security layer |
-| **admin**(10) | `window_control`, `get_windows`, `get_active_window`, `metrics`, `get_action_history`, `replay_action`, `clear_action_history`, `plugin_list`, `plugin_run`, `plugin_reload` | `WindowProvider`, observability subsystem, plugin manifest store |
+| **automation**(3) | `sleep`, `mouse_move_path`, `system_command` | `InputProvider`, security layer |
+| **admin**(9) | `window_control`, `get_windows`, `get_active_window`, `get_action_history`, `replay_action`, `clear_action_history`, `plugin_list`, `plugin_run`, `plugin_reload` | `WindowProvider`, plugin manifest store |
 | **clipboard**(3) | `clipboard_get`, `clipboard_set`, `clipboard_clear` | `ClipboardProvider` | Every tool handler follows the same pipeline: schema validation -> sanitization ->
-provider dispatch -> structured `CallToolResult` -> audit/history/metrics emission.
+provider dispatch -> structured `CallToolResult` -> audit/history emission.
 A tool whose required provider is `None` returns a structured *capability
 unavailable* error - never a panic and never an opaque transport failure.
 
@@ -296,13 +289,13 @@ Since v1.4.0 the catalog is not the whole listing: plugin manifests with a
 `tools/list` entries with generated `inputSchema`s that dispatch through
 `plugin_run`'s secured pipeline (dual policy: the tool's own name *and*
 `plugin_run` must be allowed; `admin` category; per-step consent/audit/
-history/metrics). The registry rescans the manifest dir per request, so no
+history). The registry rescans the manifest dir per request, so no
 `tools/list_changed` notification exists - clients re-list after
 `plugin_reload` (see TOOLS.md §Plugin-exposed tools).
 
 ### 4. Provider Abstraction Layer
 
-The core design inheritance from ultrawin: **all OS coupling lives behind eight
+The core design inheritance from ultrawin: **all OS coupling lives behind seven
 async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 
 | Trait | Responsibility | Implementations (priority order - summary; the canonical fallback-chain table is in §5) |
@@ -312,7 +305,6 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
 | `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
 | `VisionProvider` | OCR (`recognize_text`), zero-shot icon finding (`locate_icon`) | `OnnxVision` (ort: CPU EP; OpenVINO/CUDA/ROCm behind `vision-openvino`/`vision-cuda`/`vision-rocm` cargo features) |
-| `BrowserProvider` | DOM query/eval over CDP | `CdpBrowser` @ `127.0.0.1:9222` |
 | `OverlayProvider` | Translucent highlight overlay (`screen_highlight`) | `Overlay` (`zwlr_layer_shell_v1`, Wayland-only) -> `None` on headless |
 | `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-copy`/`wl-paste`, Wayland) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`
 probes each backend, wraps successes in `Some(Arc::new(..) as Arc<dyn Trait>)`,
@@ -385,7 +377,6 @@ than restating it:
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
 | UI Automation | AT-SPI2 via `atspi` crate -> `None` |
 | Vision | `ort` ONNX: CPU EP -> OpenVINO/CUDA/ROCm EPs behind `vision-openvino`/`vision-cuda`/`vision-rocm` features (`ort/load-dynamic` + `ORT_DYLIB_PATH`) -> `None` |
-| Browser | CDP WebSocket `127.0.0.1:9222` -> `None` |
 | Clipboard | Wayland: `wl-copy`/`wl-paste` (`WlClipboard`, needs `WAYLAND_DISPLAY` + pinned helpers) -> `None` | The PipeWire path is also live: when a portal
 backend advertises `RemoteDesktop` but not `Screenshot`, `PortalCapture`
 opens the granted PipeWire fd (`OpenPipeWireRemote`) and pulls one video
@@ -472,8 +463,7 @@ graph LR
   detection results keyed by blake3 hash - `ocr:{frame_hash}` for
   `find_text_on_screen` (the region is folded into the captured frame bytes)
   and `icon:{frame_hash}:{description}` for `find_icon`. Entries live 10 s,
-  the map is capped at 64 entries with oldest-first eviction, and the live
-  entry count is exported as `ultranix_mcp_ocr_cache_entries`.
+  the map is capped at 64 entries with oldest-first eviction.
 - **Action history**- every tool call appended to
   `~/.ultranix-mcp/history.json`, AES-256-GCM encrypted at rest (key material from
   `ULTRANIX_MCP_HISTORY_SECRET` or a generated per-install secret under
@@ -508,38 +498,17 @@ graph LR
 ```mermaid
 graph TB
     EXEC[Tool Execution] --> LOG[Audit Logger]
-    EXEC --> METRICS[Prometheus Metrics]
     EXEC --> HISTORY[Action History]
     EXEC --> ERR[Error Pipeline]
 
     LOG --> TRACING[tracing +<br/>tracing-subscriber]
-    METRICS --> PROM[src/metrics.rs<br/>dependency-free exporter<br/>10 shipped series]
     HISTORY --> JSON[~/.ultranix-mcp/<br/>history.json - AES-256-GCM]
-    ERR --> SENTRY2[Optional Sentry<br/>ULTRANIX_MCP_SENTRY_DSN<br/>opt-in, off when unset/malformed]
 
     TRACING --> DISK[~/.ultranix-mcp/logs/*.jsonl]
-    PROM --> ENDPOINT[:3010/metrics]
 ```
 
-**The 10 shipped Prometheus series**- *this table is the canonical normative
-source for the metric catalog*; every other document (including the `metrics`
-tool reference in TOOLS.md) references these names rather than restating
-them. The registry is the dependency-free exporter in `src/metrics.rs` - no
-`prometheus` crate.
-
-| Metric | Type | Labels | Description |
-| ------ | ---- | ------ | ----------- |
-| `ultranix_mcp_tool_calls_total` | Counter | `tool`, `outcome` | Tool call count by outcome (`ok`, `tool_error`, `consent_required`, `denied`, `error`) |
-| `ultranix_mcp_tool_duration_seconds` | Histogram | `tool` | Per-tool execution latency (fixed-bucket `_bucket{le}` / `_sum` / `_count`) |
-| `ultranix_mcp_backend_calls_total` | Counter | `backend`, `outcome` | Tool call count by resolved backend and outcome (v1.3.0 - `backend` is `"core"` for server-managed tools, else the provider backend name) |
-| `ultranix_mcp_build_info` | Gauge | `version` | Build information for the running binary - constant `1` labelled with `CARGO_PKG_VERSION` (v1.3.0) |
-| `ultranix_mcp_rate_limit_rejections_total` | Counter | `reason` | 429 rejections |
-| `ultranix_mcp_auth_failures_total` | Counter | `reason` | HTTP auth failures (401s) by rejection reason |
-| `ultranix_mcp_active_sessions` | Gauge | `transport` | Live stdio/HTTP sessions |
-| `ultranix_mcp_backend_active` | Gauge | `backend` | Backends that initialised at startup (1 = active) - emitted once per resolved backend |
-| `ultranix_mcp_action_history_size` | Gauge | - | Records retained in the encrypted action history |
-| `ultranix_mcp_ocr_cache_entries` | Gauge | - | Live entries in the ONNX vision result cache (§6) | Health endpoints: `/health` (process alive, <10ms cached) and `/readyz` (reports
-which of the eight providers resolved to `Some`, enabling precise readiness gating).
+Health endpoints: `/health` (process alive, <10ms cached) and `/readyz` (reports
+which of the seven providers resolved to `Some`, enabling precise readiness gating).
 
 ## Data Flow
 
@@ -564,7 +533,7 @@ sequenceDiagram
     P->>OS: AT-SPI2 tree query (D-Bus)
     OS-->>P: matches {name, role, states, bounds}
     P-->>RM: Vec<ElementMatch>
-    RM->>SEC: audit + AES-256-GCM history + metrics
+    RM->>SEC: audit + AES-256-GCM history
     RM-->>T: CallToolResult {found, count, matches[]}
     T-->>MCP: MCP response
     MCP-->>AI: coordinates
@@ -575,7 +544,7 @@ sequenceDiagram
     P->>OS: zwlr_virtual_pointer_v1 button event
     OS-->>P: dispatched (<10ms)
     P-->>RM: Ok(())
-    RM->>SEC: audit + history + metrics
+    RM->>SEC: audit + history
     RM-->>MCP: CallToolResult -> AI
 ```
 
@@ -611,13 +580,10 @@ sequenceDiagram
 | **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
 | **Clipboard helpers**| `wl-copy`/`wl-paste` (wl-clipboard) | pinned at startup; stdin payload, scrubbed env, bounded exec |
 | **ML inference**| `ort` (ONNX Runtime) | EPs: CPU -> OpenVINO -> CUDA -> ROCm; OCR + OWL-ViT |
-| **Browser bridge**| `tokio-tungstenite` CDP client | `127.0.0.1:9222` |
 | **Crypto**| `aes-gcm` | AES-256-GCM history encryption |
 | **Serialization**| `serde` / `serde_json` | schemas, history, audit |
 | **Logging**| `tracing` + `tracing-subscriber` | JSONL to `~/.ultranix-mcp/logs/` |
-| **Metrics**| `src/metrics.rs` - dependency-free Prometheus text exporter | `/metrics` on :3010 |
 | **Errors**| `anyhow` + `thiserror` | provider internals / tool surfaces |
-| **Error reporting**| `sentry` + `sentry-tracing` - opt-in | `ULTRANIX_MCP_SENTRY_DSN`; parsed before tracing init, malformed DSN warns and disables |
 | **Testing**| `cargo test` + `tokio::test` + golden MCP fixtures | see TESTING_STRATEGY.md | ## Security Architecture
 
 ### Defense in Depth
@@ -635,7 +601,6 @@ graph TD
     L6 --> EXEC[Safe Execution<br/>via provider traits]
     EXEC --> L7[Layer 7: AES-256-GCM<br/>History Encryption]
     L7 --> L8[Layer 8: JSONL Audit Log<br/>key_id - args_hash - prev_hash]
-    L8 --> L9[Layer 9: Prometheus /metrics<br/>+ optional Sentry (opt-in DSN)]
 ```
 
 **Layer notes:**
@@ -645,8 +610,8 @@ graph TD
    accepted); **fail-closed**- the server refuses to bind `:3010` with no key
    configured and never generates a dev key. `ULTRANIX_MCP_DISABLE_AUTH=true`
    is an explicit operator opt-out.
-2. **Rate limiting**- 10 req/s token bucket per client; `/metrics` and health
-   endpoints exempt.
+2. **Rate limiting**- 10 req/s token bucket per client; health endpoints
+   exempt.
 3. **Sanitization**- applied to *every* transport, including stdio, because tool
    arguments still reach `system_command` and filesystem paths.
 4. **Arg-constrained exec**- six binaries, each restricted to a per-binary set
@@ -664,11 +629,6 @@ graph TD
 8. **Audit**- append-only JSONL with timestamp, `key_id`, tool, `args_hash`
    (never raw arguments), `prev_hash` chain, outcome, duration; 30-day
    rotation by default.
-9. **Observability**- metrics surface rate-limit spikes and per-tool
-   outcomes in real time; Sentry error reporting is opt-in via
-   `ULTRANIX_MCP_SENTRY_DSN` - parsed before tracing init, the
-   `sentry-tracing` layer attaches only when the DSN parses, and a malformed
-   DSN logs a warning and continues without Sentry.
 
 ### Threat Model
 
@@ -679,10 +639,10 @@ graph TD
 | Brute-force / abuse over HTTP | 10 req/s token bucket + loopback-only default bind + fail-closed bind when no key is configured |
 | Unauthorized access | `uxcp_*` key auth on HTTP (`X-API-Key` canonical, `Bearer` accepted); constant-time compare |
 | Destructive-action abuse | Consent gate (`-32015` challenge, single-use 60s CSPRNG tokens bound to `key_id`/session + `args_hash`; replay never inherits consent) + tamper-evident audit (`prev_hash` chain) |
-| Plugin macro abuse | Manifests are declarative JSON (no code exec); strict name/version/param/step validation; steps limited to real catalog tools with `plugin_*` rejected (no recursion); every step re-enters the secured dispatch - per-step consent challenge, audit, history, metrics |
+| Plugin macro abuse | Manifests are declarative JSON (no code exec); strict name/version/param/step validation; steps limited to real catalog tools with `plugin_*` rejected (no recursion); every step re-enters the secured dispatch - per-step consent challenge, audit, history |
 | Clipboard data abuse | Text-first contract (binary MIME never crosses the provider); 1 MiB write cap; payload over stdin not argv; `clipboard_set`/`clipboard_clear` consent-gated; helpers pinned + env-scrubbed |
 | History disclosure at rest | AES-256-GCM on `history.json` (UNXHIST2 framed records), dir mode 0700 |
-| Data exfiltration | JSONL audit trail of every call; metrics on anomalies |
+| Data exfiltration | JSONL audit trail of every call |
 | Resource exhaustion (OCR/vision) | Rate limit + spatial-focus caps + model load once |
 | Session hijack of portal prompts | Portal calls carry `org.freedesktop.portal` session tokens; failures degrade to `None`, never escalate privileges |
 | Malicious schema payloads | rmcp-generated schema validation; fuzzing of `tools/call` params (see TESTING_STRATEGY.md) | ## Deployment Architecture
@@ -808,8 +768,7 @@ xdg-desktop-portal-hyprland, AT-SPI2 live, Rust 1.98.1):
 | `find_text_on_screen` (uncached) | **<2s**| ort CPU EP | OpenVINO/CUDA reduce further |
 | `find_icon` (OWL-ViT) | <2s | ort, EP-dependent | zero-shot, no retraining |
 | `get_windows` | <30ms | hyprctl IPC socket | JSON parse of `clients` |
-| `web_query` | <200ms | CDP @ 127.0.0.1:9222 | WebSocket eval |
-| `/health`, `metrics` tool | <10ms / <5ms | internal | cached/registry read | ## Extension Points
+| `/health` | <10ms | internal | cached read | ## Extension Points
 
 ### Adding a new tool
 
@@ -820,7 +779,7 @@ async fn my_custom_tool(&self, args: MyCustomArgs) -> Result<CallToolResult, Err
     // 1. args arrive schema-validated (serde + rmcp macro)
     // 2. sanitize string fields via security::sanitize
     // 3. dispatch to a provider: self.providers.input.mouse_move(..)
-    // 4. history + audit + metrics emitted by the shared post-dispatch hook
+    // 4. history + audit emitted by the shared post-dispatch hook
 }
 ```
 
@@ -846,26 +805,15 @@ impl WindowProvider for MyWindowBackend {
 // pattern.
 ```
 
-### Registering a custom metric
-
-The exporter is the hand-rolled registry in `src/metrics.rs` (no
-`prometheus` dependency). Adding a series means extending the `Registry`
-struct and `exposition()` - e.g. the existing call counters are recorded
-via:
-
-```rust
-crate::metrics::record_call(tool_name, elapsed, "ok");
-```
-
 ## Implementation Phases
 
 | Phase | Scope | Exit criteria |
 | ----- | ----- | ------------- |
-| **0 - Scaffold + mocks**| Cargo workspace, rmcp server skeleton (stdio + streamable-HTTP `:3010` transports), provider traits + mock providers (7 traits at v1.0.0; 8 since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.0.0; 39 at v1.2.0; 40 since v1.4.0); CI green |
+| **0 - Scaffold + mocks**| Cargo workspace, rmcp server skeleton (stdio + streamable-HTTP `:3010` transports), provider traits + mock providers (7 traits since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.0.0; 39 at v1.2.0; 38 since v1.4.0); CI green |
 | **1 - Hyprland I/O + security scaffolding**| wlr-screencopy capture, virtual-pointer/keyboard input, hyprctl WindowProvider; input sanitization, arg-constrained exec, path whitelist, audit skeleton, consent gate | Screenshot <50ms, click <10ms on real Hyprland; consent challenge on `system_command` |
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
-| **3 - Vision + CDP**| ort OCR + OWL-ViT, model cache, `CdpBrowser`, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s; `web_query` on :9222 |
-| **4 - Enterprise**| HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), token-bucket rate limiting (10 req/s), AES-256-GCM history, JSONL audit rotation, Prometheus metrics (8 series at ship; 10 since v1.3.0), health endpoints, opt-in Sentry via `ULTRANIX_MCP_SENTRY_DSN` (wired at v1.1.0) | Threat-model table fully enforced; `/metrics` live |
+| **3 - Vision**| ort OCR + OWL-ViT, model cache, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s |
+| **4 - Enterprise**| HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), token-bucket rate limiting (10 req/s), AES-256-GCM history, JSONL audit rotation, health endpoints | Threat-model table fully enforced |
 | **5 - Portability + packaging**| portal fallback chains (session-agnostic), PipeWire RemoteDesktop stream consumption (v1.1.0), systemd unit, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
 
 - [Model Context Protocol spec](https://modelcontextprotocol.io)

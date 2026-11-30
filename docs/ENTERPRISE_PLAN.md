@@ -3,14 +3,14 @@
 Strategic framing to position ultranix-mcp in the enterprise/security lane and
 define the governance surface organisations need before letting AI agents
 drive a Linux desktop. Adapted from `ultramac/docs/ENTERPRISE_PLAN.md`; the
-primitives (audit JSONL, encrypted history, Prometheus, key auth) are shared
+primitives (audit JSONL, encrypted history, key auth) are shared
 across the Ultra\* family so operators see one control model on every OS.
 
 **Status: v1.4.0 shipped.**The core governance surface (key auth, consent
 gate, audit JSONL + HMAC signing, AES-256-GCM history, rate limiting,
-Prometheus metrics, opt-in Sentry) is implemented; the v1.3.0 wave added the
-runtime access-control policy (`policy.toml` + `--readonly`/`--allow-tools`/
-`--deny-tools`), per-key role scoping, and the per-backend/build-info metrics.
+is implemented; the v1.3.0 wave added the runtime access-control
+policy (`policy.toml` + `--readonly`/`--allow-tools`/`--deny-tools`) and
+per-key role scoping.
 The v1.4.0 reach wave added reach (new window rungs, `screen_stream`, dynamic
 plugin tools, OCI/`-bin` distribution) without changing this governance
 surface - plugin-exposed tools are policy-checked under their own names and
@@ -88,7 +88,7 @@ extends the canonical record (`timestamp`, `tool`, `args_hash`, `outcome`,
 | `outcome` | string | `ok` \| `tool_error` \| `consent_required` \| `denied` \| `error`; `http_gate` records use `auth_rejected` \| `rate_limited`. |
 | `denial_reason` | string \| null | Emitted only on `tools/call` policy denials: `readonly_mode` \| `not_in_tool_list`. HTTP gate rejections (auth/rate-limit) record their reason in `outcome`, not here. |
 | `duration_ms` | number (ms) | Server-side execution time. |
-| `backend` | string | Executing backend: `wlroots` \| `portal` \| `atspi` \| `hyprland-ipc` \| `cdp`. |
+| `backend` | string | Executing backend: `wlroots` \| `portal` \| `atspi` \| `hyprland-ipc`. |
 | `client_id` | string | MCP client identity from `initialize` (e.g. `claude-desktop/1.x`). |
 | `key_id` | string (SHA-256, truncated to 8 hex chars) | Which `uxcp_*` key authorized the call - the same key-ID used by rate limiting and `auth.*` events (`docs/API_KEY_MANAGEMENT.md` §5); `null` for stdio. |
 | `prev_hash` | string (SHA-256) | Hash of the preceding audit record's serialized line (including its `hmac`, when present) - chains the log for tamper-evidence before SIEM ingestion. |
@@ -120,54 +120,8 @@ tamper-evidence is provided by shipping it to SIEM, not by hiding it.
   Argument constraints are part of the whitelist contract: `hyprctl` denies
   `dispatch exec`/`exec-once`; `busctl`/`gdbus` are deliberately absent.
 - Token-bucket rate limiting: **10 requests/second per client identity**;
-  `/metrics` and `/health`/`/readyz` are exempt so monitoring is never
-  starved. Rejections return 429, emit `outcome=denied` audit events, and
-  increment `ultranix_mcp_rate_limit_rejections_total`.
-
-### 2.5 Prometheus observability
-
-`GET /metrics` on `127.0.0.1:3010` (HTTP mode) exposes the ten shipped
-metrics. The table below **mirrors `docs/ARCHITECTURE.md` §7
-verbatim**- that document owns the metric names, types, and labels; this
-copy exists for reader convenience and must not diverge:
-
-| Metric | Type | Labels | Description |
-| --- | --- | --- | --- |
-| `ultranix_mcp_tool_calls_total` | Counter | `tool`, `outcome` | Tool call count by outcome |
-| `ultranix_mcp_tool_duration_seconds` | Histogram | `tool` | Per-tool execution latency |
-| `ultranix_mcp_backend_calls_total` | Counter | `backend`, `outcome` | Tool call count by resolved backend and outcome (v1.3.0) |
-| `ultranix_mcp_build_info` | Gauge | `version` | Build info - constant `1` labelled with the package version (v1.3.0) |
-| `ultranix_mcp_rate_limit_rejections_total` | Counter | `reason` | 429 rejections |
-| `ultranix_mcp_auth_failures_total` | Counter | `reason` | HTTP auth failures (401s) |
-| `ultranix_mcp_active_sessions` | Gauge | `transport` | Live stdio/HTTP sessions |
-| `ultranix_mcp_backend_active` | Gauge | `backend` | Backends initialised at startup (1 = active) |
-| `ultranix_mcp_action_history_size` | Gauge | - | Records retained in encrypted history |
-| `ultranix_mcp_ocr_cache_entries` | Gauge | - | Live entries in the OCR/icon result cache (shipped at v1.1.0) | `/readyz` doubles as a governance surface: it reports which of the eight
-providers resolved to `Some`, so monitoring can detect unexpected backend
-degradation (e.g. `CaptureProvider` falling from `WlrCapture` to portal
-or `None`).
-
-The v1.3.0 wave shipped the two former candidates - the per-backend
-invocation counter (`ultranix_mcp_backend_calls_total`) and the
-build-info gauge (`ultranix_mcp_build_info`) - bringing the shipped set
-to ten series.
-
-Scrape config mirrors ultramac's `prometheus.yml`:
-
-```yaml
-scrape_configs:
-  - job_name: "ultranix-mcp"
-    static_configs:
-      - targets: ["localhost:3010"]
-    metrics_path: "/metrics"
-    scrape_interval: 10s
-```
-
-Alert candidates: `ultranix_mcp_rate_limit_rejections_total` growth,
-`ultranix_mcp_auth_failures_total` growth, `outcome="error"` ratio on
-`ultranix_mcp_tool_calls_total` > 5%, `ultranix_mcp_backend_active`
-transitioning to a weaker backend, and `/readyz` reporting a degraded
-provider set versus the wlroots baseline.
+  `/health`/`/readyz` are exempt so systemd watchdog checks are never
+  starved. Rejections return 429 and emit `outcome=denied` audit events.
 
 ---
 
@@ -182,17 +136,16 @@ primitives* auditors ask for:
 | **CC6.6 - Boundary protection**| Server binds localhost by default; no inbound remote-desktop surface; desktop control never crosses a network hop. |
 | **CC6.7 - Data in transit**| stdio = no transport exposure; HTTP = localhost TLS optional via reverse proxy; nothing leaves the host except what the MCP client already sends. |
 | **CC6.8 - Least privilege**| wlroots protocols need zero elevation; the portal fallback is consent-mediated (no root, no udev rule); `--category` caps capability; arg-constrained `system_command` whitelist with absolute binary pinning; consent gate on destructive tools; no `sudo` anywhere in the design. |
-| **CC7.2 - Monitoring/detection**| append-only `audit.jsonl`; denied-call auditing; Prometheus metrics incl. the rate-limit rejection and auth-failure counters. |
+| **CC7.2 - Monitoring/detection**| append-only `audit.jsonl`; denied-call auditing; rate-limit rejection and auth-failure events. |
 | **CC7.3 - Security event evaluation**| `denial_reason` taxonomy distinguishes abuse (rate limit) from misconfig (whitelist) from attack (sanitization rejection). |
 | **CC8.1 - Change management**| semver releases on crates.io/AUR; committed `Cargo.lock`; `--locked` installs; SBOM via `cargo audit`/`cargo sbom` in CI. |
 | **A1.2 / C1.1 - Confidentiality**| AES-256-GCM history at rest; audit log carries hashes, not payloads; `~/.ultranix-mcp/` created `0700`. | **Data residency:**ultranix-mcp performs zero telemetry egress - no
-phone-home, no analytics. Sentry error reporting is **strictly opt-in**via
-`ULTRANIX_MCP_SENTRY_DSN` (wired at v1.1.0; unset or malformed DSN leaves
-it disabled). The single built-in network fetch is the **first-call ONNX
+phone-home, no analytics, no telemetry egress. The single built-in
+network fetch is the **first-call ONNX
 model download**into `~/.ultranix-mcp/models/` (SHA-256-pinned; see
 `docs/ARCHITECTURE.md` §6), which can be pre-seeded by fleet tooling to make
-deployment fully offline. All other egress is operator-added (Prometheus
-scrape, SIEM shipper).
+deployment fully offline. All other egress is operator-added (SIEM
+shipper).
 
 ---
 
@@ -243,7 +196,8 @@ framebuffer from outside.
   `docs/ARCHITECTURE.md` Deployment Architecture) for CI smoke tests, and
   there is no "headless production" mode. CI is for testing ultranix-mcp,
   not for running agents against disposable desktops at scale - that
-  workload should use browser automation (CDP/Playwright).
+  workload should delegate browser DOM automation to a dedicated browser
+  MCP (e.g. playwright-mcp / chrome-devtools-mcp).
 
 ---
 
@@ -301,11 +255,10 @@ Shipped controls vs. planned policy surface:
 | Consent gate | **Shipped (v1.0.0)**| Destructive tools (`system_command`, `clear_action_history`, `replay_action`, `window_control` `close`, `clipboard_set`/`clipboard_clear` since v1.2.0) return `-32015 ConsentRequired` + challenge token; retry with `consent_token`; `plugin_run` steps re-challenge per step; `--allow-destructive` bypass. |
 | Audit skeleton (JSONL append + schema) | **Shipped (v1.0.0)**| `audit.jsonl` with `key_id`/`args_hash`/`prev_hash` chaining. |
 | API-key auth + disable flag | **Shipped (v1.0.0)**| The HTTP-transport auth surface (`uxcp_*` key check, `X-API-Key`/`Bearer` headers, key files, rotation overlap, auth audit events). Fail-closed bind semantics are intrinsic - the server refuses to bind `:3010` without a key unless `ULTRANIX_MCP_DISABLE_AUTH=true`. |
-| Rate limiting (10 req/s token bucket per client identity) | **Shipped (v1.0.0)**| HTTP-transport feature; `/metrics` and health endpoints exempt; env-tunable budget. |
-| Encrypted history + Prometheus | **Shipped (v1.0.0)**| AES-256-GCM `history.json`, the shipped metrics (8 series as of v1.1.0; 10 since v1.3.0), `/health`+`/readyz`. |
-| Sentry crash reporting | **Shipped (v1.1.0)**| Opt-in via `ULTRANIX_MCP_SENTRY_DSN`; malformed DSN warns and disables. |
+| Rate limiting (10 req/s token bucket per client identity) | **Shipped (v1.0.0)**| HTTP-transport feature; health endpoints exempt; env-tunable budget. |
+| Encrypted history | **Shipped (v1.0.0)**| AES-256-GCM `history.json`, `/health`+`/readyz`. |
 | **Tool whitelists**(`--allow-tools=`, deny-by-default profiles) | **Shipped (v1.3.0)**| `--allow-tools=t1,t2` and `--deny-tools=t3` on the CLI, plus `allow_tools`/`deny_tools` per role in `policy.toml`. Deny wins; unlisted tools get `-32019`. |
-| **Read-only mode**(`--readonly`) | **Shipped (v1.3.0)**| Advertises and allows only the non-mutating catalog (15 tools); every input/mutation call is denied (`-32018 ReadOnlyMode`, `denial_reason=readonly_mode`). |
+| **Read-only mode**(`--readonly`) | **Shipped (v1.3.0)**| Advertises and allows only the non-mutating catalog (14 tools); every input/mutation call is denied (`-32018 ReadOnlyMode`, `denial_reason=readonly_mode`). |
 | **Approval gates (beyond the shipped consent gate)**| **Post-v1**| Out-of-band confirmation for sensitive calls - e.g. text typed into password-focused fields - pluggable: local libnotify/dunst prompt on the desktop, or a webhook to an approver service. Builds on, does not replace, the `-32015 ConsentRequired` challenge. |
 | **Per-key scoping**| **Shipped (v1.3.0)**| `policy.toml` maps API-key fingerprints to named roles; HTTP sessions see and call only their role's tools. Unknown keys fall back to `default_role`. |
 | **Config file policy**(`~/.config/ultranix-mcp/policy.toml` or `--policy`) | **Shipped (v1.3.0)**| TOML file defining `default_role`, named `roles`, and `keys` mappings; CLI flags layer on top. |

@@ -48,7 +48,7 @@ Alternatives considered:
   transports - no hand-rolled transport code.
 - Retain ultrawin's **trait-provider architecture**(`CaptureProvider`,
   `InputProvider`, `UIAutomationProvider`, `WindowProvider`, `VisionProvider`,
-  `BrowserProvider`) injected as `Option<Arc<dyn Trait>>`.
+  ) injected as `Option<Arc<dyn Trait>>`.
 
 ## Consequences
 
@@ -62,7 +62,7 @@ Alternatives considered:
 - `Option<Arc<dyn Trait>>` DI carries over directly: mock providers give ≥90%
   coverage without a display server; missing backends degrade to `None`.
 - Full access to the Linux-native crate ecosystem: `wayland-client`,
-  `wayland-protocols-wlr`, `zbus`, `atspi`, `ort`, `tokio-tungstenite`.
+  `wayland-protocols-wlr`, `zbus`, `atspi`, `ort`.
 
 **Negative / accepted trade-offs:**
 

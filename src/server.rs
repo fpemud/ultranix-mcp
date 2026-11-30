@@ -34,11 +34,6 @@ pub struct UltraNixServer {
 
 impl UltraNixServer {
     pub fn new(providers: Providers, categories: Vec<String>) -> Self {
-        // Startup health surface: one `ultranix_mcp_backend_active{backend}`
-        // series per initialised backend (docs/ARCHITECTURE.md §7).
-        for backend in &providers.backend_names {
-            crate::metrics::set_backend_active(backend);
-        }
         Self {
             providers: Arc::new(providers),
             categories: if categories.is_empty() {
@@ -138,10 +133,8 @@ impl UltraNixServer {
 
     /// Serve MCP over stdio (JSON-RPC on stdout, logs on stderr).
     pub async fn serve_stdio(self) -> anyhow::Result<()> {
-        crate::metrics::set_sessions("stdio", 1);
         let service = serve_server(self, rmcp::transport::stdio()).await?;
         service.waiting().await?;
-        crate::metrics::set_sessions("stdio", 0);
         Ok(())
     }
 
@@ -150,8 +143,8 @@ impl UltraNixServer {
     ///
     /// `/mcp` is gated by `ApiKeyStore` auth (fail-closed unless
     /// `ULTRANIX_MCP_DISABLE_AUTH=true`) plus the per-identity token
-    /// bucket. `/health`, `/readyz`, `/metrics` stay open on loopback -
-    /// they carry no secrets.
+    /// bucket. `/health`, `/readyz` stay open on loopback - they carry no
+    /// secrets.
     pub async fn serve_http(self, bind: &str) -> anyhow::Result<()> {
         use rmcp::transport::streamable_http_server::{
             StreamableHttpServerConfig, session::local::LocalSessionManager,
@@ -203,16 +196,11 @@ impl UltraNixServer {
                                 "window": providers.window.is_some(),
                                 "ui_automation": providers.ui_automation.is_some(),
                                 "vision": providers.vision.is_some(),
-                                "browser": providers.browser.is_some(),
                                 "overlay": providers.overlay.is_some(),
                             }
                         }))
                     }
                 }),
-            )
-            .route(
-                "/metrics",
-                axum::routing::get(|| async { crate::metrics::exposition() }),
             )
             .merge(mcp);
 
@@ -314,8 +302,6 @@ async fn http_gate(
                 id.key_id.unwrap_or(remote_id)
             }
             Err(f) => {
-                crate::metrics::record_rate_rejection("auth");
-                crate::metrics::record_auth_failure(f.reason());
                 audit_rejection("auth_rejected", &remote_id).await;
                 tracing::warn!(reason = f.reason(), %remote, "HTTP auth rejected");
                 return (
@@ -328,7 +314,6 @@ async fn http_gate(
     };
 
     if !gate.limiter.check(&identity) {
-        crate::metrics::record_rate_rejection("rate_limit");
         audit_rejection("rate_limited", &identity).await;
         // The bucket refills at `rps` tokens/second - one refill period
         // is the earliest a retry can succeed.
@@ -562,7 +547,7 @@ mod tests {
                 "name": "other-plugin",
                 "version": "1.0.0",
                 "tool": {"name": "other_tool"},
-                "steps": [{"tool": "metrics"}]
+                "steps": [{"tool": "sleep"}]
             }"#,
         );
         let list = s.advertised_tools(None, None).await;

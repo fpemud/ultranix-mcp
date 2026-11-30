@@ -237,11 +237,6 @@ for the accessibility tree.
 
 **Exposure surface**
 
-- [ ] CDP debug port `127.0.0.1:9222` (browser automation) is loopback-only and
-  firewalled; treat anything listening there as having full control of that
-  browser profile
-- [ ] Prometheus `/metrics` endpoint bound to loopback or scraped via Unix
-  socket; metrics expose tool-call counts and can reveal usage patterns
 - [ ] hyprctl IPC socket (`$XDG_RUNTIME_DIR/hypr/`) not forwarded, not shared
   into containers, not chmod'd beyond session-user access
 

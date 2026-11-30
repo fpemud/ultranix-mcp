@@ -1,7 +1,7 @@
 //! Integration tests for `UltraNixServer::serve_http` (src/server.rs):
 //! the `/mcp` auth + rate-limit gate (`HttpGate`/`ApiKeyStore`/
-//! `RateLimiter`) and the open `/health`, `/readyz`, `/metrics`
-//! surfaces, plus an end-to-end `tools/call` over the streamable-HTTP
+//! `RateLimiter`) and the open `/health`, `/readyz` surfaces, plus an
+//! end-to-end `tools/call` over the streamable-HTTP
 //! transport.
 //!
 //! `serve_http` snapshots its `ApiKeyStore`/`RateLimiter` from the
@@ -501,7 +501,6 @@ fn readyz_reports_mock_provider_shape() {
         "window",
         "ui_automation",
         "vision",
-        "browser",
         "overlay",
     ] {
         assert_eq!(
@@ -511,39 +510,6 @@ fn readyz_reports_mock_provider_shape() {
     }
 }
 
-#[test]
-fn metrics_exposes_tool_call_counters() {
-    let tmp = tempfile::tempdir().unwrap();
-    let _env = EnvGuard::apply(&[
-        ("ULTRANIX_MCP_API_KEY", Some(TEST_KEY)),
-        ("ULTRANIX_MCP_STATE_DIR", tmp.path().to_str()),
-    ]);
-    let rt = runtime();
-    let srv = spawn_server(&rt, tmp.path());
-    let client = http_client();
-
-    // Drive one real call so a `tool="screen_info"` sample exists in the
-    // process-global registry.
-    let (session, _init) =
-        mcp_initialize(&client, srv.port, Some(("x-api-key", TEST_KEY.to_string())));
-    mcp_notify_initialized(&client, srv.port, &session);
-    let _ = mcp_call_tool(&client, srv.port, &session, 2, "screen_info");
-
-    let resp = client
-        .get(format!("http://127.0.0.1:{}/metrics", srv.port))
-        .send()
-        .expect("GET /metrics");
-    assert_eq!(resp.status().as_u16(), 200);
-    let body = resp.text().unwrap();
-    assert!(
-        body.contains("# TYPE ultranix_mcp_tool_calls_total counter"),
-        "metrics exposition missing tool_calls_total: {body}"
-    );
-    assert!(
-        body.contains("ultranix_mcp_tool_calls_total{tool=\"screen_info\",outcome=\"ok\"}"),
-        "metrics exposition missing screen_info sample: {body}"
-    );
-}
 
 // ---------------------------------------------------------------------------
 // Rate limit + dev escape hatch

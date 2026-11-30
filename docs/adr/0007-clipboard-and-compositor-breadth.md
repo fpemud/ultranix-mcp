@@ -21,7 +21,7 @@ registry and backend ladders:
    have distinct IPC surfaces (`SWAYSOCK`, `WAYFIRE_SOCKET`, `kdotool`,
    `gdbus`) that the flat `Other` bucket ignored.
 3. **Lean builds.**Every backend dep (`wayland-client`, `atspi`,
-   `pipewire`, `ort`, `tokio-tungstenite`, `sentry`) compiled
+   `pipewire`, `ort`) compiled
    unconditionally - headless/CI/embedded consumers paid for a full GUI
    stack to get the core MCP server.
 
@@ -45,7 +45,7 @@ registry and backend ladders:
   KDE/GNOME route through portal providers where wlroots protocols are
   absent.
 - **Per-backend Cargo features:**`wayland`, `a11y`, `pipewire`,
-  `vision`, `browser`, `sentry` - all default-on, so `cargo install` is
+  `vision` - all default-on, so `cargo install` is
   unchanged. `--no-default-features` yields a lean core (mock +
   subprocess providers). Provider construction arms are `#[cfg]`-gated;
   detection still plans candidates, but unavailable features simply skip

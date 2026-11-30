@@ -176,12 +176,11 @@ listener defaults to `127.0.0.1:3010`.
 | Input injection | portal RemoteDesktop | (consent) | unavailable |
 | Window/app control | hyprctl IPC | | no Hyprland |
 | a11y tree | AT-SPI2 | | `-32010` - the ui_automation ladder is empty headless, even under `dbus-run-session` |
-| Browser automation | CDP `127.0.0.1:9222` | | `-32010` - the browser ladder is empty headless; `CdpBrowser` is never probed even with Chrome listening on :9222. Run a headless compositor (docs/HEADLESS.md §2) to enable it |
-| Action history, audit, metrics | internal | | | **Bottom line for true headless hosts:**with no `WAYLAND_DISPLAY`/`DISPLAY`
+| Action history, audit | internal | | | **Bottom line for true headless hosts:**with no `WAYLAND_DISPLAY`/`DISPLAY`
 the session resolves to `SessionType::Headless` and **every**provider
 ladder is empty - all provider-backed tools fail closed with an explicit
 `-32010 ProviderUnavailable`. What remains is the compositor-independent
-core: encrypted history/audit/metrics, plugins, `sleep`, and
+core: encrypted history/audit, plugins, `sleep`, and
 `system_command` dispatch (its whitelisted helpers still fail at exec
 time without a display). Portals do not exist without a session, so
 nothing escalates into a consent dialog that can't render. If you need
@@ -233,14 +232,12 @@ ssh -L 3010:127.0.0.1:3010 desktop-host
 
 No key, no port, no tunnel - the process-spawn boundary is the security model.
 
-### C. Headless host - core tools only (no CDP either)
+### C. Headless host - core tools only
 
 ```bash
 systemctl --user start ultranix-mcp    # no graphical-session dependency
-# All provider-backed tools - including web_query/CDP - return
-# -32010 ProviderUnavailable: SessionType::Headless empties every ladder.
-# For browser automation on a headless box, run the server under a
-# headless wlroots compositor so WAYLAND_DISPLAY is set (docs/HEADLESS.md).
+# All provider-backed tools return -32010 ProviderUnavailable:
+# SessionType::Headless empties every ladder.
 ```
 
 ---

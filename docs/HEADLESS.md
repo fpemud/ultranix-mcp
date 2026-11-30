@@ -46,23 +46,18 @@ display to automate, and each slot fails closed.
   opened. Input tools return `-32010` even with a perfect portal stack.
   (Input injection with no session to receive it would be meaningless
   anyway.)
-- **`web_query` is not available headless.**The CDP browser ladder is
-  empty too - `CdpBrowser::new()`'s loopback probe of `127.0.0.1:9222` is
-  never run, so the tool returns `-32010 ProviderUnavailable` even with a
-  headless Chrome listening on `:9222`. If you need `web_query` on a
-  headless host, run the server under a headless compositor (§2) or set
-  `DISPLAY`/`WAYLAND_DISPLAY` to a live session - anything that makes the
-  session non-`Headless` re-enables the browser ladder.
+- **Browser automation is out of scope.**The CDP bridge no longer ships;
+  browser DOM automation belongs to a dedicated browser MCP (playwright-mcp /
+  chrome-devtools-mcp), composed by the agent alongside this server.
 - **AT-SPI2 is not probed headless**either - `a11y` tools are `-32010`
   even under `dbus-run-session`, because the slot is gated on session
   type, not on bus availability.
 
 ### Tool surface on a truly headless host
 
-Works (provider-independent - "core" backend in metrics):
+Works (provider-independent - server core):
 
 - `sleep` - tokio timer
-- `metrics` - Prometheus-style counters/gauges of this process
 - `get_action_history`, `clear_action_history` - the encrypted
   `~/.ultranix-mcp/history.json` log
 - `replay_action` - replays a recorded call; replaying a provider-backed
@@ -79,7 +74,7 @@ Everything else - all `mouse_*`, `type_text`, `key_control`,
 `find_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element`,
 `invoke_element`, `screen_record`, `screen_stream`, `window_control`,
 `get_windows`,
-`get_active_window`, `web_query`, `clipboard_*` - returns
+`get_active_window`, `clipboard_*` - returns
 **`-32010 ProviderUnavailable`**with `data.provider` naming the empty
 slot. Failure is loud and honest; nothing silently degrades.
 
@@ -165,8 +160,7 @@ Capture (wlr-screencopy -> real PNGs of the HEADLESS-1 output), input
 session), window (sway IPC / hyprctl), overlay (layer-shell), clipboard
 (wl-clipboard serves the nested session's selection), AT-SPI (tree is
 real but only contains apps you launch into the session), vision
-(ONNX on captured frames), `web_query` (CDP is session-independent once
-the browser ladder is enabled by the session being non-headless). Portals
+(ONNX on captured frames). Portals
 (`xdg-desktop-portal`) generally do not run in these scratch sessions -
 the portal rungs simply fail their probes and drop out, which is fine.
 
@@ -178,7 +172,7 @@ The packaged unit (`packaging/ultranix-mcp.service`, reproduced in
 HEADLESS_AUTH.md §4) is bound to `graphical-session.target` and gated on
 `WAYLAND_DISPLAY` - correct for co-session deployment, dead on a seatless
 host. For a headless host where you still want the core tools (history,
-metrics, plugins):
+plugins):
 
 ```ini
 # ~/.config/systemd/user/ultranix-mcp.service - HEADLESS HOST variant

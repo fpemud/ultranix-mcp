@@ -225,7 +225,6 @@ pub fn readonly_allowlist() -> &'static [&'static str] {
         "mouse_get_position",
         "get_windows",
         "get_active_window",
-        "metrics",
         "plugin_list",
     ]
 }

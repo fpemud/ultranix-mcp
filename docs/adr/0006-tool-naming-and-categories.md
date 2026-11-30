@@ -15,7 +15,7 @@ ultranix-mcp must decide its tool surface. Requirements:
 
 - **Cross-sibling parity:**an agent prompt or playbook written against
   ultramac/ultrawin (`mouse_click`, `get_ui_tree`, `find_element`,
-  `type_text`, `web_query`, ...) should transfer to Linux unchanged.
+  `type_text`, ...) should transfer to Linux unchanged.
 - **Token economy:**32 tool definitions in one listing is wasteful when a
   workflow only needs mouse + keyboard; a category filter is required at
   startup, before any client connects.
@@ -32,7 +32,7 @@ decision; see the addendum below for the v1.2.0 extension to 39 tools in
 | mouse (7) | `mouse_click`, `mouse_double_click`, `mouse_move`, `mouse_get_position`, `mouse_scroll`, `mouse_drag`, `mouse_button_control` |
 | keyboard (2) | `type_text`, `key_control` |
 | vision (12) | `screenshot`, `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element`, `invoke_element` |
-| automation (4) | `sleep`, `mouse_move_path`, `system_command`, `web_query` |
+| automation (3) | `sleep`, `mouse_move_path`, `system_command` |
 | admin (7) | `window_control`, `get_windows`, `get_active_window`, `metrics`, `get_action_history`, `replay_action`, `clear_action_history` | Alternatives considered:
 
 - **camelCase (FastMCP/TS idiom)**- diverges from the sibling catalogs and

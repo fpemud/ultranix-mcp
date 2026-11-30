@@ -51,13 +51,8 @@ image = { version = "0.25.9", default-features = false, features = ["png"] }
 # [dev-dependencies].
 tempfile = { version = "3.27.0", optional = true }
 atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio", "zbus"], optional = true }
-# CDP bridge: WebSocket JSON-RPC client (+ server side for the hermetic
-# test stub). default-features=false keeps TLS stacks out - the endpoint is
-# loopback-only ws://, so `connect` is the whole surface we need.
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"], optional = true }
-# SinkExt/StreamExt for the WebSocket message pump (cdp_browser),
-# stream adapters in the a11y/portal providers, and `join_all` in the
-# ungated kdotool_window provider - stays unconditional.
+# SinkExt/StreamExt for stream adapters in the a11y/portal providers, and
+# `join_all` in the ungated kdotool_window provider - stays unconditional.
 futures-util = { version = "0.3", features = ["sink"] }
 # Phase 3 vision backend (ADR 0005): ONNX Runtime via `ort`. The
 # `download-binaries` feature fetches a prebuilt CPU ONNX Runtime at build
@@ -76,21 +71,6 @@ tokenizers = { version = "0.22", default-features = false, features = ["fancy-re
 aes-gcm = "0.10"
 # ULID record ids - 26-char Crockford Base32, lexically time-sortable.
 ulid = "1"
-# Optional Sentry error reporting - initialised only when
-# ULTRANIX_MCP_SENTRY_DSN is set (src/main.rs); with no DSN the client is
-# never built, so the cost is zero. Minimal feature set: default
-# `transport` pulls reqwest+native-tls (openssl) - ureq+rustls is the
-# pure-Rust transport. `tracing` ships the sentry-tracing subscriber
-# layer so `tracing::error!` events reach Sentry; `panic`/`backtrace`/
-# `contexts` keep panic capture.
-sentry = { version = "0.49", default-features = false, features = [
-    "backtrace",
-    "contexts",
-    "panic",
-    "ureq",
-    "rustls",
-    "tracing",
-], optional = true }
 # PipeWire stream consumer for the portal capture path: when the
 # Screenshot portal is absent but RemoteDesktop is present, frames are
 # pulled from the granted PipeWire fd (src/providers/portal_capture.rs).
@@ -111,7 +91,7 @@ dirs = "6"
 # (mock + subprocess providers: grim/slurp/hyprctl). Detected
 # backends whose feature is off simply don't register - tools then answer
 # ProviderUnavailable honestly.
-default = ["wayland", "a11y", "pipewire", "vision", "browser", "sentry"]
+default = ["wayland", "a11y", "pipewire", "vision"]
 # Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard
 # input, layer-shell overlay.
 wayland = [
@@ -129,10 +109,6 @@ a11y = ["dep:atspi"]
 pipewire = ["dep:pipewire", "a11y"]
 # ONNX vision backend (ort + model fetch + tokenizer + result cache).
 vision = ["dep:ort", "dep:tokenizers", "dep:reqwest", "dep:dashmap"]
-# CDP browser bridge.
-browser = ["dep:tokio-tungstenite"]
-# Optional Sentry error reporting (ULTRANIX_MCP_SENTRY_DSN).
-sentry = ["dep:sentry"]
 # ADR 0005 EP ladder: the prebuilt ONNX Runtime is CPU-only. These features
 # register the accelerated EPs and imply `ort/load-dynamic`, so a matching
 # ONNX Runtime build must be provided via `ORT_DYLIB_PATH`.

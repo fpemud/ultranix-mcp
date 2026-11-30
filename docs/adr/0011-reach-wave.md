@@ -77,7 +77,7 @@ typed `params` with `required`/`description`). A manifest with a `tool`
 section registers that name in `tools/list` with a generated JSON
 `inputSchema`; calling it routes through the same secured dispatch as
 `plugin_run` - policy applies to the tool's own name, consent
-re-challenges per step, audit/history/metrics unchanged. Names are
+re-challenges per step, audit/history unchanged. Names are
 `[a-z][a-z0-9_]{0,63}` and must not collide with the static catalog or
 sibling plugin tools - collisions skip the manifest with a `plugin_reload`
 diagnostic. `listChanged` notification is not emitted (documented

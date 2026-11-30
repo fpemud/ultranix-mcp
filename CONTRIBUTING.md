@@ -28,8 +28,6 @@ respectful, inclusive, and constructive.
   - `wl-clipboard` (`wl-copy`/`wl-paste`) - clipboard tools on Wayland
     (v1.2.0+)
   - `xdg-desktop-portal-hyprland` - portal fallback backend
-  - A Chromium-family browser with `--remote-debugging-port=9222` -
-    `web_query` / `BrowserProvider`
   - ONNX Runtime libraries - only when building with vision features
 
 > **No Wayland session?**All unit tests run against mock providers and pass
@@ -65,7 +63,7 @@ when no compositor is detected.
 
 Every OS capability lives behind a provider trait in `src/traits.rs`
 (`CaptureProvider`, `InputProvider`, `UIAutomationProvider`,
-`WindowProvider`, `VisionProvider`, `BrowserProvider`). The server holds
+`WindowProvider`, `VisionProvider`). The server holds
 each as `Option<Arc<dyn Trait>>`.
 
 **Rules for new code:**

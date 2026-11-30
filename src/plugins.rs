@@ -1105,7 +1105,7 @@ mod tests {
         let m = manifest(json!({
             "name": "a",
             "version": "0.0.1",
-            "steps": [{"tool": "metrics"}]
+            "steps": [{"tool": "sleep"}]
         }))
         .unwrap();
         assert_eq!(m.description, "");
@@ -1132,7 +1132,7 @@ mod tests {
             assert!(!valid_plugin_name(bad), "{bad}");
             assert!(matches!(
                 manifest(json!({"name": bad, "version": "1.0.0",
-                                "steps": [{"tool": "metrics"}]})),
+                                "steps": [{"tool": "sleep"}]})),
                 Err(ManifestError::Name(_))
             ));
         }
@@ -1143,10 +1143,10 @@ mod tests {
         // Only underscore-free catalog names can ever collide -
         // `window_control` etc. fail the plugin-name grammar first.
         // Assert the collision branch on the names that can reach it.
-        for tool in ["sleep", "metrics", "screenshot"] {
+        for tool in ["sleep", "sleep", "screenshot"] {
             assert!(crate::tools::category_of(tool).is_some(), "{tool} fixture");
             let err = manifest(json!({"name": tool, "version": "1.0.0",
-                                      "steps": [{"tool": "metrics"}]}));
+                                      "steps": [{"tool": "sleep"}]}));
             assert!(
                 matches!(err, Err(ManifestError::NameCollidesWithTool(_))),
                 "{tool} must be rejected, got {err:?}"
@@ -1154,12 +1154,12 @@ mod tests {
         }
         // An underscored catalog name hits the grammar error instead.
         let err = manifest(json!({"name": "window_control", "version": "1.0.0",
-                                  "steps": [{"tool": "metrics"}]}));
+                                  "steps": [{"tool": "sleep"}]}));
         assert!(matches!(err, Err(ManifestError::Name(_))));
         // A legal-but-not-a-tool name passes through fine.
         assert!(
             manifest(json!({"name": "window-control", "version": "1.0.0",
-                                "steps": [{"tool": "metrics"}]}))
+                                "steps": [{"tool": "sleep"}]}))
             .is_ok()
         );
     }
@@ -1194,12 +1194,12 @@ mod tests {
         assert!(matches!(err, ManifestError::EmptySteps));
         // 33 steps -> TooManySteps.
         let steps: Vec<Value> = (0..=MAX_STEPS)
-            .map(|_| json!({"tool": "metrics"}))
+            .map(|_| json!({"tool": "sleep"}))
             .collect();
         let err = manifest(json!({"name": "x", "version": "1.0.0", "steps": steps})).unwrap_err();
         assert!(matches!(err, ManifestError::TooManySteps(n) if n == MAX_STEPS + 1));
         // Exactly MAX_STEPS is fine.
-        let steps: Vec<Value> = (0..MAX_STEPS).map(|_| json!({"tool": "metrics"})).collect();
+        let steps: Vec<Value> = (0..MAX_STEPS).map(|_| json!({"tool": "sleep"})).collect();
         assert!(manifest(json!({"name": "x", "version": "1.0.0", "steps": steps})).is_ok());
     }
 
@@ -1211,7 +1211,7 @@ mod tests {
         assert!(matches!(err, ManifestError::UnknownTool { index: 0, .. }));
         // A bad tool in a *later* step is still caught, with its index.
         let err = manifest(json!({"name": "x", "version": "1.0.0",
-                                  "steps": [{"tool": "metrics"}, {"tool": "nope"}]}))
+                                  "steps": [{"tool": "sleep"}, {"tool": "nope"}]}))
         .unwrap_err();
         assert!(matches!(err, ManifestError::UnknownTool { index: 1, .. }));
     }
@@ -1241,14 +1241,14 @@ mod tests {
         for bad in ["X", "a-b", "_x", "9x"] {
             let err = manifest(json!({"name": "x", "version": "1.0.0",
                                       "params": {bad: {"type": "string"}},
-                                      "steps": [{"tool": "metrics"}]}))
+                                      "steps": [{"tool": "sleep"}]}))
             .unwrap_err();
             assert!(matches!(err, ManifestError::ParamName(_)), "{bad}");
         }
         assert!(
             manifest(json!({"name": "x", "version": "1.0.0",
                                 "params": {"ok_name1": {"type": "boolean"}},
-                                "steps": [{"tool": "metrics"}]}))
+                                "steps": [{"tool": "sleep"}]}))
             .is_ok()
         );
     }
@@ -1257,7 +1257,7 @@ mod tests {
     fn param_type_must_be_known() {
         let err = manifest(json!({"name": "x", "version": "1.0.0",
                                   "params": {"p": {"type": "integer"}},
-                                  "steps": [{"tool": "metrics"}]}))
+                                  "steps": [{"tool": "sleep"}]}))
         .unwrap_err();
         assert!(matches!(err, ManifestError::Json(_)));
     }
@@ -1524,7 +1524,7 @@ mod tests {
     fn tool_name_colliding_with_catalog_rejected() {
         // Unlike plugin names, the tool grammar reaches *every*
         // catalog name (underscores included).
-        for tool in ["sleep", "metrics", "window_control", "plugin_run"] {
+        for tool in ["sleep", "sleep", "window_control", "plugin_run"] {
             let mut v = exposed();
             v["tool"]["name"] = json!(tool);
             assert!(
@@ -1648,7 +1648,7 @@ mod tests {
             "name": "ping",
             "version": "1.0.0",
             "tool": {"name": "ping_tool", "description": ""},
-            "steps": [{"tool": "metrics"}]
+            "steps": [{"tool": "sleep"}]
         });
         let m = manifest(v).unwrap();
         let t = m.exposed_tool().unwrap();
@@ -1726,7 +1726,7 @@ mod tests {
                 "opt_n": {"type": "number"},
                 "opt_b": {"type": "boolean"}
             },
-            "steps": [{"tool": "metrics"}]
+            "steps": [{"tool": "sleep"}]
         }))
         .unwrap()
     }

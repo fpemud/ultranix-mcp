@@ -1,6 +1,5 @@
-//! Admin & observability tools (10) - `WindowProvider` for windowing;
-//! history tools run on the AES-256-GCM [`HistoryStore`]; `metrics`
-//! serves the live Prometheus exposition.
+//! Admin tools (9) - `WindowProvider` for windowing; history tools run
+//! on the AES-256-GCM [`HistoryStore`].
 
 use rmcp::model::{CallToolResult, ErrorCode, ErrorData, Tool};
 use schemars::JsonSchema;
@@ -22,7 +21,6 @@ const HISTORY_ERROR: i32 = -32014;
 /// History tools that can never be replayed (recursion + no-op guards,
 /// docs/TOOLS.md `replay_action`).
 pub(super) const NON_REPLAYABLE: &[&str] = &[
-    "metrics",
     "get_action_history",
     "replay_action",
     "clear_action_history",
@@ -43,7 +41,6 @@ pub(super) const NON_REPLAYABLE: &[&str] = &[
 /// its lifecycle events (`start`/`stop`) are recorded, while the
 /// polling actions are filtered by [`is_unrecorded`] below.
 pub(super) const UNRECORDED: &[&str] = &[
-    "metrics",
     "get_action_history",
     "replay_action",
     "clear_action_history",
@@ -246,10 +243,6 @@ pub(super) fn tools() -> Vec<Tool> {
             "get_active_window",
             "Return the focused window, or {\"focused\": null} when nothing is focused.",
         ),
-        tool::<NoParams>(
-            "metrics",
-            "Return the Prometheus text exposition served at GET /metrics on :3010.",
-        ),
         tool::<HistoryParams>(
             "get_action_history",
             "Read the encrypted action history, newest-first; `action` filters to tool names containing it.",
@@ -320,7 +313,6 @@ async fn dispatch_ctx(
         "window_control" => window_control(args, providers).await,
         "get_windows" => get_windows(args, providers).await,
         "get_active_window" => get_active_window(args, providers).await,
-        "metrics" => metrics(args).await,
         "get_action_history" => match store(&secured) {
             Ok(s) => get_action_history(args, s).await,
             Err(e) => Err(e),
@@ -575,11 +567,6 @@ async fn get_active_window(
     Ok(json_result(&out))
 }
 
-async fn metrics(args: &Map<String, Value>) -> Result<CallToolResult, ErrorData> {
-    let _p: NoParams = parse_args("metrics", args)?;
-    Ok(text_result(crate::metrics::exposition()))
-}
-
 /// Wire shape of one history entry in `get_action_history` output
 /// (docs/TOOLS.md). `args` carries the raw recorded arguments verbatim -
 /// history exists for replay, and it is encrypted at rest.
@@ -721,7 +708,6 @@ async fn clear_action_history(
         .await
         .map_err(|e| history_error(anyhow::anyhow!("history clear task: {e}")))?
         .map_err(history_error)?;
-    crate::metrics::set_action_history_size(0);
     Ok(text_result(format!(
         "Action history cleared ({removed} records removed)"
     )))
@@ -1072,8 +1058,6 @@ mod tests {
         assert_eq!(text_of(&res), "Action history cleared (2 records removed)");
         assert!(store.is_empty());
         assert!(!path.exists());
-        // The gauge is reset to 0 alongside the wipe.
-        assert!(crate::metrics::exposition().contains("ultranix_mcp_action_history_size"));
 
         // Idempotent: a second clear reports zero.
         let res = clear_action_history(&args(json!({})), StoreHandle::Scoped(store.clone()))

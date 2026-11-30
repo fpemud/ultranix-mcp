@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::traits::{
-    BrowserProvider, CaptureProvider, ClipboardProvider, Detection, Frame, InputProvider,
-    OverlayProvider, Rect, UIAutomationProvider, VisionProvider, WindowInfo, WindowProvider,
+    CaptureProvider, ClipboardProvider, Detection, Frame, InputProvider, OverlayProvider, Rect,
+    UIAutomationProvider, VisionProvider, WindowInfo, WindowProvider,
 };
 
 pub struct MockCapture;
@@ -14,7 +14,6 @@ pub struct MockInput;
 pub struct MockUiAutomation;
 pub struct MockWindow;
 pub struct MockVision;
-pub struct MockBrowser;
 pub struct MockOverlay;
 pub struct MockClipboard;
 
@@ -119,16 +118,6 @@ impl VisionProvider for MockVision {
 #[async_trait]
 impl OverlayProvider for MockOverlay {
     async fn highlight(&self, _rect: Rect, _duration_ms: u64) -> Result<()> {
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl BrowserProvider for MockBrowser {
-    async fn query_selector(&self, _selector: &str) -> Result<Value> {
-        Ok(json!({"matches":[]}))
-    }
-    async fn ensure_ready(&self) -> Result<()> {
         Ok(())
     }
 }

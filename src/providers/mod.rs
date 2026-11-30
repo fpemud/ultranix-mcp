@@ -7,8 +7,6 @@
 // backend but construction yields `None` -> honest ProviderUnavailable.
 #[cfg(feature = "a11y")]
 pub mod atspi;
-#[cfg(feature = "browser")]
-pub mod cdp_browser;
 pub mod clipboard;
 pub(crate) mod common;
 #[cfg(feature = "a11y")]
@@ -41,8 +39,8 @@ pub mod wlr_toplevel;
 use std::sync::Arc;
 
 use crate::traits::{
-    BrowserProvider, CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider,
-    UIAutomationProvider, VisionProvider, WindowProvider,
+    CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider, UIAutomationProvider,
+    VisionProvider, WindowProvider,
 };
 
 /// Every injectable backend, one slot per capability.
@@ -53,7 +51,6 @@ pub struct Providers {
     pub ui_automation: Option<Arc<dyn UIAutomationProvider>>,
     pub window: Option<Arc<dyn WindowProvider>>,
     pub vision: Option<Arc<dyn VisionProvider>>,
-    pub browser: Option<Arc<dyn BrowserProvider>>,
     /// Visual overlay (`screen_highlight`) - layer-shell or equivalent.
     pub overlay: Option<Arc<dyn OverlayProvider>>,
     /// Clipboard backend (`clipboard_*` tools) - wl-clipboard.
@@ -72,7 +69,6 @@ impl Providers {
             ui_automation: Some(Arc::new(mock::MockUiAutomation)),
             window: Some(Arc::new(mock::MockWindow)),
             vision: Some(Arc::new(mock::MockVision)),
-            browser: Some(Arc::new(mock::MockBrowser)),
             overlay: Some(Arc::new(mock::MockOverlay)),
             clipboard: Some(Arc::new(mock::MockClipboard)),
             backend_names: vec![
@@ -81,7 +77,6 @@ impl Providers {
                 "mock-ui-automation",
                 "mock-window",
                 "mock-vision",
-                "mock-browser",
                 "mock-overlay",
                 "mock-clipboard",
             ],

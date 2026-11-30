@@ -3,10 +3,10 @@
 
 use serde_json::{Value, json};
 use ultranix_mcp::providers::mock::{
-    MockBrowser, MockCapture, MockInput, MockUiAutomation, MockVision, MockWindow,
+    MockCapture, MockInput, MockUiAutomation, MockVision, MockWindow,
 };
 use ultranix_mcp::traits::{
-    BrowserProvider, CaptureProvider, Frame, InputProvider, Rect, UIAutomationProvider,
+    CaptureProvider, Frame, InputProvider, Rect, UIAutomationProvider,
     VisionProvider, WindowProvider,
 };
 
@@ -145,15 +145,4 @@ async fn mock_vision_returns_empty_detections() {
             .unwrap()
             .is_empty()
     );
-}
-
-// ---- MockBrowser ------------------------------------------------------------
-
-#[tokio::test]
-async fn mock_browser_query_returns_no_matches() {
-    assert_eq!(
-        MockBrowser.query_selector("button.submit").await.unwrap(),
-        json!({"matches":[]})
-    );
-    MockBrowser.ensure_ready().await.unwrap();
 }

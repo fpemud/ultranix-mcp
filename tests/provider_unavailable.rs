@@ -16,7 +16,7 @@ const HISTORY_ERROR: i32 = -32014;
 const COMMAND_NOT_WHITELISTED: i32 = -32003;
 const INVALID_PARAMS: i32 = -32602;
 
-/// The 30 provider-backed tools must each return -32010 when their backend
+/// The 29 provider-backed tools must each return -32010 when their backend
 /// slot is `None`.
 #[tokio::test]
 async fn provider_backed_tools_return_provider_unavailable() {
@@ -38,8 +38,8 @@ async fn provider_backed_tools_return_provider_unavailable() {
         assert_error_code(&res, &[PROVIDER_UNAVAILABLE], name);
     }
     assert_eq!(
-        covered, 30,
-        "catalog drift: expected 30 provider-backed tools"
+        covered, 29,
+        "catalog drift: expected 29 provider-backed tools"
     );
 }
 
@@ -71,7 +71,7 @@ async fn server_core_tools_never_report_provider_unavailable() {
 #[tokio::test]
 async fn sleep_metrics_spatial_focus_succeed_without_providers() {
     let providers = Providers::empty();
-    for name in ["sleep", "metrics", "set_spatial_focus"] {
+    for name in ["sleep", "set_spatial_focus"] {
         let res = call(name, valid_args(name), &providers).await;
         assert_success(&res, name);
     }

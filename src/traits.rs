@@ -221,16 +221,6 @@ pub trait OverlayProvider: Send + Sync {
     async fn highlight(&self, rect: Rect, duration_ms: u64) -> Result<()>;
 }
 
-/// Browser bridge (Chrome DevTools Protocol, loopback :9222).
-#[async_trait]
-pub trait BrowserProvider: Send + Sync {
-    /// Evaluate a CSS-selector query in the active tab; returns matched
-    /// elements as JSON.
-    async fn query_selector(&self, selector: &str) -> Result<Value>;
-    /// Ensure the CDP endpoint is reachable (lazy connect).
-    async fn ensure_ready(&self) -> Result<()>;
-}
-
 /// Clipboard access (wl-clipboard on Wayland).
 ///
 /// The contract is text-first: reads surface UTF-8 text only - binary

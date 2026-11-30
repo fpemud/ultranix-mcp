@@ -62,6 +62,20 @@ for frames.
   uinput arm are gone. Input now falls back from wlroots virtual-input
   directly to the XDG portal `RemoteDesktop` path; the kernel-input
   privilege edge (physical-keyboard equivalence) no longer exists.
+- **Browser CDP bridge removed** - the `BrowserProvider` trait, the
+  `CdpBrowser` backend (`src/providers/cdp_browser.rs`), the `browser`
+  cargo feature and `tokio-tungstenite` dependency, and the `web_query`
+  tool are gone. Browser DOM automation belongs to a dedicated browser
+  MCP (e.g. playwright-mcp / chrome-devtools-mcp), composed by the agent
+  alongside this server; the tool surface is back to 38 catalogued tools.
+- **Sentry error reporting removed** - the `sentry` cargo feature and
+  crate dependency, the DSN parsing, the `sentry-tracing` layer, and the
+  startup redaction/scrubbing rules are gone. The server now has no
+  telemetry egress at all beyond the documented local-first guarantees.
+- **Prometheus `/metrics` removed** - the `metrics` cargo-free exporter
+  (`src/metrics.rs`), the `GET /metrics` HTTP route, the `metrics` tool,
+  and every metric call site are gone. `src/metrics.rs` is deleted; the
+  server keeps `/health` and `/readyz` only.
 
 ### Added
 
@@ -250,7 +264,7 @@ shape changed - `toolSurfaceVersion` stays `"2.0"`). See
   exactly `plugin_run{name, params}` through the secured dispatch:
   policy is applied to the tool's **own name***and* the call requires
   the role to allow `plugin_run` (denials are `-32018`/`-32019` with
-  `denial_reason`); steps keep per-step consent/audit/history/metrics.
+  `denial_reason`); steps keep per-step consent/audit/history.
   Plugin tools inherit `plugin_run`'s `admin` category for
   `--category` filtering, and **no `tools/list_changed` notification is
   emitted**- the registry rescans per request, so clients see new
@@ -344,10 +358,10 @@ security/ops knobs with fail-closed defaults.
   into startup errors, and `keys` entries referencing undefined roles
   abort startup rather than silently granting `default_role`.
 - **`--readonly` mode**- advertises and allows only the non-mutating
-  catalog (15 tools: `screenshot`, `screen_info`, `color_at`,
+  catalog (14 tools: `screenshot`, `screen_info`, `color_at`,
   `get_ui_tree`, `get_focused_element`, `find_element`,
   `find_text_on_screen`, `find_icon`, `wait_for_ui_element`, `sleep`,
-  `mouse_get_position`, `get_windows`, `get_active_window`, `metrics`,
+  `mouse_get_position`, `get_windows`, `get_active_window`,
   `plugin_list`). Everything else is denied with `-32018 ReadOnlyMode` -
   including the observation-adjacent exclusions `invoke_element` (AT-SPI
   actions), `screen_highlight` (visible overlay), `set_spatial_focus`
@@ -368,11 +382,6 @@ security/ops knobs with fail-closed defaults.
   is supplied. Rollout caveat: enable the secret on a fresh or rotated
   log - every pre-secret unsigned line in an existing file fails
   verification.
-- **New metrics**- `ultranix_mcp_backend_calls_total{backend,outcome}`
-  per-backend invocation counter and `ultranix_mcp_build_info{version}`
-  gauge. The backend label is `"core"` for server-managed tools and the
-  resolved provider name for provider-backed tools.
-
 ### Security
 
 - `tools/list` now filters the advertised catalog by the caller's policy
@@ -436,7 +445,7 @@ schema or response shape changed).
   real catalog tool - `plugin_*` steps are rejected so plugins cannot
   compose into unbounded recursion. `plugin_run` binds params strictly
   (undeclared keys rejected) and re-enters the secured dispatch path per
-  step - consent re-challenge, audit, history, and metrics apply per
+  step - consent re-challenge, audit, and history apply per
   step; a step's `-32015` passes through annotated with
   `plugin`/`step`/`step_tool`. New error code `-32017 PluginStepError`
   for step-level `isError` results. Scanning is fresh on every call;
@@ -485,7 +494,7 @@ schema or response shape changed).
   falls through when the session marker or pinned binary is absent).
   Wayfire, river, and GNOME-Wayland honestly get an empty window ladder.
 - **Per-backend Cargo features**- `default = ["wayland", "a11y",
-  "pipewire", "vision", "browser", "sentry"]`; each feature gates
+  "pipewire", "vision"]`; each feature gates
   its provider modules, so `--no-default-features` builds a lean core
   (mock + subprocess providers) that compiles clean with the gated
   backends honestly unregistered (`ProviderUnavailable`, not build
@@ -519,9 +528,6 @@ schema or response shape changed).
 
 ### Changed
 
-- Sentry wiring is feature-gated (`sentry` cargo feature) - building
-  without it compiles out the DSN parsing, the `sentry-tracing` layer,
-  and the panic guard entirely.
 - Portal capture probes honour the `pipewire` feature: a RemoteDesktop-
   only portal no longer counts as a capture source when the feature is
   compiled out.
@@ -579,13 +585,6 @@ post-v1" that had a real implementation path has now landed.
   one video buffer over the granted fd (BGRx/BGRA/RGBx/RGBA, 5 s bounded
   grab, session always closed). `Screenshot` remains preferred when
   advertised.
-- Opt-in Sentry error reporting via `ULTRANIX_MCP_SENTRY_DSN`: parsed
-  before tracing init; the `sentry-tracing` layer attaches only when the
-  DSN parses; a malformed DSN logs a warning and continues without Sentry.
-- Four new Prometheus series - `ultranix_mcp_auth_failures_total{reason}`,
-  `ultranix_mcp_backend_active{backend}`,
-  `ultranix_mcp_action_history_size`, `ultranix_mcp_ocr_cache_entries` -
-  for 8 shipped series total (canonical catalog: docs/ARCHITECTURE.md §7).
 - OCR/icon result cache in `onnx_vision.rs`: `DashMap`, blake3-keyed
   (`ocr:{frame_hash}` / `icon:{frame_hash}:{desc}`), 10 s TTL, 64-entry
   cap with oldest-first eviction - `find_text_on_screen`'s cached path is
@@ -660,8 +659,7 @@ remaining drift before tagging.
   all D-Bus calls are wrapped in 5s timeouts; ONNX model downloads are
   bounded by a 300s total timeout.
 - `type_text` aborts mid-sequence on focus change; `mouse_button_control`
-  tracks held-button state; `web_query` returns the documented
-  `{found, element, bounds_space}` envelope.
+  tracks held-button state.
 - Rate-limit rejection metric label renamed `category` -> `reason`
   (`auth`/`rate_limit` values).
 
@@ -670,7 +668,6 @@ remaining drift before tagging.
 - `screen_highlight` validates arguments then returns `-32010
   ProviderUnavailable` (`OverlayProvider` absent); the layer-shell
   overlay is post-v1.
-- `ULTRANIX_MCP_SENTRY_DSN` is documented but not wired (planned, post-v1).
 - Portal `RemoteDesktop` is input-only - the granted PipeWire stream is
   deliberately not consumed.
 - portal input/capture and the `system_command` whitelist are the
@@ -689,7 +686,7 @@ remaining drift before tagging.
   constant-time compare, expiry + `rotate(grace)`, `0600`-enforced key
   files; `ULTRANIX_MCP_DISABLE_AUTH` dev hatch) -> 401, and a
   token-bucket `RateLimiter` (10 rps / 20 burst per `key_id` or remote
-  addr) -> 429. `/health`, `/readyz`, `/metrics` open on loopback.
+  addr) -> 429. `/health`, `/readyz` open on loopback.
 - `HistoryStore` - AES-256-GCM-encrypted action history at
   `history.json` (`ULTRANIX_MCP_HISTORY_SECRET` or generated 0600
   `history.key`; ULID ids, 10k FIFO cap, `type_text` arg redaction,
@@ -697,12 +694,7 @@ remaining drift before tagging.
   the context's state root.
 - Real admin tools: `get_action_history`, `replay_action` (exactly-one
   selector, consent re-challenge through `call_tool_secured`),
-  `clear_action_history`; `metrics` now serves the live Prometheus
-  exposition.
-- `metrics.rs` - dependency-free Prometheus registry:
-  `ultranix_mcp_tool_calls_total`, `ultranix_mcp_tool_duration_seconds`
-  (histogram), `ultranix_mcp_rate_limit_rejections_total`,
-  `ultranix_mcp_active_sessions`.
+  `clear_action_history`.
 - Audit completion: every invocation records
   `{tool, args_hash, outcome, duration_ms, key_id, caller, consent?,
   prev_hash}`; day-rollover rotation (`audit-YYYY-MM-DD.jsonl`) +
@@ -725,13 +717,8 @@ remaining drift before tagging.
   (sigmoid + cxcywh->xyxy + NMS). Models download on first use into
   `~/.ultranix-mcp/models/` with pinned URL+sha256, `.part` temp +
   atomic rename + `0600`.
-- `CdpBrowser` - `BrowserProvider` on Chrome DevTools Protocol
-  (`tokio-tungstenite`, loopback `127.0.0.1:9222` only):
-  `query_selector` via `Runtime.evaluate` with JSON-encoded selector
-  (no string splicing), debugger-URL loopback revalidation, lazy
-  reconnect. Hermetic WS/HTTP stub test suite.
-- `VisionBackend::Onnx` + `BrowserBackend::Cdp` detection rungs -
-  all six provider slots now have real backends.
+- `VisionBackend::Onnx` detection rung - all five provider slots now
+  have real backends.
 
 ## [0.3.0] - 2026-09-15
 
@@ -808,7 +795,7 @@ remaining drift before tagging.
   provider, per-backend cargo features (incl. `vision-rocm`), Nix flake
   (unverified), history v2 framed appends, AT-SPI scan cache. 39 tools.
 - **1.1.0**: Post-v1 wave - layer-shell overlay, PipeWire portal
-  capture, Sentry, OCR cache, 4 new metrics.
+  capture, OCR cache.
 - **1.0.0**: First stable release - all six delivery phases
   landed across 0.1.0-0.5.0.
 - **0.1.0-0.5.0**(2026-09-15): Phase-by-phase delivery on the verified

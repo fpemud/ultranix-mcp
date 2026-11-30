@@ -43,7 +43,7 @@ desktop-automation family.
   privilege), portal fallbacks everywhere else, AT-SPI2 for
   deterministic semantic targeting (`invoke_element` ships at v1.0.0), and
   the Ultra\*-family governance surface (audit JSONL, `uxcp_*` auth, rate
-  limiting, AES-256-GCM history, Prometheus).
+  limiting, AES-256-GCM history).
 
 ---
 
@@ -52,12 +52,12 @@ desktop-automation family.
 Axes: **Wayland-native**(works without XWayland, no root), **Hyprland IPC
 depth**(window/workspace ops via `hyprctl` socket), **security layers**
 (auth, rate limit, sanitization, audit, encryption), **enterprise
-observability**(Prometheus, SIEM-able logs), **AT-SPI semantic UI**
+observability**(SIEM-able logs), **AT-SPI semantic UI**
 (deterministic element targeting vs pure-vision clicking).
 
 | Server / approach | Wayland-native | Hyprland IPC | Security layers | Observability | AT-SPI semantic UI | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | --- |
-| **ultranix-mcp**(this) | wlr protocols + portal | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | auth/bucket-limit/sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | Prometheus + audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 40 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio + HTTP :3010 |
+| **ultranix-mcp**(this) | wlr protocols + portal | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | auth/bucket-limit/sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 38 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio + HTTP :3010 |
 | **ultramac-mcp**(macOS sibling) | n/a | n/a | `umcp_*`, rate limit, sanitize, AES-256-GCM, audit | Prometheus, Winston logs | macOS AX tree + OCR/icon-find | Proves the governance model; TypeScript/Bun |
 | **UltraWin-MCP**(Windows sibling) | n/a | n/a | `uwcp_*` keys, audit, encrypted history | metrics | UIA3 cached tree | Proves the Rust trait-provider architecture ultranix-mcp adopts |
 | **hypruse**(IlyasKhallouki/hypruse) | `zwlr_virtual_pointer` + `wtype` + `grim` | `hyprctl` IPC window ops | none - no auth, audit, rate limit, encryption | | AT-SPI via `busctl`, incl. `click_ui` element actions | **Direct incumbent on the Hyprland wedge**- PyPI-listed; already ships AT-SPI actions and cursor-position workarounds; Hyprland-only, no governance |
@@ -72,14 +72,14 @@ observability**(Prometheus, SIEM-able logs), **AT-SPI semantic UI**
 | **KDE/GNOME-specific scripts**(qdbus, gdbus, kdotool, wtype, grim) | partial - compositor-locked | single-DE each | | | GNOME has a11y; scripts don't expose it to agents | Fragmented per-DE glue; none is an MCP server with a security model |
 | **ydotool / uinput DIY daemons**| input only | | needs root or `input` group | | | Injection-only; no capture, no windows, no tools |
 | **Anthropic "computer use" (X11 reference)**| ships X11 VM | | sandbox-by-VM only | | pure-vision screenshot loop | Validated demand but heavyweight: full VM + vision-only + X11 |
-| **Browser MCPs**(playwright-mcp, chrome-devtools-mcp) | n/a (browser sandbox) | n/a | | | DOM (better than a11y, but browser-only) | Category bellwethers; ultranix-mcp's CDP bridge *borrows* their strength instead of competing | **Reading the table:**the Linux field is no longer empty - **hypruse is a
+| **Browser MCPs**(playwright-mcp, chrome-devtools-mcp) | n/a (browser sandbox) | n/a | | | DOM (better than a11y, but browser-only) | Category bellwethers; ultranix-mcp deliberately delegates browser DOM automation to dedicated browser MCPs | **Reading the table:**the Linux field is no longer empty - **hypruse is a
 real incumbent on the Hyprland wedge**(Wayland input, `hyprctl` IPC, AT-SPI
 `click_ui` actions, PyPI distribution), and single-DE servers already cover
 KDE (`kde-mcp`) and GNOME (`gnome-ui-mcp`, `screen-mcp`). What remains
 unclaimed is the *bundle*: no competitor pairs a cross-compositor,
 capability-probed fallback ladder with a governance surface (auth, rate
 limit, sanitization, arg-constrained whitelists, AES-256-GCM history, JSONL
-audit, Prometheus, consent gate) *and* a tri-OS sibling tool contract. The
+audit, consent gate) *and* a tri-OS sibling tool contract. The
 siblings prove both halves of ultranix-mcp's design: ultramac proves the
 governance surface sells; UltraWin proves the Rust trait-provider backend
 ladder architecture.
@@ -160,8 +160,8 @@ ladder architecture.
 > compositor-grade input injection and capture on Hyprland with zero
 > privilege, portal fallbacks on GNOME/KDE, AT-SPI2 semantic
 > targeting plus ONNX vision - wrapped in the enterprise governance surface
-> (API keys, rate limiting, sanitization, AES-256-GCM history, JSONL audit,
-> Prometheus) proven by its macOS and Windows siblings. Individual
+> (API keys, rate limiting, sanitization, AES-256-GCM history, JSONL audit)
+> proven by its macOS and Windows siblings. Individual
 > competitors beat single axes - hypruse on Hyprland depth, kde-mcp /
 > gnome-ui-mcp on their DEs - but no single one offers the bundle.
 

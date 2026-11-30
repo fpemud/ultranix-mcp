@@ -76,7 +76,7 @@ FROM debian:trixie-slim
 #   wl-clipboard          - wl-copy/wl-paste (Wayland clipboard)
 #   dbus                  - session bus for zbus (AT-SPI2 / portals) when the
 #                           host bus socket is not mounted
-#   ca-certificates       - HTTPS: ONNX model downloads, CDP /json, Sentry
+#   ca-certificates       - HTTPS: ONNX model downloads
 # Compositor helpers are intentionally not distro-packaged here: hyprctl,
 # riverctl and kdotool must match the *host* compositor's protocol/version,
 # so bind-mount the host's binaries (a distro-shipped copy would age out
@@ -123,7 +123,7 @@ CMD ["--help"]
 # must share the desktop session's sockets, which is --privileged-adjacent:
 #
 #   docker run --rm \
-#     --network host \                                   # HTTP :3010 + CDP loopback :9222
+#     --network host \                                   # HTTP :3010
 #     -e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
 #     -e XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
 #     -v "$XDG_RUNTIME_DIR:$XDG_RUNTIME_DIR" \           # wayland-N, hypr/, sway-ipc, bus

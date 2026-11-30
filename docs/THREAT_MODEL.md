@@ -42,7 +42,6 @@ importantly - says plainly what we do **not**protect against.
         ┌───────────────v───┐  ┌────────v─────────┐  ┌───v──────────────┐
         │  Wayland/Hyprland │  │  session input   │  │  session buses   │
         │  wlr-screencopy   │  │  XDG portals     │  │  AT-SPI2, hyprctl│
-        │  zwlr_virtual_*   │  │  XDG portals     │  │  CDP :9222       │
         └───────────────────┘  └──────────────────┘  └──────────────────┘
                         │               │                │
                 ┌───────v───────────────v────────────────v───────┐
@@ -61,7 +60,7 @@ importantly - says plainly what we do **not**protect against.
 | **TB-1: Client ↔ server**| stdio spawned, or HTTP `:3010` reached | Attacker issues tool calls |
 | **TB-2: Server ↔ compositor/portal**| Wayland protocols, portals invoked | Input injected, pixels captured |
 | **TB-3: Server ↔ filesystem**| `~/.ultranix-mcp/`, `/tmp`, whitelisted paths touched | History/keys/screenshots read |
-| **TB-4: Server ↔ session buses**| AT-SPI2, hyprctl socket, CDP used | Window contents/input observable by bus peers | **Core assumption**: the interactive session user and the machine's physical
+| **TB-4: Server ↔ session buses**| AT-SPI2, hyprctl socket | Window contents/input observable by bus peers | **Core assumption**: the interactive session user and the machine's physical
 owner are the same person, and that person trusts the AI client they
 configured. ultranix-mcp hardens the *path between* client and desktop; it does
 not arbitrate whether a legitimate client's *intent* is good.
@@ -134,7 +133,7 @@ not arbitrate whether a legitimate client's *intent* is good.
 | ------ | ------ | ---------- | -------- |
 | Info. disclosure | **AT-SPI2 a11y tree is readable by ANY process on the session bus**- window titles, text fields, sometimes values | None available at our layer; it is the designed bus trust model. Documented loudly, §4.3 | **High, inherited**|
 | Info. disclosure | hyprctl IPC socket readable/abused by session peers (same class: sway's `$SWAYSOCK` since v1.2.0; Wayfire's `$WAYFIRE_SOCKET` and GNOME's Window Calls D-Bus object since v1.4.0) | Socket lives in `$XDG_RUNTIME_DIR` (0700); we don't weaken it. `riverctl` reaches the same class through a pinned subprocess, not a socket. GNOME's rung deliberately avoids `org.gnome.Shell.Eval` (arbitrary JS); the Window Calls extension exposes a fixed window verb set | Medium |
-| Spoofing | **CDP `127.0.0.1:9222`**- any local process can connect and fully control the browser profile | Loopback-only bind; documented as *the browser's own* exposure, not ours | Medium-High if user enables it, §4.7 | ### 3.8 Storage
+### 3.8 Storage
 
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
@@ -258,22 +257,6 @@ world-readable `/tmp` lets any local UID steal frames (CVE-classic:
   `grim -o ~/.bashrc`-style call would turn a capture tool into a
   dotfile-overwrite / persistence vector - the narrowed scope closes it.
 
-### 4.7 CDP `127.0.0.1:9222` hijack
-
-**Risk.**Chrome DevTools Protocol is unauthenticated by design. Any local
-process - not just ultranix-mcp - that connects to `:9222` can navigate, read
-cookies/page content, and execute JS in the profile.
-
-**Mitigations.**
-
-- ultranix-mcp only ever dials `127.0.0.1:9222`; it never exposes CDP onward.
-- Document for operators: launching a browser with
-  `--remote-debugging-port=9222` exposes that profile to every local process.
-  Prefer `--remote-debugging-pipe` where the toolchain allows (file-descriptor
-  CDP has no socket to hijack), or run the debug browser as a dedicated
-  profile/user.
-- Cannot be fully mitigated by us - flagged §6 R-4.
-
 ### 4.8 Clipboard tools (v1.2.0) - read exposure & write consent
 
 **Risk.**`clipboard_get` returns whatever the session clipboard holds -
@@ -323,7 +306,7 @@ behind one innocuous name.
   real catalog tool and **`plugin_*` steps are rejected**- plugins cannot
   compose into unbounded recursion.
 - **Per-step secured dispatch**: each step re-enters the normal tool
-  pipeline - consent re-challenge, audit, history, and metrics apply per
+  pipeline - consent re-challenge, audit, and history apply per
   step. Consent for `plugin_run` does **not**authorize a destructive
   step; a step's `-32015` passes through annotated with
   `plugin`/`step`/`step_tool` so the operator sees *which* step asked.
@@ -539,7 +522,7 @@ catalog-looking entry.
 - **No new code-execution surface**: an exposed call is exactly
   `plugin_run{name, params}` through `call_tool_secured` - declarative
   JSON steps, `plugin_*`/`replay_action` recursion still rejected,
-  per-step consent/audit/history/metrics unchanged.
+  per-step consent/audit/history unchanged.
 - **Dual policy gate**: the exposed tool's *own name* must pass the
   caller's role allow/deny **and**the role must allow `plugin_run`; a
   `readonly` role denies them (`-32018`), an allowlist that omits the
@@ -595,7 +578,6 @@ graph TD
     B2 --> B2d["same-UID read -> INHERITED, not blocked"]
     B3 --> B3a["AT-SPI2 tree read -> platform trust, HIGH"]
     B3 --> B3b["hyprctl socket -> blocked cross-UID, open same-UID"]
-    B3 --> B3c["CDP :9222 -> open to ALL local UIDs, HIGH"]
 ```
 
 ### Scenario C: Credential/key compromise -> remote drive-by on :3010
@@ -624,7 +606,6 @@ bottom line.**
 | **R-1**| Stolen `uxcp_*` key grants full tool surface until rotated | High | Bearer-token model; no mTLS/attestation | Rotate every 90d; one key per client; monitor `auth.failure` + unfamiliar key-IDs in audit |
 | **R-2**| Authenticated-but-injected agent abuses semantically-powerful tools (`type_text`, permitted `dispatch` set, screenshot exfil) | **High**| Arg constraints deny exec-capable subcommands and the consent gate challenges the destructive class, but neither judges *intent*; distinguishing injected intent is unsolved. A client that auto-approves consent challenges weakens the gate | Human-in-the-loop confirmation in the client; never auto-approve `ConsentRequired`; drop `hyprctl` from enabled whitelist; keep `--allow-destructive` off unattended deployments; review history replay |
 | **R-3**| Same-UID local process reads `/proc/<pid>/environ` -> recovers API key | Medium | Linux exposes env to same-UID readers; fundamental | Dedicated service user; stdio preferred for local clients |
-| **R-4**| CDP `:9222` open to all local processes -> browser profile compromise | Medium-High | CDP has no auth; Chrome's design, not ours | `--remote-debugging-pipe`; dedicated browser profile; firewall |
 | **R-5**| Secret leakage into plaintext `audit.jsonl` despite redaction heuristics | Medium | No heuristic catches every secret shape | Treat `logs/` as sensitive; `0700`; avoid typing secrets via tools |
 | **R-6**| Same-UID attacker edits/forges `audit.jsonl` | Medium | `prev_hash` hash-chaining makes naive edits/truncation detectable; the optional per-line HMAC (`ULTRANIX_MCP_AUDIT_SECRET`) makes forged or spliced lines verifiable - but the secret sits in the same process env the attacker may read, and there is still no external anchor: an attacker who learns the secret rewrites the file wholesale | Set `ULTRANIX_MCP_AUDIT_SECRET`; ship logs to journald/SIEM via systemd stdout as well as file; verify chain+HMAC integrity against the shipped copy |
 | **R-7**| portal RemoteDesktop input (the sole fallback) is session-scoped physical-equivalent - it can reach privileged prompts (sudo/polkit) after the one-time consent | Medium-High when portal input active | Consent dialog + compositor mediation on the portal path; wlroots virtual input preferred | Prefer Wayland virtual input; accept the portal consent as session UX; watch `/readyz` + `backend` audit events |

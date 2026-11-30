@@ -63,7 +63,7 @@ finer control:
   `get_action_history` (cross-caller disclosure of clipboard/history
   contents), `plugin_reload` (server-state mutation), `plugin_run`,
   `clipboard_set`, `clipboard_clear`, `window_control`,
-  `system_command`, `web_query`, `replay_action`,
+  `system_command`, `replay_action`,
   `clear_action_history`, `mouse_move_path`.
 - Policy is applied in both `tools/list` (so the advertised surface matches the
   caller's role) and `tools/call` (so a forged `tools/call` request for a hidden

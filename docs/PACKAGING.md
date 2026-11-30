@@ -36,9 +36,8 @@ yields portal/`None` providers with reduced tool coverage - see
 `docs/ARCHITECTURE.md` (Deployment Architecture) and
 `docs/HEADLESS.md`. That is a documented
 limitation, not a supported production topology: the **native install is
-primary**. The Prometheus scrape
-config and HTTP transport exist for the *supervision* of a host-native
-process. (Contrast with ultramac's Dockerfile, which serves its HTTP tooling
+primary**. The HTTP transport exists for the *supervision* of a
+host-native process. (Contrast with ultramac's Dockerfile, which serves its HTTP tooling
 mode.)
 
 ---
@@ -80,7 +79,7 @@ Publish requirements (enforced in `Cargo.toml` before `cargo publish`):
 
 Build-time feature flags - **as shipped at v1.2.0**the crate has a
 per-backend feature split (`default = ["wayland", "a11y",
-"pipewire", "vision", "browser", "sentry"]`):
+"pipewire", "vision"]`):
 
 | Flag | Default | Effect |
 | --- | --- | --- |
@@ -88,8 +87,6 @@ per-backend feature split (`default = ["wayland", "a11y",
 | `a11y` | on | AT-SPI2 `UIAutomationProvider` + portal providers |
 | `pipewire` | on | PipeWire portal-stream consumption (implies `a11y`) |
 | `vision` | on | ONNX `VisionProvider` (`ort` + model deps) |
-| `browser` | on | CDP `BrowserProvider` (`web_query`) |
-| `sentry` | on | optional Sentry error reporting wiring |
 | `vision-cuda` | off | CUDA execution provider for `ort` (implies `vision` + `ort/cuda` + `ort/load-dynamic` - a matching ONNX Runtime build must be provided via `ORT_DYLIB_PATH`) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
 | `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) | `cargo install ultranix-mcp --locked --no-default-features` builds a lean
@@ -243,7 +240,6 @@ order; the permission requirements below are per-backend.
 | **hyprctl IPC**| window list/focus/move/resize | **None**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` is user-owned. | Hyprland session. |
 | **sway IPC**(v1.2.0+) | window list/focus/move/resize on sway | **None**- `$SWAYSOCK` is user-owned; `GET_TREE`/`RUN_COMMAND` over the i3-flavoured protocol. | sway session (`$SWAYSOCK` set). |
 | **Clipboard helpers**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; helpers spawned with scrubbed env, payload over stdin, bounded exec. | `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland. |
-| **CDP bridge**| browser automation (`web_query`) | **None**beyond a browser launched with `--remote-debugging-port=9222`; the bridge connects to `127.0.0.1:9222`. | Chromium-family browser. |
 ### 5.1 Optional dependencies
 
 | Package | Needed for | Required? |
@@ -263,7 +259,6 @@ order; the permission requirements below are per-backend.
 | `ULTRANIX_MCP_DISABLE_AUTH` | Dev-only auth bypass (`true`) - startup warning + `auth.disabled` audit event | `false` |
 | `ULTRANIX_MCP_HISTORY_SECRET` | AES-256-GCM key for `history.json` | per-install generated at first run (stored `0600` under `~/.ultranix-mcp/`); a dev fallback warns loudly |
 | `ULTRANIX_MCP_LOG_LEVEL` / `RUST_LOG` | tracing verbosity | `info` |
-| `ULTRANIX_MCP_SENTRY_DSN` | Optional Sentry error reporting - opt-in; unset/empty/malformed disables it (malformed warns at startup) | unset |
 | `ULTRANIX_MCP_BIND` | HTTP bind address (or `--bind` flag) | `127.0.0.1:3010` | Key-source precedence: `ULTRANIX_MCP_API_KEY` -> `ULTRANIX_MCP_API_KEY_FILE`
 -> `~/.ultranix-mcp/api-keys/*.json` (convention fallback - a directory of
 key-record files, JSON or line format, mode `0600` enforced per file; see
@@ -325,8 +320,8 @@ audit event).
 
 ## 6. systemd `--user` service (HTTP transport)
 
-For daemonized operation - e.g. a long-running HTTP endpoint on :3010 scraped
-by Prometheus and shared by several MCP clients - install the unit to
+For daemonized operation - e.g. a long-running HTTP endpoint on :3010
+shared by several MCP clients - install the unit to
 `~/.config/systemd/user/ultranix-mcp.service` (or use the packaged
 `/usr/lib/systemd/user/` unit). The canonical unit lives in
 `docs/ARCHITECTURE.md` (Deployment Architecture); the copy below is identical
@@ -383,8 +378,8 @@ journalctl --user -u ultranix-mcp -f
 
 **Transport note:**for single-client desktop use, prefer **stdio**(the MCP
 client spawns the process; no port, no key management). The user service is
-for the streamable-HTTP mode on :3010 - multi-client, metrics scraping, or
-remote-session scenarios.
+for the streamable-HTTP mode on :3010 - multi-client or remote-session
+scenarios.
 
 ---
 
@@ -472,8 +467,7 @@ Run in order on a live Hyprland session:
 - [ ] `~/.ultranix-mcp/` exists with `0700`; `logs/` JSONL appends one audit
       line per tool call; `history.json` is not plaintext.
 - [ ] HTTP mode: `systemctl --user start ultranix-mcp`,
-      `curl -H "Authorization: Bearer uxcp_..." 127.0.0.1:3010/mcp` negotiates,
-      `curl 127.0.0.1:3010/metrics` returns Prometheus exposition.
+      `curl -H "Authorization: Bearer uxcp_..." 127.0.0.1:3010/mcp` negotiates.
 - [ ] Auth negative test: request without `ULTRANIX_MCP_API_KEY` -> `401`;
       with `ULTRANIX_MCP_DISABLE_AUTH=true` (dev only) -> `200`.
 - [ ] `--category=mouse` run exposes only the 7 mouse tools via `tools/list`.

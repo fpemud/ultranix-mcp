@@ -159,8 +159,8 @@ fn drive_readonly_flow(client: &mut StdioClient, expect_providers: bool) {
         .unwrap_or_else(|| panic!("tools/list reply: {r}"));
     assert_eq!(
         tools.len(),
-        40,
-        "tools/list must advertise exactly 40 tools"
+        38,
+        "tools/list must advertise exactly 38 tools"
     );
 
     for (id, name) in [(3, "get_windows"), (4, "screen_info"), (5, "screenshot")] {
@@ -206,7 +206,7 @@ fn drive_readonly_flow(client: &mut StdioClient, expect_providers: bool) {
 }
 
 /// Hermetic Tier-1 stdio smoke: spawn `ultranix-mcp --mock`, drive the
-/// JSON-RPC handshake + read-only calls, assert 40 tools and a PNG.
+/// JSON-RPC handshake + read-only calls, assert 38 tools and a PNG.
 /// Needs no display - runs on every `cargo test`.
 #[test]
 fn stdio_mock_transport_smoke() {

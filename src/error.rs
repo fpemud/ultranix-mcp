@@ -128,7 +128,7 @@ mod tests {
         let err: UltraNixError = anyhow::anyhow!("boom").into();
         assert!(matches!(err, UltraNixError::Backend(_)));
         assert_eq!(err.code(), ErrorCode::INTERNAL_ERROR.0);
-        // Debug derive stays informative for log/metrics paths.
+        // Debug derive stays informative for log paths.
         assert!(format!("{err:?}").contains("Backend"));
     }
 }

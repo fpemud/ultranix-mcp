@@ -6,8 +6,7 @@ shipped **v1.4.0 tool surface - 40 tools in 6 categories**: v1.2.0 grew the
 catalog to 39, v1.3.0 left it unchanged while adding runtime controls
 around it (the `policy.toml` access-control policy with per-key role
 scoping, the `--readonly`/`--allow-tools`/`--deny-tools` flags,
-`-32018`/`-32019` policy denials, per-backend/build-info metrics, and
-optional audit-log HMAC - see [Maturity Phases](#maturity-phases) and
+`-32018`/`-32019` policy denials, and optional audit-log HMAC - see [Maturity Phases](#maturity-phases) and
 [ADR 0010](adr/0010-policy-controls.md)), and v1.4.0 added `screen_stream`
 (live rolling-window capture) plus **plugin-exposed dynamic tools**-
 manifest `tool` sections that register first-class entries in `tools/list`
@@ -80,9 +79,8 @@ canonical normative fallback-chain table lives in
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
 | `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
-| `BrowserProvider` | DOM queries | Chrome DevTools Protocol at `127.0.0.1:9222` | - (requires the browser launched with `--remote-debugging-port=9222`) |
 | `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (`wl-clipboard`, backend name `"wl-clipboard"`) on Wayland | - |
-| Server core | Timing, session state, history, metrics, plugin macros | tokio timers, `~/.ultranix-mcp/` stores | - | ---
+| Server core | Timing, session state, history, plugin macros | tokio timers, `~/.ultranix-mcp/` stores | - | ---
 
 ## Tool Summary
 
@@ -114,11 +112,9 @@ canonical normative fallback-chain table lives in
 | `sleep` | automation | Server core | 1 |
 | `mouse_move_path` | automation | InputProvider | 1 |
 | `system_command` | automation | Server core (arg-constrained exec, consent-gated) | 1 |
-| `web_query` | automation | BrowserProvider | 3 |
 | `window_control` | admin | WindowProvider (`close` is consent-gated) | 1 |
 | `get_windows` | admin | WindowProvider | 1 |
 | `get_active_window` | admin | WindowProvider | 1 |
-| `metrics` | admin | Server core | 4 |
 | `get_action_history` | admin | Server core (encrypted history) | 4 |
 | `replay_action` | admin | Server core (encrypted history, consent-gated) | 4 |
 | `clear_action_history` | admin | Server core (encrypted history, consent-gated) | 4 |
@@ -271,7 +267,7 @@ systemd `PrivateTmp=yes` is recommended on top (see
 - Exceeding the bucket returns JSON-RPC error `-32005`
   (`RateLimitExceeded`), surfaced as **HTTP 429**with a `Retry-After: 1`
   header before the JSON-RPC layer is reached.
-- `sleep`, `wait_for_ui_element`, and `metrics` count against the bucket like
+- `sleep`, `wait_for_ui_element` count against the bucket like
   any other call; long-running waits are not exempt.
 - Administrative calls (`clear_action_history`, `replay_action`) are
   additionally written to the JSONL audit log regardless of outcome.
@@ -376,7 +372,7 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 | `-32004` | `PathNotWhitelisted` | Path outside allowed roots | path arg resolving outside `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**` |
 | `-32005` | `RateLimitExceeded` | Token bucket empty | >10 req/s |
 | `-32006` | `SanitizationRejected` | Argument failed input sanitization | shell metacharacters, oversized strings (>64 KiB), control bytes |
-| `-32010` | `ProviderUnavailable` | Backend not reachable | AT-SPI bus absent, CDP not listening on `127.0.0.1:9222`, no screencopy support |
+| `-32010` | `ProviderUnavailable` | Backend not reachable | AT-SPI bus absent, no screencopy support |
 | `-32011` | `CaptureFailed` | Frame capture/encode failed | reserved - backend failures surface as `isError:true` results, not JSON-RPC codes |
 | `-32012` | `InputInjectionFailed` | Virtual input device failed | reserved - backend failures surface as `isError:true` results |
 | `-32013` | `FocusChanged` | Active window changed mid-action | delivered as `isError:true` result text (`FocusChanged: ...`), not a JSON-RPC code |
@@ -1713,55 +1709,8 @@ protocol error. Commands time out at 15 s (`{"timed_out": true}`).
 // -> {"exit_code": 0, "stdout": "320 180 640 400", "stderr": ""}
 ```
 
-### `web_query`
 
-Evaluate a CSS selector in the browser attached via CDP at
-`127.0.0.1:9222` (Chromium/Firefox launched with remote debugging). Returns
-the first match's element model.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "selector": {
-      "type": "string", "minLength": 1, "maxLength": 1024,
-      "description": "CSS selector, e.g. \"button.submit\", \"#main h1\""
-    }
-  },
-  "required": ["selector"],
-  "additionalProperties": false
-}
-```
-
-**Returns**: `text` containing JSON:
-
-```json
-{
-  "found": true,
-  "element": {
-    "tag": "button",
-    "id": "submit",
-    "classes": ["submit", "primary"],
-    "text": "Sign in",
-    "bounds": { "x": 980, "y": 64, "w": 96, "h": 36 },
-    "attributes": { "type": "submit", "aria-label": "Sign in" }
-  }
-}
-```
-
-Not found: `{"found": false}`. `bounds` are viewport CSS pixels mapped into
-logical layout space when the browser window's position is known, otherwise
-viewport-relative (field `bounds_space`: `"layout" | "viewport"`).
-
-**Errors**: `InvalidParams`, `ProviderUnavailable` (nothing listening on
-`127.0.0.1:9222`), `SanitizationRejected` (selector containing `javascript:`
-or control bytes).
-
----
-
-## Admin & Observability Tools
+## Admin Tools
 
 Window tools use `WindowProvider` - `hyprctl` IPC on Hyprland, `sway-ipc`
 on sway, `wayfire-ipc` on Wayfire, `riverctl` + foreign-toplevel on river
@@ -1775,7 +1724,7 @@ fallback rung behind every compositor-specific provider and the sole rung
 on unknown wlroots sessions, `kdotool`
 on KDE, `gnome-shell` on GNOME (**requires the "Window Calls" Shell
 extension**- `org.gnome.Shell.Extensions.Windows`; without it the rung
-drops out and GNOME reports `ProviderUnavailable`); history/metrics tools
+drops out and GNOME reports `ProviderUnavailable`); history tools
 are server core, Phase 4.
 
 ### `window_control`
@@ -1908,34 +1857,6 @@ Return the focused window (single object in `get_windows` shape) or
 
 **Errors**: `ProviderUnavailable`.
 
-### `metrics`
-
-Return the same Prometheus text exposition served at `GET /metrics` on
-`:3010` - handy for stdio sessions that cannot reach the HTTP endpoint.
-
-**inputSchema**
-
-```json
-{ "type": "object", "properties": {}, "additionalProperties": false }
-```
-
-**Returns**: `text` - Prometheus 0.0.4 exposition using the canonical
-`ultranix_mcp_*` metric set defined in
-[ARCHITECTURE.md §7](ARCHITECTURE.md#7-observability):
-
-```text
-# HELP ultranix_mcp_tool_calls_total Tool call count by outcome
-# TYPE ultranix_mcp_tool_calls_total counter
-ultranix_mcp_tool_calls_total{tool="mouse_click",outcome="ok"} 41
-# HELP ultranix_mcp_tool_duration_seconds Per-tool execution latency
-# TYPE ultranix_mcp_tool_duration_seconds histogram
-ultranix_mcp_tool_duration_seconds_bucket{tool="mouse_click",le="0.05"} 120
-ultranix_mcp_rate_limit_rejections_total{reason="rate_limit"} 3
-ultranix_mcp_active_sessions{transport="stdio"} 1
-```
-
-**Errors**: none beyond transport faults (always succeeds).
-
 ### `get_action_history`
 
 Read the AES-256-GCM-encrypted action history
@@ -2022,7 +1943,7 @@ consent granted for the original recorded call is never inherited.
 }
 ```
 
-Non-replayable tools are refused with `InvalidParams`: `metrics`,
+Non-replayable tools are refused with `InvalidParams`:
 `get_action_history`, `replay_action`, `clear_action_history` (recursion and
 no-op guards), `plugin_list`, `plugin_reload` (read-only catalog/rescan
 operations - nothing to replay), and `screen_stream` (a `start` replay
@@ -2435,9 +2356,9 @@ bypass:
 - Calling `deploy_notes{env: "prod"}` is exactly
   `plugin_run{name: "deploy-notes", params: {env: "prod"}}` through the
   same secured pipeline: `call_tool_secured` policy-checks the tool's
-  **own name**and audits/metrics/history under it; the call's argument
+  **own name**and audits/history under it; the call's argument
   object *is* the manifest `params` map; every step then re-enters the
-  full dispatch - per-step consent re-challenge, audit, history, metrics,
+  full dispatch - per-step consent re-challenge, audit, history,
   `-32017 PluginStepError` on a step `isError`, and `-32015` pass-through
   on a destructive step.
 - **Dual policy gate**: a plugin-exposed tool is advertised and callable
@@ -2470,8 +2391,8 @@ bypass:
 | 0 - Scaffold | Transports (stdio + streamable HTTP on `:3010`), mock providers, `tools/list` + `tools/call` dispatch | none (health/initialize only) |
 | 1 - Hyprland I/O + security scaffolding | wlr capture+input, hyprctl windowing, arg-constrained exec; input sanitization, path whitelist, audit skeleton, consent gate | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`, `system_command`; `window_control`, `get_windows`, `get_active_window` |
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
-| 3 - Vision + CDP | ONNX models, browser bridge | `find_text_on_screen`, `find_icon`, `web_query` |
-| 4 - Enterprise | HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), rate limiting, AES-256-GCM history, replay, metrics; opt-in Sentry via `ULTRANIX_MCP_SENTRY_DSN` (wired at v1.1.0) | `metrics`, `get_action_history`, `replay_action`, `clear_action_history` |
+| 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
+| 4 - Enterprise | HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), rate limiting, AES-256-GCM history, replay | `get_action_history`, `replay_action`, `clear_action_history` |
 | 5 - Portability | Non-Hyprland backends (KDE/GNOME via portal; portal RemoteDesktop->PipeWire capture - v1.1.0) | no new tools - widens where existing ones work |
 | 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; KDE/GNOME portal routing; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
 | 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; live rolling-window capture; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | `screen_stream`; plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |

@@ -23,8 +23,8 @@ use serde_json::{Map, Value, json};
 use crate::error::codes;
 use crate::providers::Providers;
 use crate::traits::{
-    BrowserProvider, CaptureProvider, InputProvider, Rect, UIAutomationProvider, VisionProvider,
-    WindowInfo, WindowProvider,
+    CaptureProvider, InputProvider, Rect, UIAutomationProvider, VisionProvider, WindowInfo,
+    WindowProvider,
 };
 
 /// Server-defined codes not yet surfaced in `crate::error::codes`
@@ -90,7 +90,7 @@ const CATALOG: &[(&str, &[&str])] = &[
     ),
     (
         "automation",
-        &["sleep", "mouse_move_path", "system_command", "web_query"],
+        &["sleep", "mouse_move_path", "system_command"],
     ),
     (
         "admin",
@@ -98,7 +98,6 @@ const CATALOG: &[(&str, &[&str])] = &[
             "window_control",
             "get_windows",
             "get_active_window",
-            "metrics",
             "get_action_history",
             "replay_action",
             "clear_action_history",
@@ -141,92 +140,6 @@ pub(crate) fn category_of(name: &str) -> Option<&'static str> {
     CATALOG
         .iter()
         .find_map(|(cat, names)| names.contains(&name).then_some(*cat))
-}
-
-/// Metric-safe tool label: client-supplied names that aren't in the
-/// catalog collapse to `"__unknown__"` - otherwise every arbitrary name
-/// would mint a new `tool_calls_total`/`tool_duration_seconds` series
-/// (unbounded label cardinality). Returns the catalog's own `&'static`
-/// name so the metrics maps can key on `&'static str` without copying.
-fn metric_label(name: &str) -> &'static str {
-    CATALOG
-        .iter()
-        .flat_map(|(_, names)| names.iter().copied())
-        .find(|n| *n == name)
-        .unwrap_or("__unknown__")
-}
-
-/// Resolve the provider name used by a tool from the startup backend registry.
-/// Names are capability-specific, so this remains correct when an earlier
-/// provider slot failed detection and is absent from `backend_names`. All
-/// returned names are `&'static` (provider names and sentinels), so the
-/// metric maps never allocate per call.
-fn metric_backend(name: &str, providers: &Providers) -> &'static str {
-    let candidates: &[&str] = match name {
-        "mouse_click"
-        | "mouse_double_click"
-        | "mouse_move"
-        | "mouse_get_position"
-        | "mouse_scroll"
-        | "mouse_drag"
-        | "mouse_button_control"
-        | "type_text"
-        | "key_control"
-        | "mouse_move_path" => &[
-            "wlr-virtual-input",
-            "portal-remote-desktop",
-            "mock-input",
-        ],
-        "screenshot" | "screen_info" | "color_at" | "screen_record" | "screen_stream" => &[
-            "wlr-screencopy",
-            "grim",
-            "portal-screenshot",
-            "mock-capture",
-        ],
-        "screen_highlight" => &["wlr-layer-shell", "mock-overlay"],
-        "get_ui_tree"
-        | "get_focused_element"
-        | "find_element"
-        | "wait_for_ui_element"
-        | "invoke_element" => &["atspi2", "mock-ui-automation"],
-        "find_text_on_screen" | "find_icon" => &["onnx", "mock-vision"],
-        "web_query" => &["cdp", "mock-browser"],
-        "clipboard_get" | "clipboard_set" | "clipboard_clear" => {
-            &["wl-clipboard", "mock-clipboard"]
-        }
-        "window_control" | "get_windows" | "get_active_window" => &[
-            "hyprctl",
-            "sway-ipc",
-            "kdotool",
-            "wayfire-ipc",
-            "riverctl",
-            "gnome-shell",
-            "mock-window",
-        ],
-        // These execute entirely in the server even when they inspect or
-        // mutate state owned by a provider-backed subsystem.
-        _ => return "core",
-    };
-    providers
-        .backend_names
-        .iter()
-        .copied()
-        .find(|backend| candidates.contains(backend))
-        .unwrap_or("unknown")
-}
-
-fn record_tool_metric(
-    name: &str,
-    providers: &Providers,
-    duration: std::time::Duration,
-    outcome: &'static str,
-) {
-    crate::metrics::record_call_with_backend(
-        metric_label(name),
-        metric_backend(name, providers),
-        duration,
-        outcome,
-    );
 }
 
 /// `-32601 MethodNotFound` for a tool outside the enabled category set -
@@ -281,10 +194,9 @@ pub fn list_tools(categories: Option<&[String]>) -> Vec<Tool> {
 
 /// Dispatch a `tools/call` request into the provider layer.
 ///
-/// Every call - hit or miss - is timed and counted in the process-global
-/// metrics registry ([`crate::metrics`]). The secured wrapper
-/// [`call_tool_secured`] bypasses this shim (it records metrics itself,
-/// including the consent-gate overhead) and adds the audit record.
+/// Every call - hit or miss - is audited. The secured wrapper
+/// [`call_tool_secured`] routes through the consent gate and adds the
+/// audit record.
 pub async fn call_tool(
     name: &str,
     args: serde_json::Map<String, Value>,
@@ -302,10 +214,7 @@ pub async fn call_tool_with_peer(
     providers: &Providers,
     peer: Option<Peer<RoleServer>>,
 ) -> Result<CallToolResult, ErrorData> {
-    let t0 = std::time::Instant::now();
-    let result = dispatch(name, &args, providers, peer.as_ref()).await;
-    record_tool_metric(name, providers, t0.elapsed(), outcome_of(&result));
-    result
+    dispatch(name, &args, providers, peer.as_ref()).await
 }
 
 /// The category-dispatch chain behind [`call_tool`]. Takes `&Map` so the
@@ -423,7 +332,7 @@ fn unknown_tool(name: &str) -> ErrorData {
     )
 }
 
-/// Map a dispatch result onto the audit/metrics `outcome` vocabulary:
+/// Map a dispatch result onto the audit `outcome` vocabulary:
 /// `ok`, `tool_error` (`isError` result), `consent_required`, `error`.
 fn outcome_of(result: &Result<CallToolResult, ErrorData>) -> &'static str {
     match result {
@@ -568,8 +477,7 @@ async fn audit_record(
 /// `tools/call` with the security pipeline applied: consent gate for the
 /// destructive class, real whitelist-constrained `system_command` exec,
 /// a hash-chained audit record for **every**call (accepted or rejected -
-/// SECURITY.md "Audit | Every invocation"), and a
-/// `ultranix_mcp_tool_calls_total` / `_duration_seconds` metric sample.
+/// SECURITY.md "Audit | Every invocation").
 ///
 /// `security` accepts `&SecurityContext` or `&Arc<SecurityContext>` (see
 /// [`SecRef`]); the latter moves the audit append off the runtime worker.
@@ -609,7 +517,6 @@ pub async fn call_tool_secured_with_peer<'a>(
     // handler) so `replay_action`'s re-entry enforces it too.
     if let Some(err) = category_gate(name, security.categories.as_deref()) {
         let elapsed = t0.elapsed();
-        record_tool_metric(name, providers, elapsed, "error");
         audit_record(
             security,
             name,
@@ -639,7 +546,6 @@ pub async fn call_tool_secured_with_peer<'a>(
             } else {
                 "not_in_tool_list"
             };
-        record_tool_metric(name, providers, elapsed, "denied");
         audit_record(
             security,
             name,
@@ -688,7 +594,6 @@ pub async fn call_tool_secured_with_peer<'a>(
             )
         });
         if !ok {
-            record_tool_metric(name, providers, t0.elapsed(), "consent_required");
             audit_record(
                 security,
                 name,
@@ -756,7 +661,6 @@ pub async fn call_tool_secured_with_peer<'a>(
     // sample and one hash-chained audit record (SECURITY.md "Audit | // Every invocation - accepted or rejected").
     let elapsed = t0.elapsed();
     let outcome = outcome_of(&result);
-    record_tool_metric(name, providers, elapsed, outcome);
     audit_record(
         security,
         name,
@@ -795,13 +699,7 @@ pub async fn call_tool_secured_with_peer<'a>(
             duration_ms: elapsed.as_millis() as u64,
             outcome: outcome.to_string(),
         };
-        let res = tokio::task::spawn_blocking(move || {
-            let res = store.record(rec);
-            if res.is_ok() {
-                crate::metrics::set_action_history_size(store.len());
-            }
-            res
-        })
+        let res = tokio::task::spawn_blocking(move || store.record(rec))
         .await;
         match res {
             Ok(Err(e)) => tracing::warn!(%e, "history record failed"),
@@ -1154,12 +1052,6 @@ pub(super) fn vision_provider(p: &Providers) -> Result<&dyn VisionProvider, Erro
         .ok_or_else(|| provider_unavailable("VisionProvider"))
 }
 
-pub(super) fn browser_provider(p: &Providers) -> Result<&dyn BrowserProvider, ErrorData> {
-    p.browser
-        .as_deref()
-        .ok_or_else(|| provider_unavailable("BrowserProvider"))
-}
-
 // --- shared payload shapes ---
 
 /// `{"x","y","w","h"}` for a [`Rect`].
@@ -1252,7 +1144,7 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        assert_eq!(kb_admin.len(), 12);
+        assert_eq!(kb_admin.len(), 11);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));
@@ -1429,7 +1321,7 @@ mod tests {
         assert_eq!(base64_encode(&[0xFF, 0xFE]), "//4=");
     }
 
-    // --- dispatch instrumentation: metrics + complete audit coverage ---
+    // --- dispatch instrumentation: complete audit coverage ---
 
     fn security_in(dir: &std::path::Path) -> crate::security::SecurityContext {
         crate::security::SecurityContext::new(dir, false).expect("security context")
@@ -1489,49 +1381,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn secured_dispatch_records_metrics_for_all_tools() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = security_in(tmp.path());
-        let providers = Providers::all_mocks();
-
-        call_tool_secured(
-            "screen_info",
-            args(json!({})),
-            &providers,
-            &sec,
-            "sess-m",
-            None,
-        )
-        .await
-        .unwrap();
-        let _ = call_tool_secured(
-            "replay_action", // gated -> consent_required, still measured
-            args(json!({"id": "x"})),
-            &providers,
-            &sec,
-            "sess-m",
-            None,
-        )
-        .await;
-
-        let exp = crate::metrics::exposition();
-        assert!(
-            exp.contains("ultranix_mcp_tool_calls_total{tool=\"screen_info\",outcome=\"ok\"}"),
-            "{exp}"
-        );
-        assert!(
-            exp.contains(
-                "ultranix_mcp_tool_calls_total{tool=\"replay_action\",outcome=\"consent_required\"}"
-            ),
-            "{exp}"
-        );
-        assert!(
-            exp.contains("ultranix_mcp_tool_duration_seconds_count{tool=\"screen_info\"}"),
-            "{exp}"
-        );
-    }
-
-    #[tokio::test]
     async fn audit_records_args_hash_never_raw_args() {
         let tmp = tempfile::tempdir().unwrap();
         let sec = security_in(tmp.path());
@@ -1564,19 +1413,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unsecured_dispatch_still_records_metrics() {
-        call_tool("mouse_get_position", Map::new(), &Providers::all_mocks())
-            .await
-            .unwrap();
-        let exp = crate::metrics::exposition();
-        assert!(
-            exp.contains(
-                "ultranix_mcp_tool_calls_total{tool=\"mouse_get_position\",outcome=\"ok\"}"
-            )
-        );
-    }
-
-    #[tokio::test]
     async fn secured_dispatch_accepts_arc_context() {
         // `&Arc<SecurityContext>` selects SecRef::Shared - the audit
         // append runs on `spawn_blocking`, awaited before return.
@@ -1599,8 +1435,6 @@ mod tests {
         let line: Value = serde_json::from_str(content.trim()).unwrap();
         assert_eq!(line["tool"], "mouse_click");
         assert_eq!(line["caller"], "sess-arc");
-        // A replayable call also refreshed the history-size gauge.
-        assert!(crate::metrics::exposition().contains("ultranix_mcp_action_history_size"));
     }
 
     // --- runtime access-control policy (ADR 0010) ---
@@ -1637,7 +1471,7 @@ mod tests {
         assert!(!names.contains(&"screen_highlight".to_string()));
         assert!(!names.contains(&"get_action_history".to_string()));
         assert!(!names.contains(&"system_command".to_string()));
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 14);
     }
 
     #[tokio::test]

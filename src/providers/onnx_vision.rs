@@ -325,7 +325,6 @@ fn cache_get(cache: &ResultCache, key: &str, now: Instant) -> Option<Vec<Detecti
     if now.duration_since(entry.0) >= OCR_CACHE_TTL {
         drop(entry);
         cache.remove(key);
-        crate::metrics::set_ocr_cache_entries(cache.len());
         return None;
     }
     Some(entry.1.clone())
@@ -344,7 +343,6 @@ fn cache_put(cache: &ResultCache, key: String, dets: Vec<Detection>, now: Instan
         }
     }
     cache.insert(key, (now, dets));
-    crate::metrics::set_ocr_cache_entries(cache.len());
 }
 
 impl Inner {

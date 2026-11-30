@@ -1,5 +1,4 @@
-//! Automation tools (4) - timing, pointer paths, arg-constrained exec,
-//! and the CDP browser bridge.
+//! Automation tools (3) - timing, pointer paths, arg-constrained exec.
 
 use std::time::Duration;
 
@@ -9,8 +8,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
-    backend, browser_provider, input_provider, invalid_params, json_result, parse_args,
-    sanitization_rejected, text_result, tool,
+    backend, input_provider, invalid_params, json_result, parse_args, sanitization_rejected,
+    text_result, tool,
 };
 use crate::providers::Providers;
 
@@ -80,14 +79,6 @@ struct SystemCommandParams {
     consent_token: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct WebQueryParams {
-    /// CSS selector, e.g. "button.submit", "#main h1"
-    #[schemars(length(min = 1, max = 1024))]
-    selector: String,
-}
-
 pub(super) fn tools() -> Vec<Tool> {
     vec![
         tool::<SleepParams>(
@@ -102,10 +93,6 @@ pub(super) fn tools() -> Vec<Tool> {
             "system_command",
             "Execute a binary from the fixed, arg-constrained command set (consent-gated).",
         ),
-        tool::<WebQueryParams>(
-            "web_query",
-            "Evaluate a CSS selector in the browser attached via CDP at 127.0.0.1:9222.",
-        ),
     ]
 }
 
@@ -118,7 +105,6 @@ pub(super) async fn dispatch(
         "sleep" => sleep(args).await,
         "mouse_move_path" => mouse_move_path(args, providers).await,
         "system_command" => system_command(args).await,
-        "web_query" => web_query(args, providers).await,
         _ => return None,
     })
 }
@@ -232,69 +218,4 @@ async fn system_command(args: &Map<String, Value>) -> Result<CallToolResult, Err
         "args": p.args,
         "note": "system_command is a Phase-0 stub: validated but not executed",
     })))
-}
-
-/// Normalise one matched DOM node into the spec element shape
-/// (`{tag, id, classes, text, bounds, attributes}` - docs/TOOLS.md
-/// `web_query`). `rect` is accepted as an alias for `bounds` (CDP stub
-/// spelling); missing keys are filled with null/empty values.
-fn element_json(m: &Value) -> Value {
-    let get = |k: &str| m.get(k).cloned().unwrap_or(Value::Null);
-    json!({
-        "tag": get("tag"),
-        "id": get("id"),
-        "classes": m.get("classes").cloned().unwrap_or_else(|| json!([])),
-        "text": get("text"),
-        "bounds": m
-            .get("bounds")
-            .or_else(|| m.get("rect"))
-            .cloned()
-            .unwrap_or(Value::Null),
-        "attributes": m
-            .get("attributes")
-            .cloned()
-            .unwrap_or_else(|| json!({})),
-    })
-}
-
-async fn web_query(
-    args: &Map<String, Value>,
-    providers: &Providers,
-) -> Result<CallToolResult, ErrorData> {
-    let p: WebQueryParams = parse_args("web_query", args)?;
-    if p.selector.is_empty() || p.selector.chars().count() > 1024 {
-        return Err(invalid_params("web_query: selector must be 1..=1024 chars"));
-    }
-    if p.selector.to_lowercase().contains("javascript:")
-        || p.selector.chars().any(|c| c.is_control())
-    {
-        return Err(sanitization_rejected(
-            "web_query: selector containing 'javascript:' or control bytes is rejected",
-        ));
-    }
-    let browser = browser_provider(providers)?;
-    backend!(browser.ensure_ready().await);
-    let mut result = backend!(browser.query_selector(&p.selector).await);
-    // Normalise to the documented {found, element?, bounds_space}
-    // envelope: providers may return a raw {"matches": [...]} payload -
-    // the first match becomes `element`.
-    if let Some(obj) = result.as_object_mut() {
-        let first = obj
-            .remove("matches")
-            .as_ref()
-            .and_then(Value::as_array)
-            .and_then(|m| m.first().cloned());
-        if let Some(el) = obj.get("element").cloned().or(first) {
-            obj.insert("element".into(), element_json(&el));
-        }
-        let found = obj
-            .get("found")
-            .and_then(Value::as_bool)
-            .unwrap_or_else(|| obj.contains_key("element"));
-        obj.insert("found".into(), Value::Bool(found));
-        // Viewport CSS pixels - no window-position mapping exists yet.
-        obj.entry("bounds_space")
-            .or_insert_with(|| json!("viewport"));
-    }
-    Ok(json_result(&result))
 }
