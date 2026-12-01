@@ -7,7 +7,7 @@
 # `ultranix-mcp` bound to it, and drives the read-only
 # MCP flow over JSON-RPC:
 #
-#   initialize -> tools/list (assert exactly 40 tools) -> get_windows
+#   initialize -> tools/list (assert exactly 32 tools) -> get_windows
 #   -> screen_info -> screenshot (assert PNG magic bytes) -> get_ui_tree
 #   -> stdin EOF (shutdown; stdio MCP has no `shutdown` method - EOF is
 #   the spec'd teardown and rmcp exits 0 on it)
@@ -534,8 +534,17 @@ try:
         detail = ""
         if ok:
             try:
-                json.loads(first_text(res))
-                detail = "output geometry returned"
+                info = json.loads(first_text(res))
+                outputs = info.get("outputs") or []
+                ok = any(
+                    (o.get("width") or 0) > 0 and (o.get("height") or 0) > 0
+                    for o in outputs
+                )
+                detail = (
+                    f"{len(outputs)} output(s), geometry present"
+                    if ok
+                    else json.dumps(info)[:160]
+                )
             except ValueError:
                 ok = False
                 detail = "non-JSON payload"

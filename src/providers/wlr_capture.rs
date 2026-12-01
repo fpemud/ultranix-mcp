@@ -310,6 +310,15 @@ fn connect() -> Result<(wayland_client::EventQueue<State>, State)> {
     let mut state = State::default();
     conn.display().get_registry(&qh, ());
     queue.roundtrip(&mut state).context("registry roundtrip")?;
+    // `wl_output` objects are bound while dispatching the registry globals
+    // above. The compositor sends their geometry/mode/name events only after
+    // it receives those binds, i.e. on the following roundtrip. Without this
+    // second roundtrip `screen_info` reports a single all-zero output.
+    if !state.outputs.is_empty() {
+        queue
+            .roundtrip(&mut state)
+            .context("output info roundtrip")?;
+    }
     Ok((queue, state))
 }
 
