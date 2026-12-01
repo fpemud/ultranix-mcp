@@ -39,64 +39,42 @@ rand = "0.10"
 libc = "0.2"
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-wayland-client = { version = "0.31.15", optional = true }
-wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }
-wayland-protocols-wlr = { version = "0.3.12", features = ["client"], optional = true }
-wayland-protocols-misc = { version = "0.3.12", features = ["client"], optional = true }
-xkbcommon = { version = "0.9", optional = true }
+wayland-client = { version = "0.31.15" }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
+# Clipboard: speaks wlr-data-control / ext-data-control in-process, so the
+# clipboard_* tools no longer spawn `wl-copy`/`wl-paste`.
+wl-clipboard-rs = "0.9"
+xkbcommon = { version = "0.9" }
 image = { version = "0.25.9", default-features = false, features = ["png"] }
-# Real-code use is wayland-gated only (shm pool / keymap files in
-# wlr_capture / wlr_input / overlay); tests use it unconditionally via
-# [dev-dependencies].
-tempfile = { version = "3.27.0", optional = true }
-atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio", "zbus"], optional = true }
+# Used by the Wayland providers (shm pool / keymap files) and tests.
+tempfile = "3.27.0"
+atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio", "zbus"] }
 # SinkExt/StreamExt for stream adapters in the a11y providers, and
-# `join_all` in the ungated kdotool_window provider - stays unconditional.
+# `join_all` in the kdotool_window provider.
 futures-util = { version = "0.3", features = ["sink"] }
 # Phase 3 vision backend (ADR 0005): ONNX Runtime via `ort`. The
 # `download-binaries` feature fetches a prebuilt CPU ONNX Runtime at build
 # time; model weights are never bundled - they are downloaded on first use
 # into the state dir (see src/providers/onnx_vision.rs). `ndarray` is left
 # off: tensors are built from `(shape, Vec)` tuples.
-ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "tracing", "download-binaries", "copy-dylibs", "tls-native", "api-27"], optional = true }
+ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "tracing", "download-binaries", "copy-dylibs", "tls-native", "api-27"] }
 # Blocking client only - model downloads run on `spawn_blocking` threads.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 # CLIP BPE tokenizer for OWL-ViT text queries. `fancy-regex` is pure Rust
 # (avoids a C oniguruma build) and covers the CLIP pre-tokenizer split.
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 blake3 = "1.8.7"
-dashmap = { version = "6.2.1", optional = true }
+dashmap = "6.2.1"
 
 [features]
-# Per-backend feature split (v1.2.0): every backend group is default-on so
-# `cargo install` is unchanged; `--no-default-features` builds the lean core
-# (mock + subprocess providers: grim/slurp/hyprctl). Detected
-# backends whose feature is off simply don't register - tools then answer
-# ProviderUnavailable honestly.
-default = ["wayland", "a11y", "vision"]
-# Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard
-# input, layer-shell overlay.
-wayland = [
-    "dep:wayland-client",
-    "dep:wayland-protocols",
-    "dep:wayland-protocols-wlr",
-    "dep:wayland-protocols-misc",
-    "dep:xkbcommon",
-    "dep:tempfile",
-]
-# AT-SPI2 UI automation (atspi re-exports zbus).
-a11y = ["dep:atspi"]
-# ONNX vision backend (ort + model fetch + tokenizer + result cache).
-vision = ["dep:ort", "dep:tokenizers", "dep:reqwest", "dep:dashmap"]
 # ADR 0005 EP ladder: the prebuilt ONNX Runtime is CPU-only. These features
 # register the accelerated EPs and imply `ort/load-dynamic`, so a matching
 # ONNX Runtime build must be provided via `ORT_DYLIB_PATH`.
-vision-cuda = ["vision", "ort/cuda", "ort/load-dynamic"]
-vision-openvino = ["vision", "ort/openvino", "ort/load-dynamic"]
-vision-rocm = ["vision", "ort/rocm", "ort/load-dynamic"]
+vision-cuda = ["ort/cuda", "ort/load-dynamic"]
+vision-openvino = ["ort/openvino", "ort/load-dynamic"]
+vision-rocm = ["ort/rocm", "ort/load-dynamic"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }
-# Test code uses tempdirs unconditionally (unit + integration tests,
-# all feature combos).
-tempfile = "3.27.0"

@@ -1,46 +1,44 @@
-//! Clipboard backend - `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland.
+//! Clipboard backend - in-process Wayland data-control.
 //!
-//! [`WlClipboard`] is the Wayland rung of the clipboard fallback ladder;
-//! it constructs only when `WAYLAND_DISPLAY` is set and both helpers were
-//! pinned on `PATH` at startup.
+//! [`WlClipboard`] speaks the `ext-data-control-v1` /
+//! `wlr-data-control-unstable-v1` protocols directly through
+//! [`wl_clipboard_rs`] - the same protocols the `wl-copy`/`wl-paste`
+//! helpers use - so no external clipboard package is needed and there is
+//! nothing to pin on `PATH`.
 //!
-//! All spawns go through [`crate::security::spawn`]: the canonicalized
-//! absolute paths pinned by [`crate::security::whitelist`] at
-//! construction, a scrubbed environment, and [`spawn::SUBPROCESS_TIMEOUT`]
-//! per spawn - a `PATH` hijack after construction cannot substitute a
-//! trojan, and a wedged child cannot hang a call.
+//! Reads, MIME enumeration and clearing run in-process on a
+//! [`tokio::task::spawn_blocking`] thread, bounded by
+//! [`spawn::SUBPROCESS_TIMEOUT`] (the protocol itself has no timeout). Reads
+//! are text-first: `get_text` never surfaces binary payloads, and an
+//! empty/no-text selection maps to `Ok(None)` rather than an error.
 //!
-//! Reads are text-first: `get_text` never surfaces binary payloads. A
-//! non-zero read exit is the helper's "empty/no-text selection" signal
-//! (`wl-paste` exits 1 with "Nothing is copied") and maps to `Ok(None)` -
-//! a dead session still surfaces as an error on the write paths, which
-//! check exit status.
-//!
-//! Writes feed the payload over stdin - never argv - so copied secrets
-//! cannot leak through the process list, and so `sanitize_arg` never has
-//! to bless arbitrary text. `wl-copy` daemonizes to serve the
-//! selection; its stdout/stderr are set to null because an inherited or
-//! piped fd would be held open by the serving child and stall the wait
-//! until the timeout.
+//! Writes re-exec the server binary in [`CLIPBOARD_DAEMON_FLAG`] mode: the
+//! child owns the selection and serves it until another client replaces it.
+//! That keeps the `wl-copy` behavior users expect - the copied text survives
+//! the MCP server exiting - while still speaking the protocol from this
+//! crate. The payload travels over a pipe, never argv, so copied secrets
+//! cannot leak via the process list.
 
-use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::process::{ChildStdout, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
-use tokio::io::AsyncWriteExt as _;
+use wl_clipboard_rs::copy::{self, MimeType, Options, Source};
+use wl_clipboard_rs::paste::{self, ClipboardType, Seat};
 
-use crate::security::{spawn, whitelist};
+use crate::security::spawn;
 use crate::traits::ClipboardProvider;
 
-/// Clipboard via `wl-copy`/`wl-paste` (the `wl-clipboard` package),
+/// Hidden argv flag that turns this binary into a selection-serving child.
+/// Kept out of `--help`; only [`reexec_copy`] passes it.
+pub const CLIPBOARD_DAEMON_FLAG: &str = "--clipboard-daemon";
+
+/// Clipboard via in-process Wayland data-control (`wl-clipboard-rs`),
 /// Wayland-only.
-pub struct WlClipboard {
-    /// Pinned `wl-copy` - `set_text` (stdin payload) and `clear`.
-    wl_copy: PathBuf,
-    /// Pinned `wl-paste` - `get_text` and `list_mimes`.
-    wl_paste: PathBuf,
-}
+pub struct WlClipboard;
 
 /// Compile-time contract: `ClipboardProvider` requires `Send + Sync`.
 const _: () = {
@@ -54,128 +52,250 @@ fn wayland_display() -> Option<()> {
     (!d.is_empty()).then_some(())
 }
 
-/// Pinned `<bin> <args>` -> the full `Output`; the caller decides what a
-/// non-zero exit means (read paths map it to an empty clipboard, write
-/// paths map it to an error).
-async fn run_status(bin: &Path, args: &[&str]) -> Result<Output> {
-    let mut cmd = spawn::command(bin, args);
-    spawn::output_within(&mut cmd, spawn::SUBPROCESS_TIMEOUT)
-        .await
-        .with_context(|| format!("spawn {}", bin.display()))
+/// A selection that is merely empty (or has no text) is not a backend
+/// failure - the same states `wl-paste` reports with a non-zero exit.
+fn is_empty_selection(err: &paste::Error) -> bool {
+    matches!(
+        err,
+        paste::Error::NoSeats | paste::Error::ClipboardEmpty | paste::Error::NoMimeType
+    )
 }
 
-/// [`run_status`] + the usual "non-zero exit is an error" contract -
-/// the write paths (`wl-copy --clear`).
-async fn run(bin: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = run_status(bin, args).await?;
-    if !out.status.success() {
-        bail!("{} {:?} exited {}", bin.display(), args, out.status);
-    }
-    Ok(out.stdout)
-}
-
-/// Pinned `<bin> <args>` with `input` fed to stdin; non-zero exit is an
-/// error. Stdout/stderr are null - the copy helpers daemonize to serve
-/// the selection, and a captured fd held by the daemon child would keep
-/// the wait open until the timeout.
-async fn run_stdin(bin: &Path, args: &[&str], input: &[u8]) -> Result<()> {
-    let mut cmd = spawn::command(bin, args);
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = spawn::spawn_retried(&mut cmd)
-        .await
-        .with_context(|| format!("spawn {}", bin.display()))?;
-    let mut stdin = child.stdin.take().expect("stdin was piped");
-    // Feed the payload on its own task so a child that exits early (or
-    // stops reading) cannot deadlock the wait on a full pipe buffer.
-    // Dropping `stdin` at the end of the task sends the child its EOF.
-    let input = input.to_vec();
-    let writer = tokio::spawn(async move {
-        let _ = stdin.write_all(&input).await;
-    });
-    let status = match tokio::time::timeout(spawn::SUBPROCESS_TIMEOUT, child.wait()).await {
-        Ok(r) => r.with_context(|| format!("wait on {}", bin.display()))?,
-        Err(_) => {
-            let _ = child.kill().await; // reap the wedged child
-            let _ = writer.await;
-            bail!(
-                "{} timed out after {:?}",
-                bin.display(),
-                spawn::SUBPROCESS_TIMEOUT
-            );
-        }
+/// Run one blocking data-control exchange on the blocking pool, bounded by
+/// the subprocess budget. `spawn_blocking` tasks cannot be cancelled, so a
+/// wedged compositor leaves the worker behind - but the tool call still
+/// returns instead of hanging the server.
+async fn blocking<T, F>(what: &'static str, f: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    let joined = match tokio::time::timeout(
+        spawn::SUBPROCESS_TIMEOUT,
+        tokio::task::spawn_blocking(f),
+    )
+    .await
+    {
+        Ok(joined) => joined,
+        Err(_) => bail!(
+            "clipboard {what} timed out after {:?}",
+            spawn::SUBPROCESS_TIMEOUT
+        ),
     };
-    let _ = writer.await;
-    if !status.success() {
-        bail!("{} {:?} exited {}", bin.display(), args, status);
-    }
-    Ok(())
+    joined.with_context(|| format!("clipboard {what} worker failed"))?
 }
 
-/// `--list-types`/TARGETS output -> MIME list: one entry per line,
-/// blanks dropped.
-fn parse_mimes(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect()
+/// Probe the compositor for the data-control protocol without disturbing the
+/// selection. An empty clipboard (`ClipboardEmpty`) still proves the protocol
+/// negotiated; `NoSeats` does too. Any other error - unsupported protocol,
+/// dead socket - leaves the backend unregistered so the tools report the
+/// honest `ProviderUnavailable`.
+fn data_control_supported() -> bool {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let supported = matches!(
+            paste::get_mime_types_ordered(ClipboardType::Regular, Seat::Unspecified),
+            Ok(_) | Err(paste::Error::ClipboardEmpty | paste::Error::NoSeats)
+        );
+        let _ = tx.send(supported);
+    });
+    // Bounded startup probe: a wedged compositor must not block server start.
+    rx.recv_timeout(Duration::from_millis(750)).unwrap_or(false)
 }
 
 impl WlClipboard {
-    /// Available iff `WAYLAND_DISPLAY` is set (non-empty) and both
-    /// `wl-copy` and `wl-paste` were pinned on `PATH` at construction -
-    /// reads need `wl-paste`, writes need `wl-copy`, and a half-installed
-    /// package is a broken backend either way.
+    /// Available iff `WAYLAND_DISPLAY` is set (non-empty) and the compositor
+    /// advertises data-control - the protocol the clipboard tools need.
     pub fn new() -> Option<Self> {
         wayland_display()?;
-        Self::with_pins(&whitelist::resolve_binaries())
+        data_control_supported().then_some(Self)
+    }
+}
+
+/// Copy `bytes` in-process. Used by unit tests, where `current_exe()` is the
+/// test harness and cannot be re-exec'd as the clipboard daemon.
+fn copy_in_process(bytes: &[u8]) -> Result<()> {
+    Options::new()
+        .copy(Source::Bytes(bytes.into()), MimeType::Text)
+        .map_err(Into::into)
+}
+
+/// Spawn the server binary in daemon mode, hand it `bytes` over stdin, and
+/// wait until it reports that the selection is being served. The child
+/// outlives this process, exactly like the `wl-copy` helper did.
+fn reexec_copy(bytes: &[u8]) -> Result<()> {
+    let exe = std::env::current_exe().context("resolve ultranix-mcp executable")?;
+    let mut cmd = spawn::std_command(&exe, &[CLIPBOARD_DAEMON_FLAG]);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("spawn {}", exe.display()))?;
+
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let write = stdin
+        .write_all(bytes)
+        .context("write clipboard payload to daemon");
+    drop(stdin);
+    if let Err(err) = write {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
     }
 
-    /// [`Self::new`] against a caller-supplied pin set, minus the
-    /// `WAYLAND_DISPLAY` session gate - the testable seam: hermetic
-    /// tests resolve a fresh `PinnedBins` over a tempdir `PATH` and
-    /// exercise the real spawn paths without mutating process env.
-    pub fn with_pins(pins: &whitelist::PinnedBins) -> Option<Self> {
-        Some(Self {
-            wl_copy: pins.get("wl-copy")?.to_path_buf(),
-            wl_paste: pins.get("wl-paste")?.to_path_buf(),
-        })
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let ready = wait_ready(&mut stdout, spawn::SUBPROCESS_TIMEOUT);
+    match ready {
+        Ok(true) => {
+            // The daemon owns the selection now. Reap it off-thread so it
+            // does not linger as a zombie when another client takes over.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
+        other => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = pipe.read_to_string(&mut stderr);
+            }
+            match other {
+                Err(err) => Err(err).context("wait for clipboard daemon"),
+                _ => bail!(
+                    "clipboard daemon did not start: {}",
+                    stderr.trim()
+                ),
+            }
+        }
     }
+}
+
+/// Poll the daemon's status pipe until it writes `ready\n`, exits, or the
+/// deadline passes.
+fn wait_ready(stdout: &mut ChildStdout, dur: Duration) -> Result<bool> {
+    let deadline = Instant::now() + dur;
+    let mut buf = Vec::new();
+    loop {
+        if buf.windows(b"ready\n".len()).any(|w| w == b"ready\n") {
+            return Ok(true);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        let mut pfd = libc::pollfd {
+            fd: stdout.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `pfd` points at one valid pollfd for the duration of the call.
+        let n = unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err.into());
+        }
+        if n == 0 {
+            return Ok(false);
+        }
+        let mut chunk = [0u8; 64];
+        let n = stdout.read(&mut chunk).context("read clipboard daemon status")?;
+        if n == 0 {
+            return Ok(false);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > 256 {
+            return Ok(false);
+        }
+    }
+}
+
+/// Selection-serving child entrypoint (hidden `--clipboard-daemon` mode).
+///
+/// Reads the payload from stdin, then blocks serving it to the compositor
+/// until another client takes the clipboard. `ready\n` on stdout tells the
+/// parent that the copy was accepted; errors go to stderr and exit non-zero.
+pub fn serve_clipboard_stdin() -> Result<()> {
+    let mut opts = Options::new();
+    opts.foreground(true);
+    let prepared = opts.prepare_copy(Source::StdIn, MimeType::Text)?;
+
+    let mut out = std::io::stdout();
+    out.write_all(b"ready\n")?;
+    out.flush()?;
+    drop(out);
+
+    prepared.serve()?;
+    Ok(())
 }
 
 #[async_trait]
 impl ClipboardProvider for WlClipboard {
-    /// `wl-paste --no-newline --type text` -> text; a non-zero exit or
-    /// empty stdout reads as `Ok(None)` (empty/no-text selection).
+    /// Read the current plain-text selection; an empty/no-text clipboard is
+    /// `Ok(None)`.
     async fn get_text(&self) -> Result<Option<String>> {
-        let out = run_status(&self.wl_paste, &["--no-newline", "--type", "text"]).await?;
-        if !out.status.success() || out.stdout.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+        blocking("get_text", || {
+            let (mut pipe, _mime) = match paste::get_contents(
+                ClipboardType::Regular,
+                Seat::Unspecified,
+                paste::MimeType::Text,
+            ) {
+                Ok(found) => found,
+                Err(err) if is_empty_selection(&err) => return Ok(None),
+                Err(err) => return Err(err.into()),
+            };
+            let mut buf = Vec::new();
+            pipe.read_to_end(&mut buf)
+                .context("read clipboard contents")?;
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+        })
+        .await
     }
 
-    /// `wl-copy` with the text on stdin - the helper daemonizes to serve
-    /// the selection; the foreground spawn exits once the copy is taken.
+    /// Own the selection with `text` (offered as the common plain-text MIME
+    /// types). In production the selection is served by a re-exec'd child so
+    /// it survives this server exiting.
     async fn set_text(&self, text: &str) -> Result<()> {
-        run_stdin(&self.wl_copy, &[], text.as_bytes()).await
+        let bytes: Box<[u8]> = text.as_bytes().into();
+        blocking("set_text", move || {
+            // `cfg!(test)`: the test harness cannot re-exec itself as the
+            // daemon, so unit tests exercise the in-process copy path.
+            if cfg!(test) {
+                copy_in_process(&bytes)
+            } else {
+                reexec_copy(&bytes)
+            }
+        })
+        .await
     }
 
-    /// `wl-copy --clear`.
+    /// Drop the selection entirely.
     async fn clear(&self) -> Result<()> {
-        run(&self.wl_copy, &["--clear"]).await.map(|_| ())
+        blocking("clear", || {
+            copy::clear(copy::ClipboardType::Regular, copy::Seat::All).map_err(Into::into)
+        })
+        .await
     }
 
-    /// `wl-paste --list-types` -> offered MIME types; an empty selection
+    /// MIME types the clipboard owner currently offers; an empty selection
     /// yields an empty list, not an error.
     async fn list_mimes(&self) -> Result<Vec<String>> {
-        let out = run_status(&self.wl_paste, &["--list-types"]).await?;
-        if !out.status.success() {
-            return Ok(Vec::new());
-        }
-        Ok(parse_mimes(&String::from_utf8_lossy(&out.stdout)))
+        blocking("list_mimes", || {
+            match paste::get_mime_types_ordered(ClipboardType::Regular, Seat::Unspecified) {
+                Ok(mimes) => Ok(mimes),
+                Err(err) if is_empty_selection(&err) => Ok(Vec::new()),
+                Err(err) => Err(err.into()),
+            }
+        })
+        .await
     }
 }
 
@@ -186,86 +306,16 @@ impl ClipboardProvider for WlClipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    /// Write `body` as an executable named `name` inside `dir`.
-    fn write_exe(dir: &Path, name: &str, body: &str) {
-        use std::io::Write;
-        let path = dir.join(name);
-        // Write a sibling temp file then rename: `File::create` on a path
-        // that a still-running child exec'd earlier fails ETXTBSY, while a
-        // rename over a busy executable is atomic and allowed.
-        let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
-        {
-            let mut f = std::fs::File::create(&tmp).unwrap();
-            f.write_all(body.as_bytes()).unwrap();
-            f.sync_all().unwrap();
-        }
-        let mut perms = std::fs::metadata(&tmp).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&tmp, perms).unwrap();
-        std::fs::rename(&tmp, &path).unwrap();
-    }
-
-    /// Fake `wl-copy`: keeps the "clipboard" in `<dir>/clip` - `wl-copy`
-    /// stores stdin, `wl-copy --clear` removes the file.
-    fn wl_copy_script(dir: &Path) -> String {
-        format!(
-            "#!/bin/sh\n\
-             f='{d}/clip'\n\
-             if [ \"$1\" = \"--clear\" ]; then rm -f \"$f\"; exit 0; fi\n\
-             cat > \"$f\"\n",
-            d = dir.display()
-        )
-    }
-
-    /// Fake `wl-paste`: `--list-types` prints a fixed type list when the
-    /// clip file is non-empty; otherwise prints the clip file or exits 1
-    /// with the real helper's "Nothing is copied" message.
-    fn wl_paste_script(dir: &Path) -> String {
-        format!(
-            "#!/bin/sh\n\
-             f='{d}/clip'\n\
-             if [ \"$1\" = \"--list-types\" ]; then\n\
-             \tif [ -s \"$f\" ]; then printf 'text/plain\\nUTF8_STRING\\ntext/plain;charset=utf-8\\n'; exit 0; fi\n\
-             \texit 1\n\
-             fi\n\
-             if [ -s \"$f\" ]; then cat \"$f\"; exit 0; fi\n\
-             echo 'Nothing is copied' >&2\n\
-             exit 1\n",
-            d = dir.display()
-        )
-    }
-
-    // ---- pure parsing -------------------------------------------------
 
     #[test]
-    fn parse_mimes_drops_blank_lines() {
-        assert_eq!(
-            parse_mimes("text/plain\n\n UTF8_STRING \n\ntext/html\n"),
-            vec!["text/plain", "UTF8_STRING", "text/html"]
-        );
-        assert_eq!(parse_mimes(""), Vec::<String>::new());
-        assert_eq!(parse_mimes("  \n \n"), Vec::<String>::new());
-    }
-
-    // ---- construction probes -------------------------------------------
-
-    #[test]
-    fn wl_with_pins_requires_both_helpers() {
-        let dir = tempfile::tempdir().unwrap();
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        assert!(WlClipboard::with_pins(&pins).is_none());
-
-        // Half the package is not a backend - writes would be dead.
-        write_exe(dir.path(), "wl-copy", &wl_copy_script(dir.path()));
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        assert!(WlClipboard::with_pins(&pins).is_none());
-
-        write_exe(dir.path(), "wl-paste", &wl_paste_script(dir.path()));
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = WlClipboard::with_pins(&pins).expect("both pins resolve");
-        assert!(cb.wl_copy.is_absolute() && cb.wl_paste.is_absolute());
+    fn empty_selection_is_not_a_failure() {
+        assert!(is_empty_selection(&paste::Error::NoSeats));
+        assert!(is_empty_selection(&paste::Error::ClipboardEmpty));
+        assert!(is_empty_selection(&paste::Error::NoMimeType));
+        assert!(!is_empty_selection(&paste::Error::MissingProtocol {
+            name: "zwlr_data_control_manager_v1",
+            version: 2,
+        }));
     }
 
     #[test]
@@ -281,51 +331,23 @@ mod tests {
         }
     }
 
-    // ---- hermetic spawn paths (fake helpers via resolve_in) -----------
-
+    /// End-to-end against the live session. Ignored by default because it
+    /// replaces the developer's clipboard; run with
+    /// `cargo test live_clipboard_roundtrip -- --ignored`.
     #[tokio::test]
-    async fn wl_clipboard_roundtrip_via_fakes() {
-        let dir = tempfile::tempdir().unwrap();
-        write_exe(dir.path(), "wl-copy", &wl_copy_script(dir.path()));
-        write_exe(dir.path(), "wl-paste", &wl_paste_script(dir.path()));
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = WlClipboard::with_pins(&pins).unwrap();
-
-        // Empty selection: reads report None / empty, not errors.
-        assert_eq!(cb.get_text().await.unwrap(), None);
-        assert!(cb.list_mimes().await.unwrap().is_empty());
-
-        cb.set_text("hello clipboard").await.unwrap();
-        assert_eq!(
-            cb.get_text().await.unwrap().as_deref(),
-            Some("hello clipboard")
-        );
+    #[ignore = "replaces the live Wayland clipboard"]
+    async fn live_clipboard_roundtrip() {
+        let cb = WlClipboard::new().expect("live Wayland session with data-control");
+        let payload = "ultranix-mcp clipboard roundtrip; $(not a shell) é";
+        cb.set_text(payload).await.unwrap();
+        assert_eq!(cb.get_text().await.unwrap().as_deref(), Some(payload));
         let mimes = cb.list_mimes().await.unwrap();
-        assert!(mimes.contains(&"text/plain".to_string()), "{mimes:?}");
-
+        assert!(
+            mimes.iter().any(|m| m.starts_with("text/plain")),
+            "{mimes:?}"
+        );
         cb.clear().await.unwrap();
         assert_eq!(cb.get_text().await.unwrap(), None);
         assert!(cb.list_mimes().await.unwrap().is_empty());
     }
-
-    #[tokio::test]
-    async fn wl_clipboard_binary_payload_and_failures() {
-        let dir = tempfile::tempdir().unwrap();
-        write_exe(dir.path(), "wl-copy", &wl_copy_script(dir.path()));
-        write_exe(dir.path(), "wl-paste", &wl_paste_script(dir.path()));
-        let pins = whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        let cb = WlClipboard::with_pins(&pins).unwrap();
-
-        // Payloads with newlines/metacharacters cross stdin untouched -
-        // they never pass through argv or a shell.
-        let payload = "line1\nline2; rm -rf / $(evil) `x` 'quoted' é";
-        cb.set_text(payload).await.unwrap();
-        assert_eq!(cb.get_text().await.unwrap().as_deref(), Some(payload));
-
-        // A failing wl-copy surfaces as an error on the write path.
-        write_exe(dir.path(), "wl-copy", "#!/bin/sh\nexit 1\n");
-        assert!(cb.set_text("x").await.is_err());
-        assert!(cb.clear().await.is_err());
-    }
-
 }

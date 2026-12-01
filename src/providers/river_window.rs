@@ -129,12 +129,8 @@ enum Route {
 }
 
 /// Does the compositor advertise `zwlr_foreign_toplevel_manager_v1`?
-/// Off under no-wayland builds so `RiverWindow::new` still works.
 fn toplevel_available() -> bool {
-    #[cfg(feature = "wayland")]
-    return crate::providers::wlr_toplevel::probe().is_ok();
-    #[cfg(not(feature = "wayland"))]
-    return false;
+    crate::providers::wlr_toplevel::probe().is_ok()
 }
 
 /// Routing table: geometry is `riverctl`-only (foreign-toplevel has no
@@ -177,7 +173,6 @@ fn route(action: &str, window_id: &str, toplevel: bool) -> Result<Route> {
 impl WindowProvider for RiverWindow {
     async fn list_windows(&self) -> Result<Vec<WindowInfo>> {
         if self.toplevel {
-            #[cfg(feature = "wayland")]
             return tokio::task::spawn_blocking(crate::providers::wlr_toplevel::enumerate).await?;
         }
         bail!(
@@ -187,7 +182,6 @@ impl WindowProvider for RiverWindow {
 
     async fn active_window(&self) -> Result<Option<WindowInfo>> {
         if self.toplevel {
-            #[cfg(feature = "wayland")]
             return Ok(
                 tokio::task::spawn_blocking(crate::providers::wlr_toplevel::enumerate)
                     .await??
@@ -209,7 +203,6 @@ impl WindowProvider for RiverWindow {
                 }
                 Ok(())
             }
-            #[cfg(feature = "wayland")]
             Route::Toplevel => {
                 let action = action.to_string();
                 let id = if window_id.is_empty() {
@@ -223,8 +216,6 @@ impl WindowProvider for RiverWindow {
                 })
                 .await?
             }
-            #[cfg(not(feature = "wayland"))]
-            Route::Toplevel => unreachable!("toplevel routing requires the wayland feature"),
         }
     }
 

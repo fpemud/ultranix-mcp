@@ -91,7 +91,7 @@ graph TB
         SWAY[sway IPC<br/>$SWAYSOCK - i3-flavoured wire protocol]
         ATSPI[AT-SPI2<br/>atspi crate]
         ORT[ort / ONNX Runtime<br/>CPU -> OpenVINO -> CUDA -> ROCm]
-        WLC[Clipboard helpers<br/>wl-copy/wl-paste]
+        WLC[Clipboard<br/>wl-clipboard-rs (in-process)]
     end
 
     subgraph "Desktop Environment"
@@ -170,8 +170,8 @@ graph LR
   the `--readonly` / `--allow-tools=` / `--deny-tools=` CLI flags applies to
   every stdio caller; denied calls return `-32018`/`-32019` with a
   `denial_reason`. There is no policy file and no per-key scoping.
-- **Pinned-binary spawn**- provider-internal helpers (`wl-copy`, `wl-paste`,
-  `kdotool`, `riverctl`, `grim`, `slurp`, `hyprctl`) are resolved to absolute
+- **Pinned-binary spawn**- provider-internal helpers (`kdotool`, `riverctl`,
+  `grim`, `slurp`, `hyprctl`) are resolved to absolute
   paths once at startup and pinned; only provider code spawns them, with a
   scrubbed environment and bounded execution. There is no caller-visible
   command-execution surface. `busctl`/`gdbus` are never used - D-Bus work
@@ -218,7 +218,7 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 | `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
 | `VisionProvider` | OCR (`recognize_text`), zero-shot icon finding (`locate_icon`) | `OnnxVision` (ort: CPU EP; OpenVINO/CUDA/ROCm behind `vision-openvino`/`vision-cuda`/`vision-rocm` cargo features) |
 | `OverlayProvider` | Translucent highlight overlay (`screen_highlight`) | `Overlay` (`zwlr_layer_shell_v1`, Wayland-only) -> `None` on headless |
-| `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-copy`/`wl-paste`, Wayland) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`
+| `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-clipboard-rs`, Wayland) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`
 probes each backend, wraps successes in `Some(Arc::new(..) as Arc<dyn Trait>)`,
 logs failures, and passes `None` through - so the server boots on *any* Linux
 session and degrades per-capability rather than failing to start. All traits are
@@ -284,7 +284,7 @@ than restating it:
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
 | UI Automation | AT-SPI2 via `atspi` crate -> `None` |
 | Vision | `ort` ONNX: CPU EP -> OpenVINO/CUDA/ROCm EPs behind `vision-openvino`/`vision-cuda`/`vision-rocm` features (`ort/load-dynamic` + `ORT_DYLIB_PATH`) -> `None` |
-| Clipboard | Wayland: `wl-copy`/`wl-paste` (`WlClipboard`, needs `WAYLAND_DISPLAY` + pinned helpers) -> `None` |
+| Clipboard | Wayland: `wl-clipboard-rs` in-process data-control (`WlClipboard`, needs `WAYLAND_DISPLAY`) -> `None` |
 
 **hyprctl IPC:**`WindowProvider` speaks JSON over the Unix socket at
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` (the same wire
@@ -341,10 +341,14 @@ it is an arbitrary-JS primitive and a security hazard.
 `floating`/`fullscreen` report `None` (not in the `List()` payload).
 Backend name `"gnome-shell"`.
 
-**Clipboard helpers (shipped at v1.2.0):**`WlClipboard` spawns the pinned
-`wl-copy`/`wl-paste` binaries (payload over stdin, never argv; bounded
-execution, scrubbed environment). Reads are text-first - binary MIME
-payloads never cross the provider boundary.
+**Clipboard (in-process):**`WlClipboard` speaks `ext-data-control-v1` /
+`wlr-data-control-unstable-v1` directly through `wl-clipboard-rs` - no helper
+binary. Reads, MIME enumeration and clearing run on a `spawn_blocking`
+thread bounded by the subprocess budget. Writes re-exec the server binary in
+a hidden `--clipboard-daemon` mode that owns and serves the selection until
+another client takes it (the `wl-copy` persistence behavior), with the payload
+over a pipe, never argv. Reads are text-first - binary MIME payloads never
+cross the provider boundary.
 
 ### 6. Caching
 
@@ -440,7 +444,7 @@ On KDE/GNOME Wayland there is no capture/input backend: those tools answer
 | **D-Bus**| `zbus` | AT-SPI2 accessibility bus; GNOME Shell Window Calls extension |
 | **Accessibility**| `atspi` | AT-SPI2 client |
 | **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
-| **Clipboard helpers**| `wl-copy`/`wl-paste` (wl-clipboard) | pinned at startup; stdin payload, scrubbed env, bounded exec |
+| **Clipboard**| `wl-clipboard-rs` | in-process `ext-data-control-v1`/`wlr-data-control`; writes self-reexec a serving child (pipe payload) |
 | **ML inference**| `ort` (ONNX Runtime) | EPs: CPU -> OpenVINO -> CUDA -> ROCm; OCR + OWL-ViT |
 | **Serialization**| `serde` / `serde_json` | schemas, manifests |
 | **Logging**| `tracing` + `tracing-subscriber` | verbosity via `ULTRANIX_MCP_LOG_LEVEL` |

@@ -2,33 +2,22 @@
 //! Backends register themselves at startup; `None` slots make tools
 //! degrade to `-32010 ProviderUnavailable` instead of failing silently.
 
-// Per-backend feature gates (Cargo.toml `[features]`): disabling a group
-// compiles out its provider modules; the detect ladder still plans the
-// backend but construction yields `None` -> honest ProviderUnavailable.
-#[cfg(feature = "a11y")]
 pub mod atspi;
 pub mod clipboard;
 pub(crate) mod common;
-#[cfg(feature = "a11y")]
 pub mod gnome_window;
 pub mod grim_capture;
 pub mod hyprctl;
 pub mod kdotool_window;
 pub mod mock;
-#[cfg(feature = "vision")]
 pub mod onnx_vision;
-#[cfg(feature = "wayland")]
 pub mod overlay;
 pub mod river_window;
 pub mod sway_window;
 pub mod wayfire_window;
-#[cfg(feature = "wayland")]
 pub mod wlr_capture;
-#[cfg(feature = "wayland")]
 pub mod wlr_input;
-#[cfg(feature = "wayland")]
 pub mod wlr_stream;
-#[cfg(feature = "wayland")]
 pub mod wlr_toplevel;
 use std::sync::Arc;
 
@@ -47,7 +36,7 @@ pub struct Providers {
     pub vision: Option<Arc<dyn VisionProvider>>,
     /// Visual overlay (`screen_highlight`) - layer-shell or equivalent.
     pub overlay: Option<Arc<dyn OverlayProvider>>,
-    /// Clipboard backend (`clipboard_*` tools) - wl-clipboard.
+    /// Clipboard backend (`clipboard_*` tools) - `wl-clipboard-rs`.
     pub clipboard: Option<Arc<dyn ClipboardProvider>>,
     /// Backend names that actually initialised (e.g. `"wlr-screencopy"`,
     /// `"atspi2"`) - surfaced in `capabilities.ultranix.providers`.

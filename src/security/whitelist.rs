@@ -1,8 +1,9 @@
 //! Pinned-binary resolution - the internal desktop-helper command set
 //! resolved to absolute paths at startup and pinned so a later `PATH`
 //! hijack cannot substitute a trojan. Provider code (`hyprctl`, `grim`,
-//! `slurp`, `wl-clipboard`, `riverctl`, `kdotool`) resolves-and-spawns
-//! these internally; there is no external command-execution surface.
+//! `slurp`, `riverctl`, `kdotool`) resolves-and-spawns these internally;
+//! there is no external command-execution surface. The clipboard is
+//! in-process (`wl-clipboard-rs`) and needs no helper binary.
 //!
 //! `busctl`/`gdbus` are deliberately absent - generic D-Bus clients are
 //! arbitrary-exec primitives; D-Bus work happens in-process via
@@ -13,9 +14,8 @@ use std::path::{Path, PathBuf};
 
 /// Binaries that provider code may spawn internally, pinned to absolute
 /// paths at startup.
-pub const WHITELIST: &[&str] = &[
-    "grim", "slurp", "hyprctl", "wl-copy", "wl-paste", "kdotool", "riverctl",
-];
+pub const WHITELIST: &[&str] =
+    &["grim", "slurp", "hyprctl", "kdotool", "riverctl"];
 
 /// The command set resolved to absolute paths, pinned at startup.
 ///

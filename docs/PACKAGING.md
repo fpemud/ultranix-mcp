@@ -73,21 +73,18 @@ Publish requirements (enforced in `Cargo.toml` before `cargo publish`):
   fetch of `libonnxruntime`; packagers may set
   `ORT_STRATEGY=system` to link a distro `onnxruntime` package instead).
 
-Build-time feature flags - **as shipped at v1.2.0**the crate has a
-per-backend feature split (`default = ["wayland", "a11y", "vision"]`):
+Build-time feature flags - the Wayland, AT-SPI2, and ONNX vision backends
+are always compiled in; there is no per-backend feature switch. The only
+remaining features select optional `ort` execution providers:
 
 | Flag | Default | Effect |
 | --- | --- | --- |
-| `wayland` | on | native Wayland providers - wlr-screencopy capture, virtual-pointer/keyboard input, layer-shell overlay |
-| `a11y` | on | AT-SPI2 `UIAutomationProvider` (plus GNOME Shell window IPC via `zbus`) |
-| `vision` | on | ONNX `VisionProvider` (`ort` + model deps) |
-| `vision-cuda` | off | CUDA execution provider for `ort` (implies `vision` + `ort/cuda` + `ort/load-dynamic` - a matching ONNX Runtime build must be provided via `ORT_DYLIB_PATH`) |
+| `vision-cuda` | off | CUDA execution provider for `ort` (implies `ort/cuda` + `ort/load-dynamic` - a matching ONNX Runtime build must be provided via `ORT_DYLIB_PATH`) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
-| `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) | `cargo install ultranix-mcp --locked --no-default-features` builds a lean
-core (mock + subprocess providers: `grim`/`slurp`/`hyprctl`): feature-gated
-backends compile out and the tools that need
-them report `ProviderUnavailable` at runtime rather than failing the
-build - the minimal install is meaningful as of v1.2.0.
+| `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) |
+
+Backends that are unavailable at runtime simply don't register; the tools
+that need them report `ProviderUnavailable` rather than failing the build.
 The clipboard providers are unconditional (their helpers are optional
 runtime binaries, not build deps).
 

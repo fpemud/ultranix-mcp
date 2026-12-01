@@ -2,7 +2,7 @@
 //! runtime access-control policy (`--readonly`, per-tool allow/deny lists)
 //! and input sanitization. Also holds the internal pinned-binary and
 //! capture-scratch-dir infrastructure that provider code uses to spawn
-//! desktop helpers (`grim`/`slurp`/`hyprctl`/`wl-clipboard`) safely.
+//! desktop helpers (`grim`/`slurp`/`hyprctl`) safely.
 
 use crate::security::policy::Policy;
 

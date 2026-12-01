@@ -15,9 +15,8 @@
 //!   parsers ([`parse_screen_size`], [`screen_size_from_env`],
 //!   [`parse_monitors_extent`]).
 
-// Every consumer of this module is feature-gated (`wayland`, `a11y`,
-// `vision`), so under `--no-default-features` nothing uses it -
-// dead-code warnings there are feature-shape artifacts, not real drift.
+// Some helpers are only reached from tests or from a subset of providers -
+// dead-code allowances here are intentional, not drift.
 #![allow(dead_code)]
 
 use std::path::Path;

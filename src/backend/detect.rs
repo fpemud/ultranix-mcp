@@ -265,7 +265,7 @@ pub enum VisionBackend {
 /// Ordered candidates for the clipboard slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardBackend {
-    /// `wl-copy`/`wl-paste` (wl-clipboard) - Wayland-native clipboard.
+    /// `wl-clipboard-rs` (in-process data-control) - Wayland-native clipboard.
     WlClipboard,
 }
 
@@ -463,7 +463,6 @@ fn detect_capture(
     for &candidate in candidates {
         match candidate {
             CaptureBackend::Wlr => {
-                #[cfg(feature = "wayland")]
                 if let Some(p) = crate::providers::wlr_capture::WlrCapture::new() {
                     tracing::info!(backend = "wlr-screencopy", "capture provider registered");
                     return Some((Arc::new(p), "wlr-screencopy"));
@@ -485,9 +484,7 @@ fn detect_capture(
 fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, &'static str)> {
     for &candidate in candidates {
         match candidate {
-            InputBackend::Wlr =>
-            {
-                #[cfg(feature = "wayland")]
+            InputBackend::Wlr => {
                 if let Some(p) = crate::providers::wlr_input::WlrInput::new() {
                     tracing::info!(backend = "wlr-virtual-input", "input provider registered");
                     return Some((Arc::new(p), "wlr-virtual-input"));
@@ -537,14 +534,12 @@ fn detect_window(candidates: &[WindowBackend]) -> Option<(Arc<dyn WindowProvider
                 }
             }
             WindowBackend::GnomeShell => {
-                #[cfg(feature = "a11y")]
                 if let Some(p) = crate::providers::gnome_window::GnomeShellWindow::new() {
                     tracing::info!(backend = "gnome-shell", "window provider registered");
                     return Some((Arc::new(p), "gnome-shell"));
                 }
             }
             WindowBackend::WlrToplevel => {
-                #[cfg(feature = "wayland")]
                 if let Some(p) = crate::providers::wlr_toplevel::WlrToplevelWindow::new() {
                     tracing::info!(backend = "wlr-toplevel", "window provider registered");
                     return Some((Arc::new(p), "wlr-toplevel"));
@@ -561,9 +556,7 @@ fn detect_ui_automation(
 ) -> Option<(Arc<dyn UIAutomationProvider>, &'static str)> {
     for &candidate in candidates {
         match candidate {
-            UiAutomationBackend::Atspi =>
-            {
-                #[cfg(feature = "a11y")]
+            UiAutomationBackend::Atspi => {
                 if let Some(p) = crate::providers::atspi::AtspiUi::new() {
                     tracing::info!(backend = "atspi2", "ui-automation provider registered");
                     return Some((Arc::new(p), "atspi2"));
@@ -579,7 +572,6 @@ fn detect_vision(candidates: &[VisionBackend]) -> Option<(Arc<dyn VisionProvider
     for &candidate in candidates {
         match candidate {
             VisionBackend::Onnx => {
-                #[cfg(feature = "vision")]
                 if let Some(p) = crate::providers::onnx_vision::OnnxVision::new() {
                     tracing::info!(backend = "onnx", "vision provider registered");
                     return Some((Arc::new(p), "onnx"));
@@ -597,7 +589,6 @@ fn detect_overlay(
     for &candidate in candidates {
         match candidate {
             OverlayBackend::WlrLayerShell => {
-                #[cfg(feature = "wayland")]
                 if let Some(p) = crate::providers::overlay::Overlay::new() {
                     tracing::info!(backend = "wlr-layer-shell", "overlay provider registered");
                     return Some((Arc::new(p), "wlr-layer-shell"));
@@ -617,8 +608,11 @@ fn detect_clipboard(
         match candidate {
             ClipboardBackend::WlClipboard => {
                 if let Some(p) = crate::providers::clipboard::WlClipboard::new() {
-                    tracing::info!(backend = "wl-clipboard", "clipboard provider registered");
-                    return Some((Arc::new(p), "wl-clipboard"));
+                    tracing::info!(
+                        backend = "wl-clipboard-rs",
+                        "clipboard provider registered"
+                    );
+                    return Some((Arc::new(p), "wl-clipboard-rs"));
                 }
             }
         }
@@ -903,8 +897,8 @@ mod tests {
 
     #[test]
     fn clipboard_ladder_is_wl_only() {
-        // Wayland: wl-clipboard is the sole clipboard rung (X11 helpers
-        // were removed - Wayland only).
+        // Wayland: the in-process data-control backend is the sole clipboard
+        // rung (X11 helpers were removed - Wayland only).
         let wl = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "wayland"),
             ("WAYLAND_DISPLAY", "wayland-0"),

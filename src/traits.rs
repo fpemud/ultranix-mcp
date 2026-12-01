@@ -190,7 +190,7 @@ pub trait OverlayProvider: Send + Sync {
     async fn highlight(&self, rect: Rect, duration_ms: u64) -> Result<()>;
 }
 
-/// Clipboard access (wl-clipboard on Wayland).
+/// Clipboard access (`wl-clipboard-rs` on Wayland).
 ///
 /// The contract is text-first: reads surface UTF-8 text only - binary
 /// payloads are never moved through the provider boundary (a clipboard

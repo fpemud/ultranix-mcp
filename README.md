@@ -296,22 +296,19 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
     cargo test
     ```
 
-**Cargo features (v1.2.0).**Every backend group is a feature, all on by
-default so `cargo install` is unchanged:
+**Cargo features.** The Wayland, AT-SPI2, and ONNX vision backends are
+always compiled in - there is no per-backend feature switch. The only
+remaining features are the optional ONNX Runtime execution providers:
 
-| Feature | Default | Gates |
+| Feature | Default | Effect |
 | --- | --- | --- |
-| `wayland` | on | Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard input, layer-shell overlay |
-| `a11y` | on | AT-SPI2 UI automation and GNOME Shell window IPC |
-| `vision` | on | ONNX vision backend (`ort` + model fetch + tokenizer + result cache) |
 | `vision-cuda` | off | CUDA execution provider (implies `ort/load-dynamic`; point `ORT_DYLIB_PATH` at a matching ONNX Runtime build) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
-| `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) | `--no-default-features` builds the **lean core**: mock + subprocess
-providers only (`grim`/`slurp`/`hyprctl`/clipboard helpers). Detected
-backends whose feature is off simply don't register -
-tools then answer `ProviderUnavailable` honestly rather than failing to
-compile or lying. Full flag semantics live in
-[docs/PACKAGING.md](docs/PACKAGING.md) §2.
+| `vision-rocm` | off | ROCm execution provider (same `load-dynamic` caveat) |
+
+Backends that are unavailable at runtime simply don't register - the
+tools then answer `ProviderUnavailable` honestly. Full flag semantics
+live in [docs/PACKAGING.md](docs/PACKAGING.md) §2.
 
 ### Option 3: Nix flake (unverified)
 
