@@ -14,8 +14,8 @@
 > history format, and the AT-SPI element-scan cache. The v1.3.0
 > policy-and-governance wave then added the fail-closed TOML runtime
 > access-control policy (`--policy`, default
-> `~/.config/ultranix-mcp/policy.toml`; `default_role`/`roles`/`keys`
-> with per-key scoping on HTTP), the `--readonly`/`--allow-tools`/
+> `~/.config/ultranix-mcp/policy.toml`; `default_role`/`roles`),
+> the `--readonly`/`--allow-tools`/
 > `--deny-tools` CLI overrides scoped to `default_role`, the `-32018
 > ReadOnlyMode`/`-32019 NotInToolList` policy-denial codes, `denied` in
 > the tool-call outcome vocabulary, the `ultranix_mcp_backend_calls_total`
@@ -47,7 +47,7 @@ substrate to the official `rmcp` Rust SDK.
 
 - **Language / runtime:**Rust 2024 edition on tokio (verified toolchain: Rust 1.98.1)
 - **MCP SDK:**`rmcp` (official `modelcontextprotocol/rust-sdk`)
-- **Transports:**stdio + streamable-HTTP on `:3010`
+- **Transport:**stdio only (the MCP client spawns and owns the process)
 - **Primary target:**Hyprland on Wayland (verified on CachyOS + PipeWire +
   xdg-desktop-portal-hyprland + AT-SPI2), with graceful degradation to generic
   wlroots and XDG Desktop Portal paths.
@@ -62,17 +62,14 @@ graph TB
     end
 
     subgraph "Transport Layer"
-        HTTP[Streamable HTTP :3010]
         STDIO[STDIO]
     end
 
     subgraph "Security Layer"
-        AUTH[uxcp_* API Key Auth<br/>HTTP only - fail-closed]
-        RATE[Rate Limiter<br/>10 req/sec token bucket]
         SANITIZE[Input Sanitization]
         ARGC[Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
         PATHS[Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
-        CONSENT[Consent Gate<br/>destructive tools - -32015<br/>token bound to key_id/session + args_hash]
+        CONSENT[Consent Gate<br/>destructive tools - -32015<br/>token bound to session + args_hash]
     end
 
     subgraph "Core Server (rmcp)"
@@ -117,18 +114,13 @@ graph TB
     end
 
     subgraph "Observability"
-        HEALTH[Health Endpoints<br/>/health - /readyz]
         AUDIT[JSONL Audit Log]
         HISTORY[AES-256-GCM<br/>Action History]
     end
 
     AI --> MCP
-    MCP --> HTTP
     MCP --> STDIO
-    HTTP --> AUTH
     STDIO --> SANITIZE
-    AUTH --> RATE
-    RATE --> SANITIZE
     SANITIZE --> ARGC
     ARGC --> PATHS
     PATHS --> CONSENT
@@ -170,7 +162,6 @@ graph TB
     WAYLAND --> COMPOSITOR
     COMPOSITOR --> PIPEWIRE
     WLC --> WAYLAND
-    RMCP --> HEALTH
     RMCP --> AUDIT
     RMCP --> HISTORY
 ```
@@ -187,31 +178,15 @@ JSON-RPC framing, and upstream tracking of the MCP specification.
 | Transport | Endpoint | Auth | Use case |
 | --------- | -------- | ---- | -------- |
 | **stdio**| stdin/stdout JSON-RPC | Not applicable (inherits the spawning client's trust boundary) | Claude Desktop / Claude Code / local agent launchers |
-| **Streamable HTTP**| `http://127.0.0.1:3010/mcp` (canonical JSON-RPC endpoint path) | `X-API-Key: uxcp_*` key required (`Authorization: Bearer` accepted); **fail-closed**- no listener without a configured key | Remote agent runtimes, browser-based clients, shared workstations | - **Bind address:**`127.0.0.1:3010` by default; the HTTP listener is loopback-only
-  unless explicitly re-bound - the server automates the *local* GUI session, so
-  non-loopback exposure is opt-in and still requires a valid `uxcp_*` key.
-- **Configuration:**`ULTRANIX_MCP_API_KEY` supplies the expected key. Auth is
-  **fail-closed**: when no key is configured the server refuses to bind `:3010`
-  rather than listen unauthenticated, and no development key is ever generated.
-  `ULTRANIX_MCP_DISABLE_AUTH=true` is an explicit operator opt-out that bypasses
-  HTTP auth for trusted local development.
-- **Health endpoints**(`/health`, `/readyz`) ride the same HTTP listener
-  but are exempt from rate limiting so systemd watchdog checks are not
-  starved. The canonical MCP JSON-RPC endpoint on that
-  listener is `POST /mcp` - the path other documents (HEADLESS_AUTH.md,
-  API_KEY_MANAGEMENT.md, PACKAGING.md) reference.
+
+There is no HTTP listener, no bind address, and no health endpoints: the MCP
+client spawns the binary and drives it over stdin/stdout.
 
 ### 2. Security Layer
 
 ```mermaid
 graph LR
-    REQ[Request] --> TR{Transport}
-    TR -->|stdio| SAN[Input Sanitization]
-    TR -->|HTTP| AUTH{uxcp_* key<br/>valid?}
-    AUTH -->|No| REJECT[401 Unauthorized]
-    AUTH -->|Yes| RATE{Rate limit<br/>OK?}
-    RATE -->|No| REJECT2[429 Too Many Requests]
-    RATE -->|Yes| SAN
+    REQ[stdio Request] --> SAN[Input Sanitization]
     SAN --> WL{Arg constraints /<br/>Path whitelist}
     WL -->|Rejected| DENY[JSON-RPC error<br/>-32003/-32004 + audit event]
     WL -->|Allowed| CONS{Destructive tool?<br/>consent token valid?}
@@ -222,13 +197,6 @@ graph LR
 
 **Components (all under `src/security/`):**
 
-- **API key validation**- constant-time comparison of `uxcp_*`-prefixed keys
-  supplied via `X-API-Key` (canonical) or `Authorization: Bearer` against
-  `ULTRANIX_MCP_API_KEY`; HTTP transport only and **fail-closed**(no `:3010`
-  bind without a configured key; no dev-key generation).
-  `ULTRANIX_MCP_DISABLE_AUTH=true` is an explicit operator opt-out for local
-  development.
-- **Rate limiter**- token bucket, 10 requests/second per client identity.
 - **Input sanitization**- shell-metacharacter stripping, control-character removal,
   length caps on all string arguments before they reach a tool handler.
 - **Arg-constrained exec**- `system_command` may only invoke
@@ -251,14 +219,14 @@ graph LR
   `clear_action_history`, `window_control{action:"close"}`,
   `clipboard_set`, `clipboard_clear`) return `-32015
   ConsentRequired` with a single-use, 60-second, CSPRNG-generated challenge
-  token bound to the caller (`key_id` on HTTP, session id on stdio), the tool
+  token bound to the caller (stdio session id), the tool
   name, and `args_hash`; the retried call must carry `consent_token`, and a
   `replay_action` never inherits the original call's consent. Plugin steps
   re-enter the gate - consent for `plugin_run` itself does not authorize a
   destructive step.
   `--allow-destructive` bypasses the gate (operator opt-out; still audited).
 - **Audit & history**- every tool call emits a JSONL audit record to
-  `~/.ultranix-mcp/logs/audit.jsonl` (fields: timestamp, `key_id`, tool,
+  `~/.ultranix-mcp/logs/audit.jsonl` (fields: timestamp, caller, tool,
   `args_hash` - never raw arguments - `prev_hash` chain for tamper evidence,
   outcome, duration; 30-day rotation by default) and an AES-256-GCM-encrypted
   entry to `~/.ultranix-mcp/history.json` (key material from
@@ -507,9 +475,6 @@ graph TB
     TRACING --> DISK[~/.ultranix-mcp/logs/*.jsonl]
 ```
 
-Health endpoints: `/health` (process alive, <10ms cached) and `/readyz` (reports
-which of the seven providers resolved to `Some`, enabling precise readiness gating).
-
 ## Data Flow
 
 ### Typical Request Flow (`find_element` -> click)
@@ -518,7 +483,7 @@ which of the seven providers resolved to `Some`, enabling precise readiness gati
 sequenceDiagram
     participant AI as AI Agent
     participant MCP as MCP Client
-    participant T as Transport (stdio / HTTP :3010)
+    participant T as stdio Transport
     participant SEC as Security Layer
     participant RM as rmcp Server
     participant P as Provider (dyn Trait)
@@ -526,7 +491,7 @@ sequenceDiagram
 
     AI->>MCP: "Click the Save button"
     MCP->>T: tools/call find_element {query: "Save"}
-    T->>SEC: Auth (HTTP) -> rate limit -> sanitize
+    T->>SEC: sanitize -> arg/path whitelist -> consent
     SEC-->>T:  admitted
     T->>RM: CallToolRequest
     RM->>P: UIAutomationProvider::find_element("Save")
@@ -573,7 +538,7 @@ sequenceDiagram
 | ----- | ---------- | --------------- |
 | **Language**| Rust | 2024 edition, toolchain 1.98.1 (verified) |
 | **Runtime**| tokio | 1.x, `full` features |
-| **MCP SDK**| `rmcp` (`modelcontextprotocol/rust-sdk`) | official; stdio + streamable-HTTP transports |
+| **MCP SDK**| `rmcp` (`modelcontextprotocol/rust-sdk`) | official; stdio transport |
 | **Wayland protocols**| `wayland-client` + `wayland-protocols-wlr` | wlr-screencopy-unstable-v1, zwlr_virtual_pointer_v1, virtual-keyboard-unstable-v1 |
 | **D-Bus**| `zbus` | XDG Desktop Portal (Screenshot, RemoteDesktop) |
 | **Accessibility**| `atspi` | AT-SPI2 client |
@@ -590,43 +555,31 @@ sequenceDiagram
 
 ```mermaid
 graph TD
-    INPUT[Client Request] --> L0{Transport}
-    L0 -->|HTTP :3010| L1[Layer 1: uxcp_* API Key Auth<br/>fail-closed]
-    L0 -->|stdio| L2
-    L1 --> L2[Layer 2: Rate Limiting<br/>10 req/s token bucket]
-    L2 --> L3[Layer 3: Input Sanitization]
-    L3 --> L4[Layer 4: Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
-    L4 --> L5[Layer 5: Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
-    L5 --> L6[Layer 6: Consent Gate<br/>destructive tools - -32015 challenge<br/>key_id/session-bound token]
-    L6 --> EXEC[Safe Execution<br/>via provider traits]
-    EXEC --> L7[Layer 7: AES-256-GCM<br/>History Encryption]
-    L7 --> L8[Layer 8: JSONL Audit Log<br/>key_id - args_hash - prev_hash]
+    INPUT[stdio Request] --> L1[Layer 1: Input Sanitization]
+    L1 --> L2[Layer 2: Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
+    L2 --> L3[Layer 3: Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
+    L3 --> L4[Layer 4: Consent Gate<br/>destructive tools - -32015 challenge<br/>session-bound token]
+    L4 --> EXEC[Safe Execution<br/>via provider traits]
+    EXEC --> L5[Layer 5: AES-256-GCM<br/>History Encryption]
+    L5 --> L6[Layer 6: JSONL Audit Log<br/>caller - args_hash - prev_hash]
 ```
 
 **Layer notes:**
 
-1. **Authentication**- HTTP-only; stdio inherits the parent process trust boundary.
-   `ULTRANIX_MCP_API_KEY` sets the key (`X-API-Key` canonical header, `Bearer`
-   accepted); **fail-closed**- the server refuses to bind `:3010` with no key
-   configured and never generates a dev key. `ULTRANIX_MCP_DISABLE_AUTH=true`
-   is an explicit operator opt-out.
-2. **Rate limiting**- 10 req/s token bucket per client; health endpoints
-   exempt.
-3. **Sanitization**- applied to *every* transport, including stdio, because tool
-   arguments still reach `system_command` and filesystem paths.
-4. **Arg-constrained exec**- six binaries, each restricted to a per-binary set
+1. **Sanitization**- applied to every tool call because arguments still reach
+   `system_command` and filesystem paths.
+2. **Arg-constrained exec**- six binaries, each restricted to a per-binary set
    of sanctioned subcommands/flags; exec-capable `hyprctl` dispatchers
    (`exec`, `exec-once`) denied; absolute binary paths pinned at startup; no
    shell interpolation (`Command::new` + arg vector, never `sh -c`).
-5. **Path whitelist**- canonicalization before comparison; symlink escapes
+3. **Path whitelist**- canonicalization before comparison; symlink escapes
    rejected; roots limited to `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`.
-6. **Consent gate**- destructive tools require a single-use, 60-second,
-   CSPRNG-generated `consent_token` bound to `{key_id (HTTP) or session id
-   (stdio), tool, args_hash}`; `--allow-destructive` is the
-   operator bypass.
-7. **History encryption**- AES-256-GCM; key material derived per-install under
-   `~/.ultranix-mcp/` (mode 0700); the dev fallback warns loudly.
-8. **Audit**- append-only JSONL with timestamp, `key_id`, tool, `args_hash`
+4. **Consent gate**- destructive tools require a single-use, 60-second,
+   CSPRNG-generated `consent_token` bound to `{session id, tool, args_hash}`;
+   `--allow-destructive` is the operator bypass.
+5. **History encryption**- AES-256-GCM; key material derived per-install under
+   `~/.ultranix-mcp/` (mode 0700).
+6. **Audit**- append-only JSONL with timestamp, caller, tool, `args_hash`
    (never raw arguments), `prev_hash` chain, outcome, duration; 30-day
    rotation by default.
 
@@ -636,70 +589,25 @@ graph TD
 | ------ | ---------- |
 | Command injection via `system_command` | 6-binary arg-constrained set (exec-capable subcommands denied), arg-vector exec (no shell), absolute-path pinning, sanitization, consent gate |
 | Directory traversal | Path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`) + canonicalize-then-compare + symlink rejection |
-| Brute-force / abuse over HTTP | 10 req/s token bucket + loopback-only default bind + fail-closed bind when no key is configured |
-| Unauthorized access | `uxcp_*` key auth on HTTP (`X-API-Key` canonical, `Bearer` accepted); constant-time compare |
-| Destructive-action abuse | Consent gate (`-32015` challenge, single-use 60s CSPRNG tokens bound to `key_id`/session + `args_hash`; replay never inherits consent) + tamper-evident audit (`prev_hash` chain) |
+| Destructive-action abuse | Consent gate (`-32015` challenge, single-use 60s CSPRNG tokens bound to session + `args_hash`; replay never inherits consent) + tamper-evident audit (`prev_hash` chain) |
 | Plugin macro abuse | Manifests are declarative JSON (no code exec); strict name/version/param/step validation; steps limited to real catalog tools with `plugin_*` rejected (no recursion); every step re-enters the secured dispatch - per-step consent challenge, audit, history |
 | Clipboard data abuse | Text-first contract (binary MIME never crosses the provider); 1 MiB write cap; payload over stdin not argv; `clipboard_set`/`clipboard_clear` consent-gated; helpers pinned + env-scrubbed |
 | History disclosure at rest | AES-256-GCM on `history.json` (UNXHIST2 framed records), dir mode 0700 |
 | Data exfiltration | JSONL audit trail of every call |
-| Resource exhaustion (OCR/vision) | Rate limit + spatial-focus caps + model load once |
+| Resource exhaustion (OCR/vision) | Spatial-focus caps + model load once |
 | Session hijack of portal prompts | Portal calls carry `org.freedesktop.portal` session tokens; failures degrade to `None`, never escalate privileges |
 | Malicious schema payloads | rmcp-generated schema validation; fuzzing of `tools/call` params (see TESTING_STRATEGY.md) | ## Deployment Architecture
 
-### Primary: systemd `--user` service
+### Primary: client-spawned stdio process
 
 Desktop automation requires a **seat**- a live Wayland session, a D-Bus session
-bus, `$XDG_RUNTIME_DIR`, and access to the compositor socket. ultranix-mcp is
-therefore deployed as a per-user systemd unit, *not* Docker-first. *This is
-the canonical systemd unit definition* - other documents (PACKAGING.md,
-README.md) reference it rather than restating it:
+bus, `$XDG_RUNTIME_DIR`, and access to the compositor socket. There is no
+daemon: the MCP client spawns `ultranix-mcp` and inherits that session
+environment. Configure the client with the binary path (and optional
+`--category` flags); diagnostics go to stderr, JSON-RPC to stdout.
 
-```ini
-# ~/.config/systemd/user/ultranix-mcp.service (packaged at /usr/lib/systemd/user/)
-[Unit]
-Description=ultranix-mcp - MCP server for Linux desktop automation (HTTP :3010)
-After=graphical-session.target
-PartOf=graphical-session.target
-ConditionEnvironment=WAYLAND_DISPLAY
-
-[Service]
-Type=simple
-# API key: prefer systemd-creds / EnvironmentFile over inline secrets.
-EnvironmentFile=-%h/.config/ultranix-mcp/env
-Environment=ULTRANIX_MCP_LOG_LEVEL=info
-ExecStart=/usr/bin/ultranix-mcp --transport http --bind 127.0.0.1:3010
-Restart=on-failure
-RestartSec=3
-
-# --- Hardening (must NOT break the session-level backends) ---
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.ultranix-mcp
-PrivateTmp=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-SystemCallArchitectures=native
-# Deliberately NOT set:
-# PrivateDevices=yes        - would hide the portal/dev nodes the providers need.
-# MemoryDenyWriteExecute=yes - ONNX Runtime JIT may need W+X.
-# RestrictNamespaces=yes    - portals spawn helper sockets via userns.
-
-[Install]
-WantedBy=graphical-session.target
-```
-
-- Binds `graphical-session.target` so `$WAYLAND_DISPLAY`,
-  `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR`, and the AT-SPI2 bus are all live.
-- `EnvironmentFile=-%h/.config/ultranix-mcp/env` carries
-  `ULTRANIX_MCP_API_KEY` / `ULTRANIX_MCP_HISTORY_SECRET` (see PACKAGING.md §6);
-  `ULTRANIX_MCP_DISABLE_AUTH=true` may be set there for loopback-only dev boxes.
-- `systemctl --user enable --now ultranix-mcp.service`; logs via
-  `journalctl --user -u ultranix-mcp`.
-- stdio mode runs with no service at all - the MCP client spawns the binary directly.
+Secrets are supplied through the client's environment, e.g.
+`ULTRANIX_MCP_HISTORY_SECRET` and `ULTRANIX_MCP_AUDIT_SECRET`.
 
 ### Container deployment (limited, documented)
 
@@ -744,7 +652,7 @@ headless compositor (cage/weston) where the full ladders resolve.
 | Pattern | Description |
 | ------- | ----------- |
 | **Vertical**| More cores -> faster OWL-ViT/OCR; RAM for model cache (~600MB resident) |
-| **Multi-seat hosts**| One ultranix-mcp per logged-in user session, isolated by `$XDG_RUNTIME_DIR` and port offset |
+| **Multi-seat hosts**| One ultranix-mcp per logged-in user session, isolated by `$XDG_RUNTIME_DIR` |
 | **Federation**| Fleet of Linux desktops, each running the server; an orchestrating agent routes `tools/call` by host |
 | **Nested compositor dev**| cage/weston headless instances give parallel, disposable sessions for CI (see TESTING_STRATEGY.md) | ## Performance Characteristics
 
@@ -768,7 +676,8 @@ xdg-desktop-portal-hyprland, AT-SPI2 live, Rust 1.98.1):
 | `find_text_on_screen` (uncached) | **<2s**| ort CPU EP | OpenVINO/CUDA reduce further |
 | `find_icon` (OWL-ViT) | <2s | ort, EP-dependent | zero-shot, no retraining |
 | `get_windows` | <30ms | hyprctl IPC socket | JSON parse of `clients` |
-| `/health` | <10ms | internal | cached read | ## Extension Points
+
+## Extension Points
 
 ### Adding a new tool
 
@@ -809,12 +718,12 @@ impl WindowProvider for MyWindowBackend {
 
 | Phase | Scope | Exit criteria |
 | ----- | ----- | ------------- |
-| **0 - Scaffold + mocks**| Cargo workspace, rmcp server skeleton (stdio + streamable-HTTP `:3010` transports), provider traits + mock providers (7 traits since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.0.0; 39 at v1.2.0; 38 since v1.4.0); CI green |
+| **0 - Scaffold + mocks**| Cargo workspace, rmcp stdio server skeleton, provider traits + mock providers (7 traits since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.0.0; 39 at v1.2.0; 38 since v1.4.0); CI green |
 | **1 - Hyprland I/O + security scaffolding**| wlr-screencopy capture, virtual-pointer/keyboard input, hyprctl WindowProvider; input sanitization, arg-constrained exec, path whitelist, audit skeleton, consent gate | Screenshot <50ms, click <10ms on real Hyprland; consent challenge on `system_command` |
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
 | **3 - Vision**| ort OCR + OWL-ViT, model cache, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s |
-| **4 - Enterprise**| HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), token-bucket rate limiting (10 req/s), AES-256-GCM history, JSONL audit rotation, health endpoints | Threat-model table fully enforced |
-| **5 - Portability + packaging**| portal fallback chains (session-agnostic), PipeWire RemoteDesktop stream consumption (v1.1.0), systemd unit, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
+| **4 - Enterprise**| AES-256-GCM history, JSONL audit rotation, fail-closed TOML policy | Threat-model table fully enforced |
+| **5 - Portability + packaging**| portal fallback chains (session-agnostic), PipeWire RemoteDesktop stream consumption (v1.1.0), packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
 
 - [Model Context Protocol spec](https://modelcontextprotocol.io)
 - [rmcp - official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)

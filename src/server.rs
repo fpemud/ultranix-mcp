@@ -1,5 +1,5 @@
 //! rmcp server wiring: `tools/list` + `tools/call`, category filtering,
-//! stdio and streamable-HTTP transports.
+//! stdio transport.
 
 use std::sync::Arc;
 
@@ -137,199 +137,6 @@ impl UltraNixServer {
         service.waiting().await?;
         Ok(())
     }
-
-    /// Serve MCP over streamable HTTP on `bind` (canonical: 127.0.0.1:3010,
-    /// endpoint path `/mcp`).
-    ///
-    /// `/mcp` is gated by `ApiKeyStore` auth (fail-closed unless
-    /// `ULTRANIX_MCP_DISABLE_AUTH=true`) plus the per-identity token
-    /// bucket. `/health`, `/readyz` stay open on loopback - they carry no
-    /// secrets.
-    pub async fn serve_http(self, bind: &str) -> anyhow::Result<()> {
-        use rmcp::transport::streamable_http_server::{
-            StreamableHttpServerConfig, session::local::LocalSessionManager,
-            tower::StreamableHttpService,
-        };
-
-        let this = self.clone();
-        let service = StreamableHttpService::new(
-            move || Ok(this.clone()),
-            LocalSessionManager::default().into(),
-            StreamableHttpServerConfig::default(),
-        );
-
-        let keys = crate::security::auth::ApiKeyStore::from_env()
-            .map_err(|e| anyhow::anyhow!("API key store: {e:#}"))?;
-        if keys.is_disabled() {
-            tracing::warn!("ULTRANIX_MCP_DISABLE_AUTH=true: HTTP auth disabled - dev only");
-        }
-        let gate = HttpGate {
-            keys: Arc::new(keys),
-            limiter: Arc::new(crate::security::ratelimit::RateLimiter::from_env()),
-            security: self.security.clone(),
-        };
-
-        let providers = self.providers.clone();
-        let mcp = axum::Router::new()
-            .nest_service("/mcp", service)
-            .route_layer(axum::middleware::from_fn_with_state(gate, http_gate));
-        let app = axum::Router::new()
-            .route(
-                "/health",
-                axum::routing::get(|| async {
-                    axum::Json(serde_json::json!({
-                        "status": "ok",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    }))
-                }),
-            )
-            .route(
-                "/readyz",
-                axum::routing::get(move || {
-                    let providers = providers.clone();
-                    async move {
-                        axum::Json(serde_json::json!({
-                            "ready": true,
-                            "providers": {
-                                "capture": providers.capture.is_some(),
-                                "input": providers.input.is_some(),
-                                "window": providers.window.is_some(),
-                                "ui_automation": providers.ui_automation.is_some(),
-                                "vision": providers.vision.is_some(),
-                                "overlay": providers.overlay.is_some(),
-                            }
-                        }))
-                    }
-                }),
-            )
-            .merge(mcp);
-
-        let listener = tokio::net::TcpListener::bind(bind).await?;
-        tracing::info!(%bind, "streamable-HTTP transport listening");
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await?;
-        Ok(())
-    }
-}
-
-/// Authenticated key identity inserted into the request extensions by
-/// [`http_gate`]; rmcp propagates `http::request::Parts` (with its
-/// extensions) into the MCP `RequestContext`, letting `call_tool`
-/// recover the caller's `key_id` for consent binding and audit
-/// attribution. `None` inside means auth was explicitly disabled.
-#[derive(Clone)]
-pub struct McpKeyIdentity(pub Option<String>);
-
-/// Shared state for the `/mcp` gate: key store + token bucket + the
-/// security context for auditing rejections.
-#[derive(Clone)]
-struct HttpGate {
-    keys: Arc<crate::security::auth::ApiKeyStore>,
-    limiter: Arc<crate::security::ratelimit::RateLimiter>,
-    /// `Some` in production (audit rejections); `None` in Phase-0
-    /// unsecured mode.
-    security: Option<Arc<crate::security::SecurityContext>>,
-}
-
-/// `/mcp` middleware: authenticate (fail-closed unless the dev escape
-/// hatch is set) -> rate-limit by caller identity (`key_id` when
-/// authenticated, remote address otherwise) -> pass through.
-/// Failures are 401/429 with no stack detail (SECURITY.md error
-/// hygiene); every rejection is audited (when a security context is
-/// attached) and bumps `ultranix_mcp_rate_limit_rejections_total`.
-async fn http_gate(
-    axum::extract::State(gate): axum::extract::State<HttpGate>,
-    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<std::net::SocketAddr>,
-    mut req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    use axum::http::StatusCode;
-    use axum::response::IntoResponse;
-
-    let headers = req.headers();
-    let header_key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
-    let bearer = headers.get("authorization").and_then(|v| v.to_str().ok());
-    let remote_id = remote.ip().to_string();
-    // Canonical hash of the request line for the audit record - raw
-    // request data (headers, bodies) never reaches the log.
-    let request_hash = crate::security::consent::args_hash(&serde_json::json!({
-        "method": req.method().as_str(),
-        "path": req.uri().path(),
-    }));
-    let audit_rejection = |outcome: &str, identity: &str| {
-        let sec = gate.security.clone();
-        let hash = request_hash.clone();
-        let outcome = outcome.to_string();
-        let identity = identity.to_string();
-        // Consistent with the tool-call audit path: the file append runs
-        // on the blocking pool, not the runtime worker.
-        async move {
-            if let Some(sec) = sec {
-                let res = tokio::task::spawn_blocking(move || {
-                    sec.audit.record(
-                        "http_gate",
-                        &hash,
-                        &outcome,
-                        0,
-                        crate::security::audit::CallContext {
-                            key_id: None,
-                            caller: Some(&identity),
-                            consent: None,
-                        },
-                        None,
-                    )
-                })
-                .await;
-                match res {
-                    Ok(Err(e)) => tracing::warn!(%e, "gate audit record failed"),
-                    Err(e) => tracing::warn!(%e, "gate audit task panicked"),
-                    Ok(Ok(())) => {}
-                }
-            }
-        }
-    };
-
-    let mut key_id: Option<String> = None;
-    let identity = if gate.keys.is_disabled() {
-        remote_id
-    } else {
-        match gate.keys.authenticate_verbose(header_key, bearer) {
-            Ok(id) => {
-                key_id = id.key_id.clone();
-                id.key_id.unwrap_or(remote_id)
-            }
-            Err(f) => {
-                audit_rejection("auth_rejected", &remote_id).await;
-                tracing::warn!(reason = f.reason(), %remote, "HTTP auth rejected");
-                return (
-                    StatusCode::UNAUTHORIZED,
-                    axum::Json(serde_json::json!({"error": f.reason()})),
-                )
-                    .into_response();
-            }
-        }
-    };
-
-    if !gate.limiter.check(&identity) {
-        audit_rejection("rate_limited", &identity).await;
-        // The bucket refills at `rps` tokens/second - one refill period
-        // is the earliest a retry can succeed.
-        let retry_after = (1.0 / gate.limiter.rps()).ceil().max(1.0) as u64;
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(axum::http::header::RETRY_AFTER, retry_after.to_string())],
-            axum::Json(serde_json::json!({"error": "rate limit exceeded"})),
-        )
-            .into_response();
-    }
-    // Propagate the authenticated key identity to the MCP layer - the
-    // request extensions ride `http::request::Parts` into the rmcp
-    // `RequestContext`.
-    req.extensions_mut().insert(McpKeyIdentity(key_id));
-    next.run(req).await
 }
 
 impl ServerHandler for UltraNixServer {
@@ -365,22 +172,13 @@ impl ServerHandler for UltraNixServer {
     async fn list_tools(
         &self,
         _params: Option<PaginatedRequestParams>,
-        context: RequestContext<RoleServer>,
+        _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        // Apply the runtime policy to the advertised catalog: per-key
-        // scoping on HTTP, default role on stdio.
-        let (policy, key_id) = if let Some(sec) = self.security.as_ref() {
-            let key_id = context
-                .extensions
-                .get::<axum::http::request::Parts>()
-                .and_then(|parts| parts.extensions.get::<McpKeyIdentity>())
-                .and_then(|k| k.0.clone());
-            (Some(&sec.policy), key_id)
-        } else {
-            (None, None)
-        };
+        // Stdio has no authenticated key identity - the default role
+        // decides the advertised surface.
+        let policy = self.security.as_ref().map(|sec| &sec.policy);
         Ok(ListToolsResult {
-            tools: self.advertised_tools(policy, key_id.as_deref()).await,
+            tools: self.advertised_tools(policy, None).await,
             ..Default::default()
         })
     }
@@ -391,13 +189,6 @@ impl ServerHandler for UltraNixServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let args = params.arguments.unwrap_or_default();
-        // Authenticated key identity propagated from `http_gate` via the
-        // HTTP request extensions (absent on stdio / auth-disabled).
-        let key_id = context
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<McpKeyIdentity>())
-            .and_then(|k| k.0.clone());
         let result = match &self.security {
             Some(sec) => {
                 tools::call_tool_secured_with_peer(
@@ -406,7 +197,7 @@ impl ServerHandler for UltraNixServer {
                     &self.providers,
                     sec,
                     &self.session_id,
-                    key_id.as_deref(),
+                    None,
                     Some(context.peer.clone()),
                 )
                 .await

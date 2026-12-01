@@ -3,14 +3,13 @@
 Strategic framing to position ultranix-mcp in the enterprise/security lane and
 define the governance surface organisations need before letting AI agents
 drive a Linux desktop. Adapted from `ultramac/docs/ENTERPRISE_PLAN.md`; the
-primitives (audit JSONL, encrypted history, key auth) are shared
+primitives (audit JSONL, encrypted history, consent gate) are shared
 across the Ultra\* family so operators see one control model on every OS.
 
-**Status: v1.4.0 shipped.**The core governance surface (key auth, consent
-gate, audit JSONL + HMAC signing, AES-256-GCM history, rate limiting,
-is implemented; the v1.3.0 wave added the runtime access-control
-policy (`policy.toml` + `--readonly`/`--allow-tools`/`--deny-tools`) and
-per-key role scoping.
+**Status: stdio-only build.**The core governance surface (consent
+gate, audit JSONL + HMAC signing, AES-256-GCM history) is implemented;
+the v1.3.0 wave added the runtime access-control
+policy (`policy.toml` + `--readonly`/`--allow-tools`/`--deny-tools`).
 The v1.4.0 reach wave added reach (new window rungs, `screen_stream`, dynamic
 plugin tools, OCI/`-bin` distribution) without changing this governance
 surface - plugin-exposed tools are policy-checked under their own names and
@@ -39,20 +38,16 @@ Hyprland) who value security and deterministic behaviour.
 
 ## 2. Governance story
 
-Governance is the product. Every agent action is attributable, rate-limited,
-sanitized, encrypted at rest, and observable - on a single user daemon with
-no external dependencies.
+Governance is the product. Every agent action is attributable, sanitized,
+encrypted at rest, and observable - in a process spawned by the MCP client
+with no external dependencies.
 
 ### 2.1 Access control
 
-- **`uxcp_*` API keys**- HTTP transport requires `X-API-Key: uxcp_...`
-  (canonical header; `Authorization: Bearer uxcp_...` is accepted as an
-  equivalent) validated against `ULTRANIX_MCP_API_KEY` or
-  `ULTRANIX_MCP_API_KEY_FILE`. Auth is **fail-closed**: with no key source
-  configured, the server refuses to bind `:3010` - there is no dev-key
-  generation. Stdio transport is single-owner (spawned by the client) and
-  needs no key. `ULTRANIX_MCP_DISABLE_AUTH=true` is a development-only
-  escape hatch and is logged as a warning at startup.
+- **stdio process boundary** - the MCP client spawns the binary and owns
+  its stdin/stdout. There is no listener, no client credential, and no
+  remote entry point; whoever can spawn the process already owns the
+  session's trust boundary.
 - **Least privilege by construction**- the primary Hyprland path
   (wlr-screencopy, wlr-virtual-pointer, virtual-keyboard) requires **no
   root, no groups, no udev changes**. The non-wlroots fallback is the XDG
@@ -73,7 +68,7 @@ no external dependencies.
 
 One JSON object per line, append-only, fsync-batched. The v1 schema below
 extends the canonical record (`timestamp`, `tool`, `args_hash`, `outcome`,
-`duration_ms`, `key_id`, `prev_hash`) mandated by `docs/ARCHITECTURE.md` §2/§7 -
+`duration_ms`, `prev_hash`) mandated by `docs/ARCHITECTURE.md` §2/§7 -
 **extension fields may be added, but canonical fields are never renamed**:
 
 | Field | Type | Description |
@@ -85,15 +80,13 @@ extends the canonical record (`timestamp`, `tool`, `args_hash`, `outcome`,
 | `category` | string | `mouse` \| `keyboard` \| `vision` \| `automation` \| `admin` \| `clipboard`. |
 | `args_hash` | string (SHA-256) | Hash of canonicalized arguments - enables correlation without storing secrets/typed text. |
 | `args_summary` | object | Redacted argument summary (coordinates, window id, selector kind - never raw typed strings). |
-| `outcome` | string | `ok` \| `tool_error` \| `consent_required` \| `denied` \| `error`; `http_gate` records use `auth_rejected` \| `rate_limited`. |
-| `denial_reason` | string \| null | Emitted only on `tools/call` policy denials: `readonly_mode` \| `not_in_tool_list`. HTTP gate rejections (auth/rate-limit) record their reason in `outcome`, not here. |
+| `outcome` | string | `ok` \| `tool_error` \| `consent_required` \| `denied` \| `error`. |
+| `denial_reason` | string \| null | Emitted only on `tools/call` policy denials: `readonly_mode` \| `not_in_tool_list`. |
 | `duration_ms` | number (ms) | Server-side execution time. |
 | `backend` | string | Executing backend: `wlroots` \| `portal` \| `atspi` \| `hyprland-ipc`. |
 | `client_id` | string | MCP client identity from `initialize` (e.g. `claude-desktop/1.x`). |
-| `key_id` | string (SHA-256, truncated to 8 hex chars) | Which `uxcp_*` key authorized the call - the same key-ID used by rate limiting and `auth.*` events (`docs/API_KEY_MANAGEMENT.md` §5); `null` for stdio. |
 | `prev_hash` | string (SHA-256) | Hash of the preceding audit record's serialized line (including its `hmac`, when present) - chains the log for tamper-evidence before SIEM ingestion. |
 | `hmac` | string (hex) | Optional per-line HMAC-SHA256 over the record's canonical JSON *without* this field; present only when `ULTRANIX_MCP_AUDIT_SECRET` is set (v1.3.0). Enable on a fresh/rotated log - verification of a file containing pre-secret unsigned lines fails on those lines. |
-| `transport` | string | `stdio` \| `http` (+ remote IP for http). |
 | `version` | string | ultranix-mcp semver + build feature set. | Design rules: **typed text and screenshots are never written to the audit
 log**- only hashes and metadata. Denied calls are audited identically to
 allowed calls (rejection is itself a security event). Log rotation is
@@ -108,7 +101,7 @@ with **AES-256-GCM**, keyed by `ULTRANIX_MCP_HISTORY_SECRET` (generated
 per-install if unset). The audit log stays plaintext JSONL by design -
 tamper-evidence is provided by shipping it to SIEM, not by hiding it.
 
-### 2.4 Input sanitization & rate limiting
+### 2.4 Input sanitization
 
 - All tool arguments pass rmcp-generated schema validation plus the security
   layer's semantic checks: shell-metacharacter and control-character
@@ -119,9 +112,6 @@ tamper-evidence is provided by shipping it to SIEM, not by hiding it.
   `~/.ultranix-mcp/**` only).
   Argument constraints are part of the whitelist contract: `hyprctl` denies
   `dispatch exec`/`exec-once`; `busctl`/`gdbus` are deliberately absent.
-- Token-bucket rate limiting: **10 requests/second per client identity**;
-  `/health`/`/readyz` are exempt so systemd watchdog checks are never
-  starved. Rejections return 429 and emit `outcome=denied` audit events.
 
 ---
 
@@ -132,12 +122,12 @@ primitives* auditors ask for:
 
 | SOC2-ish criterion | ultranix-mcp control |
 | --- | --- |
-| **CC6.1 - Logical access**| `uxcp_*` bearer auth on HTTP; stdio is spawn-scoped to the owning user; `ULTRANIX_MCP_DISABLE_AUTH` flagged at startup and in the audit log (`auth.disabled` event). |
-| **CC6.6 - Boundary protection**| Server binds localhost by default; no inbound remote-desktop surface; desktop control never crosses a network hop. |
-| **CC6.7 - Data in transit**| stdio = no transport exposure; HTTP = localhost TLS optional via reverse proxy; nothing leaves the host except what the MCP client already sends. |
+| **CC6.1 - Logical access**| stdio is spawn-scoped to the owning user; policy roles and `--readonly`/`--allow-tools`/`--deny-tools` cap the callable surface. |
+| **CC6.6 - Boundary protection**| No listener and no inbound remote-desktop surface; desktop control never crosses a network hop. |
+| **CC6.7 - Data in transit**| stdio pipes only; nothing leaves the host except what the MCP client already sends. |
 | **CC6.8 - Least privilege**| wlroots protocols need zero elevation; the portal fallback is consent-mediated (no root, no udev rule); `--category` caps capability; arg-constrained `system_command` whitelist with absolute binary pinning; consent gate on destructive tools; no `sudo` anywhere in the design. |
-| **CC7.2 - Monitoring/detection**| append-only `audit.jsonl`; denied-call auditing; rate-limit rejection and auth-failure events. |
-| **CC7.3 - Security event evaluation**| `denial_reason` taxonomy distinguishes abuse (rate limit) from misconfig (whitelist) from attack (sanitization rejection). |
+| **CC7.2 - Monitoring/detection**| append-only `audit.jsonl`; denied-call and consent-failure auditing. |
+| **CC7.3 - Security event evaluation**| `denial_reason` / `outcome` taxonomy distinguishes policy denial from misconfig (whitelist) from attack (sanitization rejection). |
 | **CC8.1 - Change management**| semver releases on crates.io/AUR; committed `Cargo.lock`; `--locked` installs; SBOM via `cargo audit`/`cargo sbom` in CI. |
 | **A1.2 / C1.1 - Confidentiality**| AES-256-GCM history at rest; audit log carries hashes, not payloads; `~/.ultranix-mcp/` created `0700`. | **Data residency:**ultranix-mcp performs zero telemetry egress - no
 phone-home, no analytics, no telemetry egress. The single built-in
@@ -153,17 +143,15 @@ shipper).
 
 ### 4.1 Per-developer workstation (primary pattern)
 
-- Install via AUR/`cargo install`; MCP client spawns
-  `ultranix-mcp --transport stdio`.
+- Install via AUR/`cargo install`; MCP client spawns `ultranix-mcp`.
 - The server inherits the developer's Wayland session - same user, same
   seat, same D-Bus. No service management needed; the client is the process
   supervisor.
 - Governance still applies: audit JSONL + encrypted history are per-user
   under `~/.ultranix-mcp/`; org shippers (Vector/Filebeat, §5) forward to
   central SIEM.
-- For multi-agent fleets on one workstation, run the **user service**
-  (`WantedBy=graphical-session.target`, see `docs/PACKAGING.md` §6) and
-  point clients at `http://localhost:3010` with per-client `uxcp_*` keys.
+- Multi-agent fleets run one stdio process per client; each process keeps
+  its own per-user audit/history state under `~/.ultranix-mcp/`.
 
 ### 4.2 VDI / remote-desktop caveat (important)
 
@@ -239,7 +227,7 @@ log; `args_hash` lets an investigator prove *which* calls an agent made
 without the log ever containing the payload.
 
 Correlation keys for the SIEM schema: `session_id` (client session),
-`key_id` (which credential), `client_id` (which MCP client),
+`client_id` (which MCP client),
 `event_id` (dedup on reship), `prev_hash` (chain verification on ingest).
 
 ---
@@ -253,25 +241,22 @@ Shipped controls vs. planned policy surface:
 | `--category=` tool filtering | **Shipped (v1.0.0)**| Startup capability cap; the primary policy lever today. |
 | Input sanitization + arg-constrained whitelists | **Shipped (v1.0.0)**| Security scaffolding: keysym whitelist, bounds checks, selector-injection rejection, the three-binary `system_command` whitelist with absolute binary pinning (`hyprctl` denies `dispatch exec`/`exec-once`), and the path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`). |
 | Consent gate | **Shipped (v1.0.0)**| Destructive tools (`system_command`, `clear_action_history`, `replay_action`, `window_control` `close`, `clipboard_set`/`clipboard_clear` since v1.2.0) return `-32015 ConsentRequired` + challenge token; retry with `consent_token`; `plugin_run` steps re-challenge per step; `--allow-destructive` bypass. |
-| Audit skeleton (JSONL append + schema) | **Shipped (v1.0.0)**| `audit.jsonl` with `key_id`/`args_hash`/`prev_hash` chaining. |
-| API-key auth + disable flag | **Shipped (v1.0.0)**| The HTTP-transport auth surface (`uxcp_*` key check, `X-API-Key`/`Bearer` headers, key files, rotation overlap, auth audit events). Fail-closed bind semantics are intrinsic - the server refuses to bind `:3010` without a key unless `ULTRANIX_MCP_DISABLE_AUTH=true`. |
-| Rate limiting (10 req/s token bucket per client identity) | **Shipped (v1.0.0)**| HTTP-transport feature; health endpoints exempt; env-tunable budget. |
-| Encrypted history | **Shipped (v1.0.0)**| AES-256-GCM `history.json`, `/health`+`/readyz`. |
+| Audit skeleton (JSONL append + schema) | **Shipped (v1.0.0)**| `audit.jsonl` with `args_hash`/`prev_hash` chaining. |
+| Encrypted history | **Shipped (v1.0.0)**| AES-256-GCM `history.json`, startup provider report. |
 | **Tool whitelists**(`--allow-tools=`, deny-by-default profiles) | **Shipped (v1.3.0)**| `--allow-tools=t1,t2` and `--deny-tools=t3` on the CLI, plus `allow_tools`/`deny_tools` per role in `policy.toml`. Deny wins; unlisted tools get `-32019`. |
 | **Read-only mode**(`--readonly`) | **Shipped (v1.3.0)**| Advertises and allows only the non-mutating catalog (14 tools); every input/mutation call is denied (`-32018 ReadOnlyMode`, `denial_reason=readonly_mode`). |
 | **Approval gates (beyond the shipped consent gate)**| **Post-v1**| Out-of-band confirmation for sensitive calls - e.g. text typed into password-focused fields - pluggable: local libnotify/dunst prompt on the desktop, or a webhook to an approver service. Builds on, does not replace, the `-32015 ConsentRequired` challenge. |
-| **Per-key scoping**| **Shipped (v1.3.0)**| `policy.toml` maps API-key fingerprints to named roles; HTTP sessions see and call only their role's tools. Unknown keys fall back to `default_role`. |
-| **Config file policy**(`~/.config/ultranix-mcp/policy.toml` or `--policy`) | **Shipped (v1.3.0)**| TOML file defining `default_role`, named `roles`, and `keys` mappings; CLI flags layer on top. |
+| **Config file policy**(`~/.config/ultranix-mcp/policy.toml` or `--policy`) | **Shipped (v1.3.0)**| TOML file defining `default_role` and `roles`; CLI flags layer on top. stdio sessions use `default_role`. |
 | **Audit HMAC**(`ULTRANIX_MCP_AUDIT_SECRET`) | **Shipped (v1.3.0)**| Every `audit.jsonl` line is HMAC-SHA256-signed over its canonical JSON; `verify_hmac_at` validates the full chain + signatures. | ---
 
 ## 7. Competitive wedge (vs the Linux status quo)
 
 | Alternative | Strength | ultranix-mcp's counter-position |
 | --- | --- | --- |
-| `xdotool`/`scrot`/`wmctrl` scripts + bespoke MCP wrappers | Ubiquitous, trivially installed | X11-only, zero security surface; ultranix-mcp is **Wayland-native**with audit/rate-limit/encryption. |
+| `xdotool`/`scrot`/`wmctrl` scripts + bespoke MCP wrappers | Ubiquitous, trivially installed | X11-only, zero security surface; ultranix-mcp is **Wayland-native**with audit/consent/encryption. |
 | Anthropic "computer use" on X11 VMs | Official pattern, model-driven | Requires a full X11 VM + pure-vision loop; ultranix-mcp adds **AT-SPI2 semantic UI**(deterministic targeting) and real-session control. |
 | ydotool/uinput DIY | Wayland-compatible input | Input-only, needs root or broad `input` group; ultranix-mcp's wlroots path needs **no privilege at all**and adds capture+a11y+governance. |
-| ultramac / UltraWin (siblings) | Proven enterprise surface on their OSes | ultranix-mcp completes the tri-OS governance story with **one control model**: same key format, audit schema, metric naming. | ---
+| ultramac / UltraWin (siblings) | Proven enterprise surface on their OSes | ultranix-mcp completes the tri-OS governance story with **one control model**: audit schema, consent semantics, metric naming. | ---
 
 ## 8. Metrics to track adoption
 

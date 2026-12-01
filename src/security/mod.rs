@@ -15,13 +15,11 @@ use policy::Policy;
 use whitelist::PinnedBins;
 
 pub mod audit;
-pub mod auth;
 pub mod captures;
 pub mod consent;
 pub mod history;
 pub mod paths;
 pub mod policy;
-pub mod ratelimit;
 pub mod sanitize;
 pub mod spawn;
 pub mod whitelist;

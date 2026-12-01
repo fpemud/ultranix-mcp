@@ -2,11 +2,8 @@ post_install() {
   cat <<'EOF'
 ==> ultranix-mcp installed. Binary: /usr/bin/ultranix-mcp
 
-    For HTTP daemon mode (:3010) the user unit is packaged at
-    /usr/lib/systemd/user/ultranix-mcp.service - configure
-    %h/.config/ultranix-mcp/env with ULTRANIX_MCP_API_KEY first, then:
-
-      systemctl --user daemon-reload
-      systemctl --user enable --now ultranix-mcp.service
+    Configure the MCP client to spawn /usr/bin/ultranix-mcp over stdio.
+    There is no daemon or network listener. Session secrets (for example
+    ULTRANIX_MCP_HISTORY_SECRET) can be set in the client environment.
 EOF
 }

@@ -40,7 +40,7 @@ git clone https://github.com/YOUR_USERNAME/ultranix-mcp.git
 cd ultranix-mcp
 cargo build
 cargo test
-./target/debug/ultranix-mcp --transport stdio   # `--stdio` works as an alias
+./target/debug/ultranix-mcp   # MCP client spawns this over stdio
 ```
 
 ## Commands
@@ -52,7 +52,7 @@ cargo test                           # full test suite (mock providers, no Wayla
 cargo clippy --all-targets -- -D warnings   # lints - CI enforces zero warnings
 cargo fmt --check                    # formatting - run `cargo fmt` to apply
 cargo doc --no-deps                  # API docs
-ultranix-mcp --transport stdio --category=mouse,keyboard   # narrow the tool surface
+ultranix-mcp --category=mouse,keyboard   # narrow the tool surface
 ```
 
 Live-session tests (real Hyprland, real AT-SPI bus) are gated behind the
@@ -193,7 +193,7 @@ ultranix-mcp/
 │   ├── providers/         # backend implementations (wlroots, portal...)
 │   ├── tools/             # one module per tool category (+ clipboard, plugin, record)
 │   ├── plugins.rs         # plugin tool-macro manifest store (v1.2.0)
-│   └── security/          # auth, rate limiting, sanitization, audit, history
+│   └── security/          # policy, sanitization, consent, audit, history
 ├── tests/                 # integration + live-session tests
 ├── docs/
 │   └── adr/               # architecture decision records

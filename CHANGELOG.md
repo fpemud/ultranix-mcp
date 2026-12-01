@@ -5,6 +5,21 @@ All notable changes to ultranix-mcp will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- **Streamable HTTP transport** - the server is now stdio-only. The
+  `--transport`, `--bind`, `--stdio`, `keygen` CLI forms, the API-key
+  auth/rate-limit layers, `ULTRANIX_MCP_API_KEY*`,
+  `ULTRANIX_MCP_DISABLE_AUTH`, `ULTRANIX_MCP_BIND`, and the `/mcp`,
+  `/health`, `/readyz` endpoints no longer exist. MCP clients spawn the
+  binary and communicate over stdin/stdout as before.
+- **Per-key policy scoping** - `policy.toml keys` entries have no meaning
+  without an authenticated identity; a warning is logged if any are
+  configured and all stdio calls use `default_role`. CLI policy flags
+  still apply.
+
 ## [1.4.1] - 2026-10-18
 
 Two Wayland provider fixes surfaced on Wayfire (wlr session driving both

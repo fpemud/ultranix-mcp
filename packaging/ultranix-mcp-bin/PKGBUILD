@@ -43,8 +43,6 @@ package() {
     "${pkgdir}/usr/bin/ultranix-mcp"
   install -Dm0644 LICENSE \
     "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
-  install -Dm0644 "ultranix-mcp.service" \
-    "${pkgdir}/usr/lib/systemd/user/ultranix-mcp.service"
   install -Dm0644 README.md \
     "${pkgdir}/usr/share/doc/${pkgname}/README.md"
 }

@@ -19,7 +19,7 @@ graph TB
     subgraph "Tier 1 - Hermetic (every PR, no display)"
         UNIT[Unit tests<br/>mock providers]
         PROTO[MCP protocol tests<br/>tools/list + tools/call goldens]
-        SEC[Security-layer tests<br/>auth - rate limit - whitelist - paths]
+        SEC[Security-layer tests<br/>policy - sanitize - whitelist - paths]
         FUZZ[Schema fuzzing<br/>tools/call params]
     end
 
@@ -96,8 +96,7 @@ The MCP surface is a public contract (ADR 0006); it is pinned by fixtures.
 | `tools/call` result shape | mock providers | every result conforms to `CallToolResult` (`content[]` with `type: text`/`image`) |
 | `tools/call` unknown tool | `{"name": "nope"}` | typed `MethodNotFound`/`InvalidParams` error, matching golden |
 | Initialize/shutdown | rmcp handshake fixture | capabilities negotiated per spec |
-| HTTP transport | spawn server on :3010 test port | auth required (401 without `uxcp_*` key), `ULTRANIX_MCP_DISABLE_AUTH=true` bypass honored, `/health` `/readyz` respond |
-| stdio transport | spawn binary, JSON-RPC over pipes | identical `tools/list` to HTTP golden | Golden regeneration is explicit (`cargo test -- --ignored regenerate_goldens` or
+| stdio transport | spawn binary, JSON-RPC over pipes | `tools/list` matches golden | Golden regeneration is explicit (`cargo test -- --ignored regenerate_goldens` or
 an env-gated update mode), never automatic in CI - diffs in goldens are PR
 review items because they represent public API changes.
 
@@ -105,8 +104,6 @@ review items because they represent public API changes.
 
 | Layer | Tests |
 | ----- | ----- |
-| `uxcp_*` auth | valid key -> 200; wrong/missing/malformed prefix -> 401; constant-time path exercised; disable-env honored and audit-logged |
-| Rate limiter | 10 req/s bucket: 11th request in-window -> 429; refill timing; per-client isolation; health endpoints exempt |
 | Sanitization | shell metacharacters (`;`, `|`, `` ` ``, `$()`, null bytes) stripped/rejected; length caps enforced |
 | Command whitelist | each of the 3 binaries allowed via pinned absolute paths: `grim`, `slurp`, `hyprctl`; `sh`, `bash`, `curl`, `busctl`, `gdbus`, and path-prefixed variants (`/bin/hyprctl` must resolve to the pinned absolute path, not merely the same basename) rejected |
 | Arg constraints | exec-capable subcommands denied: `hyprctl dispatch exec`/`exec-once` rejected even though `hyprctl` is whitelisted; arg-injected escapes (`--help; rm`) rejected |
@@ -150,7 +147,7 @@ Environment: CachyOS + Hyprland/Wayland + PipeWire + xdg-desktop-portal-hyprland
 | `get_ui_tree`, `get_focused_element`, `find_element` | live AT-SPI2 tree from a launched GTK test app; `find_element` bounds land inside the window's reported geometry |
 | `find_text_on_screen` | OCR a window rendered with known text; ≥1 expected word found with correct bounds; second identical-frame call within 10s hits the OCR cache (<1ms) |
 | `find_icon` | OWL-ViT locates a known icon in a test scene |
-| Degradation drill | restart without `HYPRLAND_INSTANCE_SIGNATURE` / AT-SPI2 bus stopped -> `/readyz` reports `None`; tools return capability-unavailable | ### 2.2 Nested compositor (disposable sessions)
+| Degradation drill | restart without `HYPRLAND_INSTANCE_SIGNATURE` / AT-SPI2 bus stopped -> startup log reports `None`; tools return capability-unavailable | ### 2.2 Nested compositor (disposable sessions)
 
 For CI where a full seat is unavailable:
 
@@ -203,19 +200,17 @@ denominator only where `#[cfg]`-gated to real sessions.
 
 Executed on the verified environment before tagging:
 
-- [ ] Fresh `systemctl --user` install boots; `journalctl --user -u ultranix-mcp` shows the provider-resolution table
-- [ ] `tools/list` over stdio and HTTP returns identical catalogs
-- [ ] HTTP request without `uxcp_*` key -> 401; with `ULTRANIX_MCP_DISABLE_AUTH=true` -> served; audit records both
-- [ ] 11 rapid calls -> at least one 429; health endpoints still respond
+- [ ] Fresh install starts under an MCP client over stdio; startup logs show the provider-resolution table
+- [ ] `tools/list` over stdio matches the golden catalog
 - [ ] `system_command` accepts `hyprctl -j activewindow`; rejects `sh -c`, `curl`, `busctl`, `../../etc` path arg, and `hyprctl dispatch exec`; first destructive call -> `-32015 ConsentRequired`, retry with `consent_token` succeeds
 - [ ] `screenshot` <50ms (wlr path); `mouse_click` dispatch <10ms; `get_ui_tree` <500ms; `find_text_on_screen` uncached <2s
 - [ ] `history.json` encrypted at rest (not greppable); `replay_action` reproduces a recorded `mouse_click`
 - [ ] `get_action_history` -> `clear_action_history` -> history empty
-- [ ] Kill AT-SPI2 bus -> `/readyz` reports provider `None`; `get_ui_tree` returns structured capability error; restore -> next boot resolves again
+- [ ] Kill AT-SPI2 bus -> `get_ui_tree` returns structured capability error; restore -> next boot resolves again
 - [ ] Non-Hyprland Wayland session (GNOME/KDE): portal chain resolves; documented degraded tools behave per spec
 - [ ] Model cache: `find_icon` downloads once to `~/.ultranix-mcp/models/`; second boot reuses; digest mismatch re-fetches
 - [ ] `--category=vision` serves exactly the 14 vision tools; `--category` omitted serves all 38
-- [ ] Upgrade path: stop unit -> replace binary -> start; `history.json` and logs preserved under `~/.ultranix-mcp/`
+- [ ] Upgrade path: stop the client session -> replace binary -> restart; `history.json` and logs preserved under `~/.ultranix-mcp/`
 
 ## Phase-to-Test Mapping
 

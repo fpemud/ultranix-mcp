@@ -27,8 +27,7 @@ The Linux sibling must choose a language/runtime and an MCP SDK. Constraints:
   pattern works.
 - The MCP ecosystem's Rust SDK landscape has consolidated: `rmcp`
   (`modelcontextprotocol/rust-sdk`) is the official SDK and ships maintained
-  stdio and streamable-HTTP transports, eliminating the need to own JSON-RPC
-  framing code.
+  a stdio transport, eliminating the need to own JSON-RPC framing code.
 
 Alternatives considered:
 
@@ -44,8 +43,8 @@ Alternatives considered:
 
 - Implement ultranix-mcp in **Rust, 2024 edition**, on the **tokio**runtime
   (verified toolchain: Rust 1.98.1).
-- Use **`rmcp`**as the MCP SDK with **stdio + streamable-HTTP on `:3010`**
-  transports - no hand-rolled transport code.
+- Use **`rmcp`** as the MCP SDK with its **stdio** transport - no
+  hand-rolled transport code and no HTTP listener.
 - Retain ultrawin's **trait-provider architecture**(`CaptureProvider`,
   `InputProvider`, `UIAutomationProvider`, `WindowProvider`, `VisionProvider`,
   ) injected as `Option<Arc<dyn Trait>>`.
@@ -57,7 +56,7 @@ Alternatives considered:
 - Zero-GC, predictable latency for the input-dispatch hot path; single static
   binary distribution (no runtime install) fits the systemd `--user` deployment.
 - rmcp provides spec-conformant `tools/list`/`tools/call` handling, typed
-  `CallToolResult`, and maintained streamable-HTTP - deleting ultrawin's
+  `CallToolResult`, and a maintained stdio transport - deleting ultrawin's
   `lsp_transport.rs` and the associated maintenance surface.
 - `Option<Arc<dyn Trait>>` DI carries over directly: mock providers give ≥90%
   coverage without a display server; missing backends degrade to `None`.

@@ -40,7 +40,7 @@ surface and zero real backends.
 - [x] Cargo project: `ultranix-mcp` binary, Rust 2024 edition, `tokio`
       runtime
 - [x] `rmcp` (official `modelcontextprotocol/rust-sdk`) server core with
-      stdio and streamable-HTTP (`:3010`) transports
+      the stdio transport
 - [x] `src/traits.rs`: `CaptureProvider`, `InputProvider`,
       `UIAutomationProvider`, `WindowProvider`, `VisionProvider` - all held
       as `Option<Arc<dyn Trait>>` in a provider registry
@@ -61,7 +61,7 @@ surface and zero real backends.
 
 - `cargo test` is green with mock providers on headless CI (no Wayland, no
   AT-SPI bus)
-- `ultranix-mcp --transport stdio` (`--stdio` alias) serves the tool list;
+- `ultranix-mcp` serves the tool list over stdio;
   `--category=mouse,keyboard` narrows it correctly
 - Every tool invoked against mocks produces either a deterministic mock
   result or a structured provider-unavailable error
@@ -222,27 +222,18 @@ them.)
 
 ### Deliverables
 
-- [x] `uxcp_*` API-key auth middleware on HTTP (`ULTRANIX_MCP_API_KEY` or
-      `ULTRANIX_MCP_API_KEY_FILE`; fail-closed - `X-API-Key` header
-      canonical, `Authorization: Bearer` accepted);
-      `ULTRANIX_MCP_DISABLE_AUTH=true` escape hatch for dev; stdio never
-      requires auth
-- [x] Token-bucket rate limiter: 10 req/s per client
 - [x] AES-256-GCM-encrypted action history at
       `~/.ultranix-mcp/history.json` (`ULTRANIX_MCP_HISTORY_SECRET` or a
       per-install generated secret under `~/.ultranix-mcp/`, mode `0700`)
 - [x] Full JSONL audit log at `~/.ultranix-mcp/logs/` - extends the Phase-1
-      skeleton to every tool invocation: `key_id`, `args_hash` (never raw
+      skeleton to every tool invocation: `args_hash` (never raw
       args), duration, outcome, `prev_hash` chaining; 30-day rotation
       (configurable via `ULTRANIX_MCP_AUDIT_RETENTION_DAYS`)
-- [x] `/health` and `/readyz` endpoints; `ultranix-mcp keygen` CLI
 - [x] Admin tools: `get_action_history`, `replay_action`,
       `clear_action_history`
 
 ### Exit criteria
 
-- Unauthenticated HTTP requests are rejected (401); rate-limited clients get
-  429; stdio requires no key
 - `history.json` is unreadable at rest without the secret; audit JSONL
   records every call
 - Error responses contain no stack traces or absolute paths
@@ -251,8 +242,7 @@ them.)
 
 ### Dependencies
 
-`aes-gcm` (or `ring`), HTTP middleware on the rmcp streamable-HTTP
-transport
+`aes-gcm` (or `ring`), rmcp stdio transport
 
 ### Risks
 

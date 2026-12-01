@@ -480,9 +480,8 @@ impl HistoryStore {
             Sha256::digest(secret.as_bytes()).into()
         } else if self.key_path.exists() {
             // Enforce the `0600` contract *before* reading (S-8): a
-            // group/world-readable key file is a hard failure, same as
-            // the API-key file rule in `security::auth`.
-            crate::security::auth::enforce_private_file(&self.key_path)?;
+            // group/world-readable key file is a hard failure.
+            enforce_private_file(&self.key_path)?;
             let raw = fs::read(&self.key_path)
                 .with_context(|| format!("read {}", self.key_path.display()))?;
             raw.try_into().map_err(|_| {
@@ -722,6 +721,30 @@ fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
 
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// Refuse a key file whose mode grants group/other any bits.
+#[cfg(unix)]
+fn enforce_private_file(path: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(path)
+        .with_context(|| format!("stat key file {}", path.display()))?
+        .permissions()
+        .mode()
+        & 0o777;
+    if mode & 0o077 != 0 {
+        bail!(
+            "key file {} is group/world-readable (mode {mode:04o}) - \
+             chmod 0600 required, refusing to load",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn enforce_private_file(_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 

@@ -4,7 +4,7 @@
 # docs/TESTING_STRATEGY.md §2.2 "Tier 2 - session integration").
 #
 # Spawns a disposable Wayland compositor, launches
-# `ultranix-mcp --transport stdio` bound to it, and drives the read-only
+# `ultranix-mcp` bound to it, and drives the read-only
 # MCP flow over JSON-RPC:
 #
 #   initialize -> tools/list (assert exactly 40 tools) -> get_windows
@@ -410,7 +410,7 @@ for key in list(env):
 
 logf = open(SERVER_LOG, "w", encoding="utf-8")
 proc = subprocess.Popen(
-    [BIN, "--transport", "stdio"],
+    [BIN],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=logf,

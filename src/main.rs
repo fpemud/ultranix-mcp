@@ -1,9 +1,9 @@
-//! ultranix-mcp entrypoint - transport selection, provider bootstrap,
+//! ultranix-mcp entrypoint - stdio transport, provider bootstrap,
 //! stderr tracing (stdout is reserved for MCP JSON-RPC).
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::Parser;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
@@ -14,12 +14,6 @@ use ultranix_mcp::security::audit::HMAC_SECRET_ENV;
 use ultranix_mcp::server::UltraNixServer;
 use ultranix_mcp::state::StateDir;
 
-#[derive(Debug, Clone, ValueEnum)]
-enum Transport {
-    Stdio,
-    Http,
-}
-
 #[derive(Debug, Parser)]
 #[command(
     name = "ultranix-mcp",
@@ -27,25 +21,10 @@ enum Transport {
     about = "Linux desktop automation MCP server"
 )]
 struct Cli {
-    #[command(subcommand)]
-    command: Option<Cmd>,
-
-    /// Transport to serve.
-    #[arg(long, value_enum, default_value_t = Transport::Stdio)]
-    transport: Transport,
-
-    /// Alias for `--transport stdio`.
-    #[arg(long, conflicts_with = "transport")]
-    stdio: bool,
-
     /// Restrict the advertised tool surface to these categories
     /// (comma-separated: mouse,keyboard,vision,automation,admin,clipboard).
     #[arg(long, value_delimiter = ',')]
     category: Vec<String>,
-
-    /// HTTP bind address (only with --transport http).
-    #[arg(long, env = "ULTRANIX_MCP_BIND", default_value = "127.0.0.1:3010")]
-    bind: String,
 
     /// Bypass the destructive-tool consent gate (operator opt-out;
     /// every gated call is still audited, stamped "consent: bypassed").
@@ -74,11 +53,10 @@ struct Cli {
     #[arg(long, value_delimiter = ',')]
     deny_tools: Vec<String>,
 
-    /// Path to a TOML policy file defining named roles and per-key
-    /// mappings (`~/.config/ultranix-mcp/policy.toml` is the default
-    /// when this flag is omitted and the file exists). An explicitly
-    /// named file that is missing or malformed aborts startup -
-    /// fail-closed.
+    /// Path to a TOML policy file defining named roles
+    /// (`~/.config/ultranix-mcp/policy.toml` is the default when this
+    /// flag is omitted and the file exists). An explicitly named file
+    /// that is missing or malformed aborts startup - fail-closed.
     #[arg(long)]
     policy: Option<PathBuf>,
 
@@ -87,21 +65,9 @@ struct Cli {
     mock: bool,
 }
 
-#[derive(Debug, Subcommand)]
-enum Cmd {
-    /// Print a fresh `uxcp_*` API key (store it via
-    /// ULTRANIX_MCP_API_KEY or a file under ~/.ultranix-mcp/api-keys/).
-    Keygen,
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-
-    if let Some(Cmd::Keygen) = cli.command {
-        println!("{}", ultranix_mcp::security::auth::keygen());
-        return Ok(());
-    }
 
     // stdout is the JSON-RPC channel on stdio - diagnostics go to stderr.
     let base = tracing_subscriber::registry()
@@ -149,36 +115,17 @@ async fn main() -> anyhow::Result<()> {
             "CLI policy flags scope to default_role only; named roles in the policy file are unaffected"
         );
     }
-    let keys_configured = !policy.keys.is_empty();
-    if keys_configured {
-        let default = &policy.default_role;
-        if !default.readonly && default.allow_tools.is_none() && default.deny_tools.is_empty() {
-            tracing::warn!(
-                "policy keys map is configured but default_role is unrestricted - unmapped keys get the full tool surface"
-            );
-        }
+    if !policy.keys.is_empty() {
+        tracing::warn!(
+            "policy keys map is configured but per-key scoping is unavailable on stdio - every caller uses default_role"
+        );
     }
     security.set_policy(policy);
     let session_id = ultranix_mcp::security::consent::new_session_id();
 
     let server = UltraNixServer::new(providers, cli.category).with_security(security, session_id);
-
-    let use_stdio = cli.stdio || matches!(cli.transport, Transport::Stdio);
-    let auth_disabled = std::env::var_os(ultranix_mcp::security::auth::ENV_DISABLE_AUTH)
-        .map(|v| ultranix_mcp::security::auth::is_truthy(&v))
-        .unwrap_or(false);
-    if keys_configured && (use_stdio || auth_disabled) {
-        tracing::warn!(
-            "policy keys map is configured but per-key scoping will never resolve - caller identity is absent on stdio and when auth is disabled"
-        );
-    }
-    if use_stdio {
-        server.serve_stdio().await
-    } else {
-        server.serve_http(&cli.bind).await
-    }
+    server.serve_stdio().await
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -187,9 +134,6 @@ mod tests {
     #[test]
     fn cli_defaults_to_stdio() {
         let cli = Cli::try_parse_from(["ultranix-mcp"]).unwrap();
-        assert!(cli.command.is_none());
-        assert!(matches!(cli.transport, Transport::Stdio));
-        assert!(!cli.stdio);
         assert!(cli.category.is_empty());
         assert!(!cli.allow_destructive);
         assert!(!cli.mock);
@@ -222,39 +166,31 @@ mod tests {
     }
 
     #[test]
-    fn cli_parses_transport_and_categories() {
+    fn cli_parses_categories() {
         let cli = Cli::try_parse_from([
             "ultranix-mcp",
-            "--transport",
-            "http",
-            "--bind",
-            "0.0.0.0:9999",
             "--category",
             "mouse,keyboard",
             "--allow-destructive",
         ])
         .unwrap();
-        assert!(matches!(cli.transport, Transport::Http));
-        assert_eq!(cli.bind, "0.0.0.0:9999");
         assert_eq!(cli.category, vec!["mouse", "keyboard"]);
         assert!(cli.allow_destructive);
     }
 
     #[test]
-    fn cli_stdio_flag_conflicts_with_transport() {
-        // `--stdio --transport http` is contradictory -> clap error.
-        assert!(Cli::try_parse_from(["ultranix-mcp", "--stdio", "--transport", "http"]).is_err());
-        // `--stdio --transport stdio` is also a conflict (explicit
-        // `--transport` collides with the alias flag regardless of value).
-        assert!(Cli::try_parse_from(["ultranix-mcp", "--stdio", "--transport", "stdio"]).is_err());
-        assert!(Cli::try_parse_from(["ultranix-mcp", "--stdio"]).is_ok());
+    fn cli_rejects_http_flags() {
+        for args in [
+            vec!["--transport", "http"],
+            vec!["--transport", "stdio"],
+            vec!["--stdio"],
+            vec!["--bind", "127.0.0.1:3010"],
+            vec!["keygen"],
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("ultranix-mcp").chain(args)).is_err(),
+                "removed HTTP flag accepted: {args:?}"
+            );
+        }
     }
-
-    #[test]
-    fn cli_keygen_subcommand() {
-        let cli = Cli::try_parse_from(["ultranix-mcp", "keygen"]).unwrap();
-        assert!(matches!(cli.command, Some(Cmd::Keygen)));
-        assert!(Cli::try_parse_from(["ultranix-mcp", "bogus"]).is_err());
-    }
-
 }

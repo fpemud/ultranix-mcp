@@ -40,7 +40,7 @@ public Discord channels, or PR descriptions.**
 - Affected version / commit
 - Description of the vulnerability and its security impact
 - Steps to reproduce (a minimal MCP client script is ideal)
-- Whether exploitation requires stdio access, the HTTP port, an API key, or
+- Whether exploitation requires stdio access, a malicious MCP client, or
   local user access
 - Suggested mitigation, if any
 
@@ -69,22 +69,20 @@ GHSA and release notes.
 
 ## Security Architecture
 
-ultranix-mcp is built in Rust 2024 on the `rmcp` SDK. Every tool invocation -
-regardless of transport - passes through a fixed defense-in-depth pipeline.
-No layer is trusted to be sufficient on its own.
+ultranix-mcp is built in Rust 2024 on the `rmcp` SDK. Every tool invocation
+passes through a fixed defense-in-depth pipeline. No layer is trusted to be
+sufficient on its own.
 
-### Transports
+### Transport
 
-| Transport | Auth model | Rationale |
-| --------- | ---------- | --------- |
-| **stdio**| None - never requires auth | The client spawns the process and owns its stdin/stdout. Any party able to attach to stdio already executes code as the user; authentication would add no boundary. |
-| **Streamable HTTP**(`:3010`) | `uxcp_*` API key required | A listening socket is reachable by any local process (and the LAN if mis-bound). Auth is mandatory here. |
-| **HTTP, dev mode**| Auth disabled iff `ULTRANIX_MCP_DISABLE_AUTH=true` | Explicit opt-in escape hatch for local development. Logs a loud startup warning and emits an audit event. Never acceptable outside loopback development. | ### Request pipeline (every tool call)
+**stdio only.** There is no HTTP listener. The client spawns the process and
+owns its stdin/stdout. Any party able to attach to stdio already executes code
+as the user; authentication would add no boundary.
+
+### Request pipeline (every tool call)
 
 ```
-API-key auth (HTTP only)
-    -> 10 req/s token bucket per client identity
-    -> runtime policy (readonly/allow/deny/per-key roles)
+runtime policy (readonly/allow/deny)
     -> shell-metacharacter sanitization
     -> arg-constrained command whitelist {grim, slurp, hyprctl}
     -> path whitelist {$XDG_RUNTIME_DIR, /tmp, ~/.ultranix-mcp/**}
@@ -94,9 +92,7 @@ API-key auth (HTTP only)
 
 | Layer | Control | Failure mode |
 | ----- | ------- | ------------ |
-| Authentication | `uxcp_*` key from `ULTRANIX_MCP_API_KEY`, compared as SHA-256 hash in constant time | Reject + `auth.failure` audit event |
-| Rate limiting | Token bucket, 10 req/s per client identity (API-key ID; remote addr as fallback) | Reject + `ratelimit.exceeded` audit event |
-| Runtime policy | `--readonly` non-mutating preset, `--allow-tools`/`--deny-tools` per-tool lists, or `policy.toml` per-key roles | Reject + `denial_reason` audit event (`readonly_mode`/`not_in_tool_list`) |
+| Runtime policy | `--readonly` non-mutating preset, `--allow-tools`/`--deny-tools` per-tool lists, or `policy.toml` default role | Reject + `denial_reason` audit event (`readonly_mode`/`not_in_tool_list`) |
 | Sanitization | Strip/reject shell metacharacters in any argument that reaches a spawned process | Reject + `sanitize.rejected` audit event |
 | Command whitelist | Arg-constrained closed set of desktop tools (below); binaries resolved to absolute paths and pinned at startup | Reject + `whitelist.violation` audit event |
 | Path whitelist | Canonicalized paths must resolve under `$XDG_RUNTIME_DIR`, `/tmp`, or `~/.ultranix-mcp/**` - `$HOME` at large is **not**writable; symlinks resolved before the check | Reject + `path.violation` audit event |
@@ -125,15 +121,15 @@ arguments are constrained at the validator layer:
 
 #### Consent gate for destructive-class tools
 
-Authentication proves *which key* called; it cannot prove *a human approved
-the action*. Destructive-class tools - `system_command`,
+A trusted client does not prove *a human approved the action*.
+Destructive-class tools - `system_command`,
 `clear_action_history`, `replay_action`,
 `window_control{action:"close"}`, `clipboard_set`, and
 `clipboard_clear` - therefore return JSON-RPC error
 `-32015 ConsentRequired` with a short-lived (60 s), single-use challenge
 token on first call; the client surfaces the challenge to the operator and
 re-issues the call with `consent_token`. Tokens are CSPRNG-generated
-(≥128-bit) and bound to `{key_id or stdio session id, tool, args_hash}`,
+(≥128-bit) and bound to `{stdio session id, tool, args_hash}`,
 so they cannot be transplanted across callers, tools, or arguments -
 and `replay_action` never inherits the original call's consent: replaying
 a recorded destructive-class action re-challenges through the full gate.
@@ -183,7 +179,6 @@ for the accessibility tree.
 | Plugin manifests | `~/.ultranix-mcp/plugins/*.json` | Declarative tool-macros (no code); strict validation; state dir `0700`; fresh read-only scan per call. A `tool` section (v1.4.0) registers the plugin as a `tools/list` entry - calls route through `plugin_run`'s secured dispatch with dual policy (the tool's own name **and**`plugin_run` must be allowed) |
 | `screen_record` output | `~/.ultranix-mcp/captures/rec-*` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; ≤600 frames / ≤512 MiB per run; `manifest.json` audit |
 | `screen_stream` output | `~/.ultranix-mcp/captures/stream-*` | Server-owned `0700` dirs; rolling window ≤1800 frames / ≤512 MiB with oldest-first eviction; `manifest.json` on every exit path; one active stream server-wide; `replay_action`-refused |
-| API keys | Env `ULTRANIX_MCP_API_KEY` | Only SHA-256 hashes held in memory |
 | Screenshots | In-memory; tmp files only when required | `mktemp` + mode `0600` + explicit cleanup |
 | ONNX models | `~/.ultranix-mcp/models/` | SHA-256 checksum verified at download | ### Supply chain
 
@@ -197,29 +192,16 @@ for the accessibility tree.
 
 ## Hardening Checklist for Deployers
 
-**Authentication**
+**Transport & secrets**
 
-- [ ] `ULTRANIX_MCP_API_KEY` set to a freshly generated `uxcp_` key (see
-  [docs/API_KEY_MANAGEMENT.md](docs/API_KEY_MANAGEMENT.md))
-- [ ] Key rotated at least every **90 days**, and immediately upon any
-  suspicion of exposure
+- [ ] Remember that stdio is deliberately unauthenticated: the MCP client
+  that spawns the process is fully trusted. Only configure clients you trust.
 - [ ] `ULTRANIX_MCP_HISTORY_SECRET` set to a strong secret - or rely on the
   per-install secret generated on first run (stored mode `0600` under
-  `~/.ultranix-mcp/`). The built-in dev fallback encrypts `history.json`
-  with a *known* key and emits a loud startup warning: that is obfuscation,
-  not protection. Rotate deliberately: existing history must be
+  `~/.ultranix-mcp/`). Rotate deliberately: existing history must be
   re-encrypted or it becomes unreadable.
-- [ ] Optionally stamp an `expires=` timestamp on each key record so keys
-  self-revoke - expired keys are rejected with a distinct
-  `auth.expired_key` audit event (see
-  [docs/API_KEY_MANAGEMENT.md](docs/API_KEY_MANAGEMENT.md))
-- [ ] `ULTRANIX_MCP_DISABLE_AUTH` is **unset**in any environment where `:3010`
-  is reachable by anything other than the calling process. Setting it on a
-  shared machine or a non-loopback bind is equivalent to giving every process
-  that can reach the port full keyboard/mouse control of the session.
-- [ ] HTTP listener bound to `127.0.0.1` (or a Unix socket) - never `0.0.0.0`.
-  For remote use, tunnel over SSH; see
-  [docs/HEADLESS_AUTH.md](docs/HEADLESS_AUTH.md).
+- [ ] `ULTRANIX_MCP_AUDIT_SECRET` set if audit records need tamper evidence
+  beyond the built-in hash chain.
 
 **Process isolation**
 
@@ -255,11 +237,10 @@ for the accessibility tree.
 
 - **A fully authorized client can drive the whole desktop.**The consent
   gate forces a human-visible challenge for the destructive tool class, but
-  authentication still proves *which* key called, not *whether the human
-  approved every action*. A prompt-injected but properly authenticated
-  agent is inside the trust boundary; the arg-constrained whitelist,
-  consent gate, and hash-chained audit log bound but do not eliminate that
-  risk.
+  it cannot prove *whether the human approved every action*. A prompt-injected
+  but trusted agent is inside the trust boundary; the arg-constrained
+  whitelist, consent gate, and hash-chained audit log bound but do not
+  eliminate that risk.
 - **stdio is deliberately unauthenticated.**This is correct for the local
   threat model but means any process running as the user that can launch or
   ptrace the server can use it.
@@ -269,9 +250,6 @@ for the accessibility tree.
 - **AT-SPI2 exposes the a11y tree to the session bus.**Any local application
   on the same bus can read window contents; ultranix-mcp does not add a
   boundary there, it inherits the existing one.
-- **No built-in TLS on `:3010`.**If transport encryption is needed, terminate
-  it in a reverse proxy or use an SSH tunnel.
-
 ---
 
 **Last updated**: 2026 - Policy version 1.4.0

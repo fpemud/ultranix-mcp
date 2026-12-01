@@ -12,7 +12,7 @@ window provider, the per-backend cargo-feature split, and the Nix flake
 (**unverified** - see §4).
 
 This document defines every supported install path, the runtime permission
-model, the systemd integration, and the post-install verification procedure.
+model, and the post-install verification procedure.
 It is the single source of truth for packagers (crates.io, AUR, Nix) and for
 MCP client wiring.
 
@@ -36,9 +36,7 @@ yields portal/`None` providers with reduced tool coverage - see
 `docs/ARCHITECTURE.md` (Deployment Architecture) and
 `docs/HEADLESS.md`. That is a documented
 limitation, not a supported production topology: the **native install is
-primary**. The HTTP transport exists for the *supervision* of a
-host-native process. (Contrast with ultramac's Dockerfile, which serves its HTTP tooling
-mode.)
+primary**.
 
 ---
 
@@ -161,8 +159,6 @@ package() {
   cd "${pkgname}-${pkgver}"
   install -Dm0755 "target/release/ultranix-mcp" "${pkgdir}/usr/bin/ultranix-mcp"
   install -Dm0644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
-  install -Dm0644 "packaging/ultranix-mcp.service" \
-    "${pkgdir}/usr/lib/systemd/user/ultranix-mcp.service"
 }
 ```
 
@@ -216,9 +212,8 @@ setup steps inside `.install`; prompt the user.
 > written by review and has never been evaluated (`nix build`,
 > `nix develop`, `nix flake check` are all untried). Treat it as a
 > starting point; fixes and confirmations are welcome contributions.
-> There is no `nixosModules` output - NixOS consumers should wire the
-> shipped systemd `--user` unit (§6) into their home-manager/system
-> config.
+> There is no `nixosModules` output - NixOS consumers should configure their
+> MCP client to spawn the packaged binary over stdio.
 
 The flake is optional and must never become the only install path -
 crates.io and AUR remain canonical.
@@ -253,20 +248,11 @@ order; the permission requirements below are per-backend.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `ULTRANIX_MCP_API_KEY` | `uxcp_*` API key(s) for HTTP transport auth (comma-separated for rotation overlap) | unset - HTTP **fails closed**: the server refuses to bind `:3010` without a configured key; stdio is unaffected |
-| `ULTRANIX_MCP_API_KEY_FILE` | Path to a file holding one `uxcp_*` key per line (must be mode `0600` or the server refuses to start) - preferred over the env var under systemd/credential layouts | unset |
-| `ULTRANIX_MCP_API_KEY_EXPIRES` | Optional key-expiry metadata - comma-separated RFC 3339 timestamps aligned positionally with `ULTRANIX_MCP_API_KEY`; key files take a per-line `expires=` suffix (see `docs/API_KEY_MANAGEMENT.md` §6) | unset - keys do not expire |
-| `ULTRANIX_MCP_DISABLE_AUTH` | Dev-only auth bypass (`true`) - startup warning + `auth.disabled` audit event | `false` |
-| `ULTRANIX_MCP_HISTORY_SECRET` | AES-256-GCM key for `history.json` | per-install generated at first run (stored `0600` under `~/.ultranix-mcp/`); a dev fallback warns loudly |
+| `ULTRANIX_MCP_HISTORY_SECRET` | AES-256-GCM key for `history.json` | per-install generated at first run (stored `0600` under `~/.ultranix-mcp/`) |
+| `ULTRANIX_MCP_AUDIT_SECRET` | Optional HMAC-SHA256 secret for audit records | unset |
 | `ULTRANIX_MCP_LOG_LEVEL` / `RUST_LOG` | tracing verbosity | `info` |
-| `ULTRANIX_MCP_BIND` | HTTP bind address (or `--bind` flag) | `127.0.0.1:3010` | Key-source precedence: `ULTRANIX_MCP_API_KEY` -> `ULTRANIX_MCP_API_KEY_FILE`
--> `~/.ultranix-mcp/api-keys/*.json` (convention fallback - a directory of
-key-record files, JSON or line format, mode `0600` enforced per file; see
-`docs/API_KEY_MANAGEMENT.md` §3).
 
-Startup flags (the other half of configuration): `--transport stdio|http`
-(the canonical selector; `--stdio` is an accepted alias), `--bind <addr:port>`,
-`--category=<csv>` to cap the served tool surface, and
+Startup flags: `--category=<csv>` to cap the served tool surface and
 `--allow-destructive` to bypass the destructive-tool consent gate (§5.4).
 
 ONNX models are *not* packaged: the vision provider lazily downloads
@@ -318,76 +304,35 @@ audit event).
 
 ---
 
-## 6. systemd `--user` service (HTTP transport)
+## 6. Operation: client-spawned stdio
 
-For daemonized operation - e.g. a long-running HTTP endpoint on :3010
-shared by several MCP clients - install the unit to
-`~/.config/systemd/user/ultranix-mcp.service` (or use the packaged
-`/usr/lib/systemd/user/` unit). The canonical unit lives in
-`docs/ARCHITECTURE.md` (Deployment Architecture); the copy below is identical
-to it and must not diverge:
+There is no HTTP transport, no systemd user unit, and no listener to supervise.
+The MCP client spawns `/usr/bin/ultranix-mcp` and inherits the graphical
+session environment:
 
-```ini
-# ~/.config/systemd/user/ultranix-mcp.service (packaged at /usr/lib/systemd/user/)
-[Unit]
-Description=ultranix-mcp - MCP server for Linux desktop automation (HTTP :3010)
-After=graphical-session.target
-PartOf=graphical-session.target
-ConditionEnvironment=WAYLAND_DISPLAY
-
-[Service]
-Type=simple
-# API key: prefer systemd-creds / EnvironmentFile over inline secrets.
-EnvironmentFile=-%h/.config/ultranix-mcp/env
-Environment=ULTRANIX_MCP_LOG_LEVEL=info
-ExecStart=/usr/bin/ultranix-mcp --transport http --bind 127.0.0.1:3010
-Restart=on-failure
-RestartSec=3
-
-# --- Hardening (must NOT break the session-level backends) ---
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.ultranix-mcp
-PrivateTmp=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-SystemCallArchitectures=native
-# Deliberately NOT set:
-# PrivateDevices=yes        - would hide the portal/dev nodes the providers need.
-# MemoryDenyWriteExecute=yes - ONNX Runtime JIT may need W+X.
-# RestrictNamespaces=yes    - portals spawn helper sockets via userns.
-
-[Install]
-WantedBy=graphical-session.target
+```json
+{
+  "mcpServers": {
+    "ultranix": {
+      "command": "/usr/bin/ultranix-mcp",
+      "args": ["--category=mouse,keyboard,vision"]
+    }
+  }
+}
 ```
 
-Enable:
-
-```bash
-mkdir -p ~/.config/ultranix-mcp
-printf 'ULTRANIX_MCP_API_KEY=uxcp_<generated>\nULTRANIX_MCP_HISTORY_SECRET=<generated>\n' \
-  > ~/.config/ultranix-mcp/env && chmod 600 ~/.config/ultranix-mcp/env
-
-systemctl --user daemon-reload
-systemctl --user enable --now ultranix-mcp.service
-journalctl --user -u ultranix-mcp -f
-```
-
-**Transport note:**for single-client desktop use, prefer **stdio**(the MCP
-client spawns the process; no port, no key management). The user service is
-for the streamable-HTTP mode on :3010 - multi-client or remote-session
-scenarios.
+Set `ULTRANIX_MCP_HISTORY_SECRET` (and optionally `ULTRANIX_MCP_AUDIT_SECRET`)
+in the client's environment. Diagnostics go to stderr; tool JSON-RPC goes to
+stdout. For remote desktops, spawn the binary over SSH - see
+[HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 
 ---
 
 ## 7. MCP client configuration (stdio)
 
-All snippets spawn `ultranix-mcp --transport stdio`. Stdio mode is
-single-client and requires **no**API key (auth applies to the HTTP
-transport). Use `--category=` to shrink the tool payload sent to the model.
+All snippets spawn `ultranix-mcp` over stdio. There is no network listener or
+client credential. Use `--category=` to shrink the tool payload sent to the
+model.
 
 ### 7.1 Claude Desktop (Linux)
 
@@ -398,7 +343,7 @@ transport). Use `--category=` to shrink the tool payload sent to the model.
   "mcpServers": {
     "ultranix-mcp": {
       "command": "/usr/bin/ultranix-mcp",
-      "args": ["--transport", "stdio"],
+      "args": [],
       "env": { "ULTRANIX_MCP_LOG_LEVEL": "info" }
     }
   }
@@ -414,7 +359,7 @@ transport). Use `--category=` to shrink the tool payload sent to the model.
   "mcpServers": {
     "ultranix-mcp": {
       "command": "/usr/bin/ultranix-mcp",
-      "args": ["--transport", "stdio", "--category=mouse,keyboard,vision"]
+      "args": ["--category=mouse,keyboard,vision"]
     }
   }
 }
@@ -429,7 +374,7 @@ transport). Use `--category=` to shrink the tool payload sent to the model.
   "mcpServers": {
     "ultranix-mcp": {
       "command": "/usr/bin/ultranix-mcp",
-      "args": ["--transport", "stdio"]
+      "args": []
     }
   }
 }
@@ -448,17 +393,13 @@ Run in order on a live Hyprland session:
 - [ ] `ultranix-mcp --version` prints the release and build feature set.
 - [ ] `echo $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP` - non-empty; on Hyprland,
       `hyprctl version` responds and `HYPRLAND_INSTANCE_SIGNATURE` is set.
-- [ ] `ultranix-mcp --transport stdio` starts; an MCP `initialize` handshake
-      succeeds and `tools/list` returns all 40 tools (unfiltered run).
+- [ ] `ultranix-mcp` starts on stdio; an MCP `initialize` handshake succeeds
+      and `tools/list` returns all 40 tools (unfiltered run).
 - [ ] Startup probe logs (`RUST_LOG=info`) show provider resolution -
       `CaptureProvider=WlrCapture`, `InputProvider=WlrInput`,
       `WindowProvider=HyprctlWindow` on Hyprland (`sway-ipc` on sway);
       degraded sessions log the portal/`None` substitutions per the
       fallback chain.
-- [ ] HTTP mode `/readyz` reports which of the eight providers (including
-      `OverlayProvider` since v1.1.0 and `ClipboardProvider` since v1.2.0)
-      resolved to `Some` - the authoritative capability statement for the
-      session.
 - [ ] A `screenshot` tool call returns a frame with no portal prompt
       (wlroots path) - or a prompt appears once and is remembered (portal path).
 - [ ] `mouse_move` + `type_text` round-trip into a test window; `get_windows`
@@ -466,10 +407,6 @@ Run in order on a live Hyprland session:
 - [ ] AT-SPI: `busctl --user introspect org.a11y.Bus /org/a11y/bus` responds.
 - [ ] `~/.ultranix-mcp/` exists with `0700`; `logs/` JSONL appends one audit
       line per tool call; `history.json` is not plaintext.
-- [ ] HTTP mode: `systemctl --user start ultranix-mcp`,
-      `curl -H "Authorization: Bearer uxcp_..." 127.0.0.1:3010/mcp` negotiates.
-- [ ] Auth negative test: request without `ULTRANIX_MCP_API_KEY` -> `401`;
-      with `ULTRANIX_MCP_DISABLE_AUTH=true` (dev only) -> `200`.
 - [ ] `--category=mouse` run exposes only the 7 mouse tools via `tools/list`.
 - [ ] With `wl-clipboard` installed: `clipboard_set` -> `-32015` consent
       challenge -> retry with `consent_token` -> `clipboard_get` returns the
@@ -490,15 +427,12 @@ Files in the repo that implement this spec:
 | `packaging/ultranix-mcp/PKGBUILD` | AUR source build (§3.1). `sha256sums` ships as `SKIP` - run `updpkgsums` after tagging, before pushing to the AUR. |
 | `packaging/ultranix-mcp/ultranix-mcp.install` | Post-install permission notes (§5) - prints guidance only, never `udevadm trigger`s silently. |
 | `packaging/ultranix-mcp-git/PKGBUILD` | VCS build of `main` HEAD (§3.3); `pkgver()` derives from `git describe --tags --long`. |
-| `packaging/ultranix-mcp.service` | systemd `--user` unit (§6 shape): stdio transport by default, `WantedBy=default.target`, comments carry the HTTP-mode and non-`/usr/bin` `ExecStart` variants. |
 | `flake.nix` | Nix package + devShell + app (§4) - **unverified**, contributions welcome. |
 | `.github/workflows/release.yml` | On `v*` tags: `cargo build --release --locked` for `x86_64-unknown-linux-gnu`, strip, `tar.gz` + `.sha256` sidecar, attached to the GitHub release via `softprops/action-gh-release`. | ### `cargo install`
 
 Unchanged and canonical (§2): `cargo install ultranix-mcp --locked` lands
-the binary at `~/.cargo/bin/ultranix-mcp`. `cargo install` ships no unit or
-udev rule - for supervised operation copy `packaging/ultranix-mcp.service`
-to `~/.config/systemd/user/` and point `ExecStart` at
-`%h/.cargo/bin/ultranix-mcp`. **Build-time caveat:**`ort` fetches the
+the binary at `~/.cargo/bin/ultranix-mcp`. Point the MCP client at that path
+and configure it for stdio. **Build-time caveat:**`ort` fetches the
 prebuilt ONNX Runtime shared library mid-build, so the install requires
 network access (or `ORT_STRATEGY=system` against a distro `onnxruntime`) -
 see §2.
@@ -514,9 +448,6 @@ release tarball, then:
   libxkbcommon-devel pipewire-devel`.
 - **udev**: no dedicated rule ships - the providers need no elevated
   device access (wlroots and portal paths are session-privileged).
-- **systemd `--user`**: copy the unit to `~/.config/systemd/user/` and
-  adjust `ExecStart` to the real install path (`%h/.cargo/bin` or
-  `%h/.local/bin`), then `systemctl --user daemon-reload`.
 - **Portal backend**: `xdg-desktop-portal` plus the backend matching the
   session (`-hyprland`/`-wlr`/`-gnome`/`-kde`) and `pipewire` for the
   `RemoteDesktop` stream - package names vary by distro.

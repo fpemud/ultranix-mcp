@@ -23,14 +23,14 @@ importantly - says plainly what we do **not**protect against.
                 ┌────────────────────────────────────────────────┐
                 │              MCP client (AI agent)             │
                 └───────┬──────────────────────────────┬─────────┘
-                   stdio│                    HTTP :3010│
-                        │                  (uxcp_* key)│
-                ┌───────v──────────────────────────────v─────────┐
+                   stdio│
+                        │
+                ┌───────v────────────────────────────────────────┐
                 │                 ultranix-mcp                   │
                 │  ┌──────────────────────────────────────────┐  │
                 │  │ Defense-in-depth pipeline                │  │
-                │  │ auth -> rate-limit -> policy -> sanitize   │  │
-                │  │   -> whitelist -> path-whitelist          │  │
+                │  │ policy -> sanitize -> whitelist          │  │
+                │  │   -> path-whitelist -> consent -> audit   │  │
                 │  │   -> consent-gate -> audit                │  │
                 │  └──────────────────────────────────────────┘  │
                 │  ┌──────────┐ ┌──────────┐ ┌───────────────┐   │
@@ -57,7 +57,7 @@ importantly - says plainly what we do **not**protect against.
 
 | Boundary | Crosses when... | Consequence if violated |
 | -------- | ------------- | ----------------------- |
-| **TB-1: Client ↔ server**| stdio spawned, or HTTP `:3010` reached | Attacker issues tool calls |
+| **TB-1: Client ↔ server**| stdio spawned by the MCP client | Attacker issues tool calls |
 | **TB-2: Server ↔ compositor/portal**| Wayland protocols, portals invoked | Input injected, pixels captured |
 | **TB-3: Server ↔ filesystem**| `~/.ultranix-mcp/`, `/tmp`, whitelisted paths touched | History/keys/screenshots read |
 | **TB-4: Server ↔ session buses**| AT-SPI2, hyprctl socket | Window contents/input observable by bus peers | **Core assumption**: the interactive session user and the machine's physical
@@ -71,11 +71,10 @@ not arbitrate whether a legitimate client's *intent* is good.
 
 | Actor | Capability | Motivation | In scope? |
 | ----- | ---------- | ---------- | --------- |
-| **Malicious / compromised MCP client**| Holds a valid `uxcp_*` key or stdio channel; issues arbitrary tool calls | Data exfiltration via screenshots/a11y tree; destructive input | Primary |
+| **Malicious / compromised MCP client**| Owns the stdio channel; issues arbitrary tool calls | Data exfiltration via screenshots/a11y tree; destructive input | Primary |
 | **Prompt-injection-driven misuse**| Indirect: content the agent reads (web page, doc) steers its tool calls | Same as above, unwitting client | Primary |
-| **Local unprivileged process**| Same UID or other local UID; can reach `:3010`, session buses, `/tmp`, procfs | Steal screenshots/history, piggyback the port, inject input | Primary |
+| **Local unprivileged process**| Same UID or other local UID; can reach session buses, `/tmp`, procfs, and shared state files | Steal screenshots/history, inject input via session buses | Primary |
 | **Supply-chain compromise**| Malicious crate, model file, or build-time dep | RCE inside the server process | Primary |
-| **Network attacker (LAN)**| Can reach `:3010` only if mis-bound | Full remote desktop control | (mitigated by bind + auth) |
 | **Root / kernel adversary**| Owns the box | - | Out of scope: nothing in userspace defends root |
 | **Malicious compositor / distro**| Owns the display server | - | Out of scope: we *are* its client |
 | **Physical attacker**| Unlocked session or cold disk | - | Partially: disk encryption and `0600` files raise the bar | ---
@@ -91,23 +90,12 @@ not arbitrate whether a legitimate client's *intent* is good.
 | Repudiation | Client denies tool calls it issued | Every invocation logged to `audit.jsonl` regardless of transport | Low |
 | Information disclosure | Sibling processes sniff stdio | Same-UID sniffing requires ptrace/debug perms; different UID cannot | Low |
 | DoS | Client floods stdin | rmcp framing + bounded read buffers; worst case is a busy local process | Low |
-| EoP | None - server runs as the invoking user; no privilege to escalate into | N/A | - | ### 3.2 Transport - streamable HTTP `:3010`
+| EoP | None - server runs as the invoking user; no privilege to escalate into | N/A | - |
 
-| STRIDE | Threat | Mitigation | Residual |
-| ------ | ------ | ---------- | -------- |
-| Spoofing | Unauthenticated requests; stolen `uxcp_*` key replayed | Mandatory API key unless `ULTRANIX_MCP_DISABLE_AUTH=true`; SHA-256 hashed compare, constant-time; per-request `auth.failure` audit | Medium: no key rotation enforcement, no mutual auth - see §6 R-1 |
-| Tampering | LAN attacker modifies plaintext HTTP | **No built-in TLS.**Recommended: loopback bind or SSH tunnel | Medium if exposed; Low on loopback |
-| Repudiation | Key shared across clients muddies attribution | Rate-limit/audit identity = key-ID (SHA-256 prefix); one key per client recommended; v1.3.0 `policy.toml keys` can also bind each key-ID to a least-privilege role | Medium if keys shared |
-| Information disclosure | Response sniffing on LAN | Same as Tampering | Same |
-| DoS | Request flood / slow-loris | 10 req/s token bucket per client; connection caps; body-size limits | Low-Medium |
-| EoP | HTTP-layer bug reaching whitelisted `exec` | Sanitization + closed whitelist sit *behind* auth, not instead of it | Low | ### 3.3 Auth & rate limiting
+There is no HTTP transport, no listener, and no API-key/rate-limit layer.
+Remote use spawns the binary over SSH; see [HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 
-| STRIDE | Threat | Mitigation | Residual |
-| ------ | ------ | ---------- | -------- |
-| Spoofing | Brute-force `uxcp_*` key | 32-byte random space; failures audited with source addr; token bucket slows online guessing to 10/s - still ~10³⁶ years to cover the space | Negligible |
-| Tampering | Env var overwritten by parent process | Parent already controls the child - accepted | - |
-| Information disclosure | Key in process env readable via `/proc/<pid>/environ` | Same-UID readability is a Linux property; dedicated service user reduces cross-read | Medium - see §6 R-3 |
-| DoS | Auth check bypass via `ULTRANIX_MCP_DISABLE_AUTH=true` planted in unit file | Requires local config write - that actor already owns the host | Low | ### 3.4 Tools / request pipeline
+### 3.4 Tools / request pipeline
 
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
@@ -115,7 +103,7 @@ not arbitrate whether a legitimate client's *intent* is good.
 | Tampering | Argument smuggling past sanitization (e.g. unicode tricks, `\n` injection into `hyprctl dispatch`) | Metacharacter denylist + per-tool arg validators; args passed as `exec` argv, never a shell string | Medium - parser bugs are the classic failure |
 | Repudiation | "The AI did it" | `audit.jsonl` records tool, `args_hash` (never raw args), `key_id`, outcome, latency; `prev_hash` chains each record to its predecessor | Low |
 | Information disclosure | Secret-bearing tool output/error strings echoed into logs | Args stored as `args_hash` only; secret-pattern redaction on recorded output strings; history encrypted | Medium - heuristics miss novel secrets, §6 R-5 |
-| DoS | Legit-looking calls at max rate starve the desktop (e.g. screenshot loop) | Token bucket; capture tools carry their own latency cost | Medium |
+| DoS | Legit-looking calls at max rate starve the desktop (e.g. screenshot loop) | Capture tools carry their own latency cost; bounded read buffers | Medium |
 | EoP | `system_command`-style tool -> whitelist escape | **Arg-constrained**command whitelist `{grim, slurp, hyprctl}`: `hyprctl` limited to read subcommands + a fixed `dispatch` set with `exec`/`exec-once` denied; `busctl`/`gdbus` removed; all binaries resolved to absolute paths and pinned at startup. Path whitelist `{$XDG_RUNTIME_DIR, /tmp, ~/.ultranix-mcp/**}` applied after canonicalization (symlink-safe) | Low - residual is semantic misuse of *allowed* args, §4.13, §6 R-2 | ### 3.5 Backends - capture
 
 | STRIDE | Threat | Mitigation | Residual |
@@ -430,10 +418,11 @@ destructive, but real (§6 R-2).
 
 ### 4.14 Runtime policy layer (v1.3.0) - least-privilege enforcement
 
-**Risk.**Bearer-key auth (TB-1) is binary: any valid `uxcp_*` key reaches
-the full 40-tool catalog. A scoped-down key for a read-only observer, or a
-"no input tools" profile for an untrusted agent, was previously
-impossible - every caller was as powerful as every other.
+**Risk.**A stdio client is inside the process-spawn trust boundary and sees
+the full 40-tool catalog. A scoped-down profile for a read-only observer, or
+a "no input tools" configuration for an untrusted agent, requires the
+operator to configure `--readonly`/`--allow-tools`/`--deny-tools` or a policy
+file.
 
 **Mitigations.**
 
@@ -449,9 +438,8 @@ impossible - every caller was as powerful as every other.
   `not_in_tool_list`) and return `-32018`/`-32019`. Plugin steps and
   `replay_action` re-enter the same check under the same caller identity -
   no dispatch path bypasses it.
-- **Per-key scoping**: `keys` maps 8-hex `key_id` fingerprints to named
-  roles, so different HTTP clients get different surfaces. Unmapped keys
-  and stdio resolve to `default_role`.
+- There is no per-client credential to scope: every stdio session resolves
+  through `default_role` unless the operator supplies CLI flags.
 - **Fail-closed loading**: an explicit `--policy` path that is missing or
   malformed aborts startup; `deny_unknown_fields` turns misspelled TOML
   keys into errors; `keys` entries referencing undefined roles abort
@@ -495,9 +483,8 @@ through `latest`.
   `buffered_bytes <= max_bytes <= 512 MiB` hold unconditionally - oldest
   frames are evicted (`dropped_frames`), a frame larger than the whole
   budget is dropped unwritten. Disk fill is bounded by construction.
-- One active stream **server-wide**(process-global registry shared by
-  stdio and HTTP) - a second `start` is an `isError`, so a caller cannot
-  multiply capture tasks.
+- One active stream **server-wide** (process-global registry) - a second
+  `start` is an `isError`, so a caller cannot multiply capture tasks.
 - Not consent-gated - same posture as `screen_record`: nothing
   caller-chosen is written and reads (`latest`) are audited like
   `screenshot`. `screen_stream` is in `NON_REPLAYABLE`: replaying a
@@ -506,8 +493,7 @@ through `latest`.
 
 **Residual.**Low-Medium: an authorized/injected client can hold a live
 capture open and poll frames - the same exfiltration class as a
-`screenshot` loop (R-2, R-10), just more convenient; rate limiting and
-audit cadence apply.
+`screenshot` loop (R-2, R-10), just more convenient; audit cadence applies.
 
 ### 4.16 Plugin-exposed dynamic tools (v1.4.0)
 
@@ -568,10 +554,8 @@ graph TD
 
 ```mermaid
 graph TD
-    A[Goal: Local process gains screen data or input control] --> B1["Connect :3010<br>if auth disabled or key known"]
-    A --> B2["Read artifacts directly"]
+    A[Goal: Local process gains screen data or input control] --> B2["Read artifacts directly"]
     A --> B3["Abuse shared session surfaces"]
-    B1 --> C1{{"uxcp_* required; failures audited;<br>10 req/s bucket"}}
     B2 --> B2a["history.json -> AES-256-GCM blocks"]
     B2 --> B2b["/tmp screenshot -> mktemp+0600 blocks"]
     B2 --> B2c["~/.ultranix-mcp -> 0700 blocks cross-UID"]
@@ -580,19 +564,11 @@ graph TD
     B3 --> B3b["hyprctl socket -> blocked cross-UID, open same-UID"]
 ```
 
-### Scenario C: Credential/key compromise -> remote drive-by on :3010
+### Scenario C: remote misuse
 
-```mermaid
-graph TD
-    A[Goal: Remote attacker drives the desktop via HTTP] --> B1[":3010 bound to LAN<br>misconfiguration"]
-    A --> B2["uxcp_* key leaked<br>dotfile, shell history, ticket"]
-    A --> B3["ULTRANIX_MCP_DISABLE_AUTH=true<br>left on"]
-    B1 --> C1{{"Auth still required -<br>defense holds if key safe"}}
-    B2 --> C2["Attacker authenticated -<br>pipeline still bounds: whitelist,<br>paths, audit, 10 req/s"]
-    B3 --> C3{{"FULL EXPOSURE - no auth layer;<br>startup warning is the only guard"}}
-    C2 --> D["Impact: full input+capture<br>within whitelist semantics"]
-    C3 --> D
-```
+There is no remote listener or credential to compromise. A remote attacker
+would first have to compromise the client-side SSH session or the MCP client
+itself (TB-1); the tool pipeline then bounds what can be done.
 
 ---
 
@@ -603,21 +579,18 @@ bottom line.**
 
 | ID | Risk | Severity | Why it remains | Operator recourse |
 | -- | ---- | -------- | -------------- | ----------------- |
-| **R-1**| Stolen `uxcp_*` key grants full tool surface until rotated | High | Bearer-token model; no mTLS/attestation | Rotate every 90d; one key per client; monitor `auth.failure` + unfamiliar key-IDs in audit |
-| **R-2**| Authenticated-but-injected agent abuses semantically-powerful tools (`type_text`, permitted `dispatch` set, screenshot exfil) | **High**| Arg constraints deny exec-capable subcommands and the consent gate challenges the destructive class, but neither judges *intent*; distinguishing injected intent is unsolved. A client that auto-approves consent challenges weakens the gate | Human-in-the-loop confirmation in the client; never auto-approve `ConsentRequired`; drop `hyprctl` from enabled whitelist; keep `--allow-destructive` off unattended deployments; review history replay |
-| **R-3**| Same-UID local process reads `/proc/<pid>/environ` -> recovers API key | Medium | Linux exposes env to same-UID readers; fundamental | Dedicated service user; stdio preferred for local clients |
+| **R-2**| Trusted-but-injected agent abuses semantically-powerful tools (`type_text`, permitted `dispatch` set, screenshot exfil) | **High**| Arg constraints deny exec-capable subcommands and the consent gate challenges the destructive class, but neither judges *intent*; distinguishing injected intent is unsolved. A client that auto-approves consent challenges weakens the gate | Human-in-the-loop confirmation in the client; never auto-approve `ConsentRequired`; drop `hyprctl` from enabled whitelist; keep `--allow-destructive` off unattended deployments; review history replay |
 | **R-5**| Secret leakage into plaintext `audit.jsonl` despite redaction heuristics | Medium | No heuristic catches every secret shape | Treat `logs/` as sensitive; `0700`; avoid typing secrets via tools |
 | **R-6**| Same-UID attacker edits/forges `audit.jsonl` | Medium | `prev_hash` hash-chaining makes naive edits/truncation detectable; the optional per-line HMAC (`ULTRANIX_MCP_AUDIT_SECRET`) makes forged or spliced lines verifiable - but the secret sits in the same process env the attacker may read, and there is still no external anchor: an attacker who learns the secret rewrites the file wholesale | Set `ULTRANIX_MCP_AUDIT_SECRET`; ship logs to journald/SIEM via systemd stdout as well as file; verify chain+HMAC integrity against the shipped copy |
-| **R-7**| portal RemoteDesktop input (the sole fallback) is session-scoped physical-equivalent - it can reach privileged prompts (sudo/polkit) after the one-time consent | Medium-High when portal input active | Consent dialog + compositor mediation on the portal path; wlroots virtual input preferred | Prefer Wayland virtual input; accept the portal consent as session UX; watch `/readyz` + `backend` audit events |
+| **R-7**| portal RemoteDesktop input (the sole fallback) is session-scoped physical-equivalent - it can reach privileged prompts (sudo/polkit) after the one-time consent | Medium-High when portal input active | Consent dialog + compositor mediation on the portal path; wlroots virtual input preferred | Prefer Wayland virtual input; accept the portal consent as session UX; watch `backend` audit events |
 | **R-8**| Portal consent self-approval loop (agent clicks its own consent dialog) | Medium | Consent UI rendered on the same automatable desktop. The `-32015` consent gate avoids this shape - its challenge travels the MCP channel, not a clickable dialog - but covers only the destructive tool class; portal dialogs remain exposed | Disable virtual input when portals in use; accept per-session consent is UX, not boundary |
-| **R-9**| No TLS on `:3010` - passive sniffing if bound beyond loopback | Medium (Low on loopback) | TLS out of scope for v1; local-first assumption | SSH tunnel or reverse proxy; never bind to LAN |
 | **R-10**| Compositor-level screenshot is consent-free on Hyprland | Medium | wlr-screencopy has no per-capture prompt | Platform limitation; control is at TB-1 |
 | **R-11**| Supply-chain compromise despite pinning/audit | Low-Medium | Audit catches *known* CVEs, not zero-day malicious releases | `cargo deny` sources; minimal dep tree; checksum-pinned models |
 | **R-12**| History plaintext exposed in memory while running | Low | Necessary for operation | FDE + standard memory-hygiene; accepted |
 | **R-13**| `invoke_element` and pointer-class UI-interaction tools can activate privileged dialogs (polkit "Authenticate", `systemd-ask-password`) | Medium-High | UI-interaction tools are physical-input-equivalent - the same residual class as any input injector (R-7); the consent gate deliberately does not cover that class, since a per-call challenge adds friction, not a boundary | Trusted-session deployment only; full `args_hash` audit trail; keep `--allow-destructive` off unattended deployments; prefer the compositor-scoped Wayland virtual-input backend over portal |
 | **R-14**| Same-UID attacker writes a hostile `plugins/*.json` manifest chaining semantically-powerful tools under one innocuous name | Medium | Requires the same-UID state-dir access that already reaches `history.json`; manifests are data (no code exec), `plugin_*` recursion is rejected, and every step re-enters consent/audit - but a *valid* macro can still chain real tools | Keep `~/.ultranix-mcp/` `0700` (default); review `plugin_reload` diagnostics; per-step consent stays on (`--allow-destructive` off unattended) |
-| **R-15**| `clipboard_get` exfiltrates clipboard-held secrets to an authorized/injected client | Medium | Ambient same-session readability of the clipboard - reads are audited, not gated (consistent with `screenshot`); writes/clears are consent-gated | Treat clipboard contents as sensitive; audit `clipboard_get` frequency; scope client keys |
-| **R-16**| Same-UID attacker rewrites `policy.toml` to widen a restricted key's role - or a key-fingerprint collision aliases roles | Medium | Policy is startup-loaded, same-UID config like `plugins/*.json`; the 8-hex `key_id` space (~32 bits) collides under ~77k configured keys | `0600`/`0400` the policy file, monitor it with file-integrity tooling, restart to apply changes; prefer deny-lists as the hard ceiling; keep configured key counts small |
+| **R-15**| `clipboard_get` exfiltrates clipboard-held secrets to an authorized/injected client | Medium | Ambient same-session readability of the clipboard - reads are audited, not gated (consistent with `screenshot`); writes/clears are consent-gated | Treat clipboard contents as sensitive; audit `clipboard_get` frequency |
+| **R-16**| Same-UID attacker rewrites `policy.toml` to widen the default role | Medium | Policy is startup-loaded, same-UID config like `plugins/*.json` | `0600`/`0400` the policy file, monitor it with file-integrity tooling, restart to apply changes; prefer deny-lists as the hard ceiling |
 | **R-17**| Same-UID attacker publishes a `plugins/*.json` with a `tool` section whose innocent-looking name lures agents into calling the macro directly (v1.4.0) | Medium | Same precondition and bounds as R-14 - the exposed name is policy-gateable like any tool (deny it or `plugin_run` to block the whole class), adds no code-exec surface, and every step still re-enters consent/audit | Review `plugin_reload` diagnostics for unexpected `tool` claims; deny-list suspicious exposed names; keep `~/.ultranix-mcp/` `0700` | ### Explicitly out of scope
 
 - Root/kernel adversaries, malicious compositor, physical access with an
@@ -642,26 +615,23 @@ The following MUST hold in implementation and are candidates for CI tests:
    after canonicalization (symlinks resolved).
 3. Every tool call - success or rejection - produces exactly one
    `audit.jsonl` record.
-4. HTTP requests without a valid `uxcp_*` key are rejected before reaching any
-   tool, unless `ULTRANIX_MCP_DISABLE_AUTH=true`, in which case startup emits
-   a warning + audit event.
-5. `history.json` is never written unencrypted.
-6. Temp screenshot files are created inside a fresh `mktemp`-dir
+4. `history.json` is never written unencrypted.
+5. Temp screenshot files are created inside a fresh `mktemp`-dir
    (`~/.ultranix-mcp/captures/` preferred, `/tmp` fallback), opened
    `O_NOFOLLOW` at mode `0600`, and unlinked after use (including error
    paths).
-7. `~/.ultranix-mcp/` is created `0700`; key material is never persisted by
+6. `~/.ultranix-mcp/` is created `0700`; key material is never persisted by
    the server.
-8. Destructive-class tools (`system_command`, `clear_action_history`,
+7. Destructive-class tools (`system_command`, `clear_action_history`,
    `replay_action`, `window_control{action:"close"}`, `clipboard_set`,
    `clipboard_clear`) never execute on a
    first call - they return `-32015 ConsentRequired` until a valid,
-   unexpired, single-use `consent_token` bound to `{key_id/session, tool,
+   unexpired, single-use `consent_token` bound to `{session, tool,
    args_hash}` is presented, unless `--allow-destructive` was set at
    startup (in which case startup logged the bypass). Replaying a
    destructive-class record re-challenges through the full gate; consent
    is never inherited across calls.
-9. `plugin_run` never escapes the security pipeline: manifests are
+8. `plugin_run` never escapes the security pipeline: manifests are
    declarative JSON (no code execution), `plugin_*` steps are rejected at
    validation, and every step re-enters dispatch - a destructive step
    challenges for its own `consent_token` independently of any consent

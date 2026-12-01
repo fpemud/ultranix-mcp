@@ -17,7 +17,7 @@ inspection.
 ultranix-mcp is **Wayland-native by design**: compositor protocols first,
 XDG Desktop Portals last - behind the same
 governance-and-trust surface as its siblings (ultramac on macOS, ultrawin on
-Windows): audit logging, rate limiting, input sanitization, and
+Windows): audit logging, input sanitization, and
 AES-256-GCM-encrypted action history. It is the first Linux desktop MCP to
 combine a cross-compositor fallback ladder, a full governance surface, and a
 tri-OS sibling contract - organisations can let agents control a Linux
@@ -87,9 +87,9 @@ desktop without giving up control themselves.
   `screenshot`'s image shape - `since`/`wait_ms` turn it into a
   long-poll (park up to 30 s for a frame newer than the watermark)
   instead of busy-polling.
-- **Enterprise Security**- `uxcp_*` API-key auth on HTTP, 10 req/s token
-  bucket, input sanitization, command/path whitelists, AES-256-GCM-encrypted
-  action history, and JSONL audit logging. See [SECURITY.md](SECURITY.md).
+- **Enterprise Security**- input sanitization, command/path whitelists,
+  AES-256-GCM-encrypted action history, and JSONL audit logging. See
+  [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -97,8 +97,7 @@ desktop without giving up control themselves.
 
 ultranix-mcp is a single Rust 2024 binary on the `tokio` runtime, built on
 [`rmcp`](https://github.com/modelcontextprotocol/rust-sdk) - the official
-Model Context Protocol Rust SDK - with native **stdio**and **streamable-HTTP**
-(`:3010`) transports.
+Model Context Protocol Rust SDK - with a native **stdio** transport.
 
 The desktop-automation layer is organised as **provider traits behind
 dependency injection**(the pattern proven in ultrawin's `src/traits.rs`):
@@ -153,12 +152,9 @@ graph TB
 
     subgraph "Transport Layer"
         STDIO[STDIO<br/>never requires auth]
-        HTTP[Streamable HTTP :3010<br/>uxcp_* API key]
     end
 
     subgraph "Security Layer"
-        AUTH[API Key Auth]
-        RATE[Rate Limiter<br/>10 req/s token bucket]
         SAN[Input Sanitization<br/>command + path whitelists]
     end
 
@@ -193,9 +189,7 @@ graph TB
 
     AI --> MCP
     MCP --> STDIO
-    MCP --> HTTP
-    STDIO --> SERVER
-    HTTP --> AUTH --> RATE --> SAN --> SERVER
+    STDIO --> SAN --> SERVER
     SERVER --> TOOLS
     TOOLS --> CAP
     TOOLS --> INP
@@ -221,8 +215,7 @@ supports `--category=` filtering so you expose only the tools you need:
 
 ```bash
 # Serve only mouse + keyboard tools
-# (`--stdio` is an alias for `--transport stdio`)
-ultranix-mcp --transport stdio --category=mouse,keyboard
+ultranix-mcp --category=mouse,keyboard
 ```
 
 Categories: `mouse`, `keyboard`, `vision` (capture/OCR/UI-tree/recording),
@@ -242,10 +235,8 @@ Default: all.
 | **Accessibility tree**| AT-SPI2 | AT-SPI via `busctl` (incl. `click_ui`) | macOS AX | - | partial |
 | **OCR + vision / icon finding**(local ONNX) | | partial | partial | - | - |
 | **Audit logging (JSONL)**| | - | - | - | - |
-| **Rate limiting**| | - | - | - | - |
 | **Input sanitization / path whitelist**| | - | - | - | - |
 | **AES-256-GCM-encrypted action history**| | - | - | - | - |
-| **API-key auth**| | - | - | - | - |
 | **Single static binary**| | - (Python/`uvx`) | - | - | - |
 | **Open source**| (ISC) | | | varies | varies | **The takeaway:**ultranix-mcp is the first Linux desktop MCP combining a
 *cross-compositor fallback ladder, a full governance surface, and a tri-OS
@@ -308,15 +299,11 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 3.  **Start the server:**
 
     ```bash
-    # Stdio transport (recommended for local MCP clients)
-    # (`--stdio` is accepted as an alias for `--transport stdio`)
-    ./target/release/ultranix-mcp --transport stdio
-
-    # Streamable HTTP transport on :3010 (requires ULTRANIX_MCP_API_KEY)
-    ./target/release/ultranix-mcp --transport http --bind 127.0.0.1:3010
+    # Stdio transport - the MCP client spawns the binary
+    ./target/release/ultranix-mcp
 
     # Filter to a subset of tool categories (reduce context overhead)
-    ./target/release/ultranix-mcp --transport stdio --category=mouse,keyboard
+    ./target/release/ultranix-mcp --category=mouse,keyboard
     ```
 
 4.  **Run tests**(mock providers - no Wayland session required):
@@ -362,13 +349,11 @@ Desktop / Cursor (`claude_desktop_config.json` / `mcp.json`):
   "mcpServers": {
     "ultranix": {
       "command": "ultranix-mcp",
-      "args": ["--transport=stdio"]
+      "args": []
     }
   }
 }
 ```
-
-(`--stdio` is accepted as a shorthand alias for `--transport stdio`.)
 
 Token-efficient variant - expose only the mouse, keyboard, and vision
 categories:
@@ -378,7 +363,7 @@ categories:
   "mcpServers": {
     "ultranix": {
       "command": "ultranix-mcp",
-      "args": ["--transport=stdio", "--category=mouse,keyboard,vision"]
+      "args": ["--category=mouse,keyboard,vision"]
     }
   }
 }
@@ -388,25 +373,15 @@ categories:
 
 ## Configuration
 
-ultranix-mcp works out of the box over stdio (which never requires
-authentication). For the HTTP transport and production environments, the
-following variables are supported:
+ultranix-mcp is a stdio-only server (no listener, no client authentication -
+the client spawns the process and owns its pipes). The following variables are
+supported:
 
-| Variable | Purpose | Default | Required (Prod) |
+| Variable | Purpose | Default | Required |
 | :--- | :--- | :--- | :--- |
-| `ULTRANIX_MCP_API_KEY` | API key for HTTP client authentication (`uxcp_*`; `X-API-Key` header canonical, `Authorization: Bearer` accepted). **Fail-closed:**when unset, the HTTP transport rejects authenticated requests - no dev key is generated. | _Unset - HTTP fails closed_ | Yes (HTTP) |
-| `ULTRANIX_MCP_API_KEY_FILE` | Path to a file holding the API key (preferred over the inline env var - keeps secrets out of the process environment). | _None_ | No |
-| `ULTRANIX_MCP_API_KEY_EXPIRES` | Optional key-expiry metadata: a comma-separated RFC 3339 list aligned positionally with `ULTRANIX_MCP_API_KEY` (key files take a per-line `expires=` suffix). Expired keys stay loaded but fail auth with a distinct `auth.expired_key` audit event. | _None - keys do not expire_ | No |
-| `ULTRANIX_MCP_HISTORY_SECRET` | Secret key for AES-256-GCM encryption of `history.json`. | _Generated per install under `~/.ultranix-mcp/` (mode `0700`); a dev fallback warns loudly_ | No |
-| `ULTRANIX_MCP_DISABLE_AUTH` | Escape hatch: disable HTTP auth (dev only; stdio is always unauthenticated). | `false` | No |
+| `ULTRANIX_MCP_HISTORY_SECRET` | Secret key for AES-256-GCM encryption of `history.json`. | _Generated per install under `~/.ultranix-mcp/` (mode `0700`)_ | No |
+| `ULTRANIX_MCP_AUDIT_SECRET` | Optional HMAC-SHA256 signing secret for audit records. | _Unset_ | No |
 | `ULTRANIX_MCP_LOG_LEVEL` | `tracing` verbosity (`error`, `warn`, `info`, `debug`, `trace`). | `info` | No |
-| `ULTRANIX_MCP_BIND` | Bind address for the streamable-HTTP server (equivalent to the `--bind` flag). | `127.0.0.1:3010` | No |
-| **Key-dir fallback.**When neither `ULTRANIX_MCP_API_KEY` nor
-`ULTRANIX_MCP_API_KEY_FILE` is set, the server scans
-`~/.ultranix-mcp/api-keys/*.json` - one key-record file per key (JSON
-record or line format, mode `0600` enforced per file) - see
-[docs/API_KEY_MANAGEMENT.md](docs/API_KEY_MANAGEMENT.md) §3
-for the full source-precedence rules.
 
 **Data directory.**Runtime state lives under `~/.ultranix-mcp/`:
 
@@ -433,7 +408,7 @@ capabilities. ultranix-mcp selects the least-privileged backend that works:
 > whitelist (`grim`, `slurp`, `hyprctl` without `dispatch
 > exec`/`exec-once`), a path
 > whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`), strict input
-> validation, rate limiting, fail-closed API-key auth on HTTP, a consent
+> validation, a consent
 > gate on destructive tools (`-32015 ConsentRequired` -> retry with
 > `consent_token`; `--allow-destructive` bypass), and encrypted action
 > history. Read the full [SECURITY.md](SECURITY.md) and threat model.

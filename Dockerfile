@@ -95,7 +95,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root service user. A real HOME is required: StateDir::bootstrap()
-# creates ~/.ultranix-mcp (history, audit, api-keys) at startup.
+# creates ~/.ultranix-mcp (history, audit, captures) at startup.
 RUN useradd --system --create-home --uid 10001 --shell /usr/sbin/nologin ultranix
 
 COPY --from=builder /src/target/release/ultranix-mcp /usr/local/bin/ultranix-mcp
@@ -110,9 +110,8 @@ LABEL org.opencontainers.image.title="ultranix-mcp" \
       org.opencontainers.image.licenses="ISC" \
       io.modelcontextprotocol.server.name="io.github.jxoesneon/ultranix-mcp"
 
-# Default: print help (smoke-test friendly). Real deployments pass e.g.
-#   --transport http --bind 127.0.0.1:3010
-# or use stdio by passing `--transport stdio` (the default) to an MCP client.
+# Default: print help (smoke-test friendly). MCP clients spawn the binary
+# with `-i` (stdio); optional flags such as `--category=...` can be appended.
 ENTRYPOINT ["/usr/local/bin/ultranix-mcp"]
 CMD ["--help"]
 
@@ -122,24 +121,20 @@ CMD ["--help"]
 # Desktop automation cannot work in an isolated container. The container
 # must share the desktop session's sockets, which is --privileged-adjacent:
 #
-#   docker run --rm \
-#     --network host \                                   # HTTP :3010
+#   docker run -i --rm \
 #     -e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
 #     -e XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
 #     -v "$XDG_RUNTIME_DIR:$XDG_RUNTIME_DIR" \           # wayland-N, hypr/, sway-ipc, bus
 #     -e HYPRLAND_INSTANCE_SIGNATURE="$HYPRLAND_INSTANCE_SIGNATURE" \
 #     -e DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus" \
 #     -v "$HOME/.ultranix-mcp:/home/ultranix/.ultranix-mcp" \  # persistent state
-#     ghcr.io/jxoesneon/ultranix-mcp:latest \
-#       --transport http --bind 127.0.0.1:3010
+#     ghcr.io/jxoesneon/ultranix-mcp:latest
 #
 # Notes:
-#   * The HTTP transport has NO TLS - keep it on loopback (--network host
-#     + --bind 127.0.0.1) and set ULTRANIX_MCP_API_KEY. See
-#     docs/HEADLESS_AUTH.md.
-#   * stdio transport (default) is the simplest: `docker run -i` with the
-#     same socket mounts, driven by an MCP client over the container's
-#     stdin/stdout.
+#   * stdio is the only transport: the MCP client owns the container's
+#     stdin/stdout. No ports, keys, or TLS.
+#   * A container cannot reach a Wayland compositor without those socket
+#     mounts; on a host without a seat use a headless-nested compositor.
 #   * For a fully disposable session, pair with a headless wlroots
 #     compositor (WLR_BACKENDS=headless sway/Hyprland) - see
 #     docs/HEADLESS.md.

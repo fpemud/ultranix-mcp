@@ -117,8 +117,7 @@ struct StreamParams {
     /// `start` only: emit an `ultranix/stream_frame` notification to the
     /// starting session on every written frame (metadata only - pixels
     /// still come from `latest`). Requires the client's transport to
-    /// deliver server notifications (stdio does; streamable HTTP needs
-    /// the client's standalone SSE stream open).
+    /// deliver server notifications (supported over stdio).
     #[serde(default)]
     notify: bool,
     /// `start` only: scope the stream to a single toplevel window by

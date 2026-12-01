@@ -19,10 +19,9 @@ third-party SDKs phoning home - unless you turn one on.
 
 ## Local-First Guarantees
 
-1. **No default egress.**The server opens no outbound connections during
-   normal operation. The only listening socket it creates is the HTTP
-   transport (`127.0.0.1:3010`, only when `--transport http` is used) - you
-   control it.
+1. **No default egress.**The server opens no outbound connections and
+   creates no listening socket during normal operation. It communicates
+   only over stdio with the MCP client that spawned it.
 2. **No hidden persistence.**Every artifact the server writes lives under
    `~/.ultranix-mcp/`. There is no state anywhere else except temporary
    screenshot files under `/tmp` (created via `mktemp`, mode `0600`, deleted
@@ -47,7 +46,6 @@ third-party SDKs phoning home - unless you turn one on.
 | **`screen_record` output**(v1.2.0) | PNG frames + `manifest.json` per recording call | `~/.ultranix-mcp/captures/rec-<ulid>/` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; ≤600 frames / ≤512 MiB per run | **Retained on disk**- delete `captures/` to erase |
 | **Clipboard contents**(v1.2.0) | Whatever `clipboard_get` reads; payload given to `clipboard_set` | In-memory (returned to client) / helper stdin | Text-only, ≤1 MiB; never written to disk by the server | Lifetime of the request |
 | **Plugin manifests**(v1.2.0) | Declarative tool-macro JSON you (or your agent) install | `~/.ultranix-mcp/plugins/*.json` | State dir `0700`; read-only scan per call | Until deleted |
-| **API keys**| `uxcp_*` keys | Env `ULTRANIX_MCP_API_KEY` | SHA-256 hash in memory; plaintext only in your env/config | Until rotation |
 | **ONNX models**| Local vision/inference models | `~/.ultranix-mcp/models/` | SHA-256-verified at download | Until deleted |
 ### Notes on the sensitive items
 

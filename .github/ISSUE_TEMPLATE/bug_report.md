@@ -30,7 +30,7 @@ assignees: ""
 - Compositor / session: <!-- e.g. Hyprland on Wayland, X11, headless -->
 - ultranix-mcp version: <!-- output of `ultranix-mcp --version` -->
 - Rust toolchain: <!-- output of `rustc --version` -->
-- Transport: <!-- stdio / HTTP :3010 -->
+- Transport: <!-- stdio (only transport) -->
 
 ## Logs / screenshots
 

@@ -32,7 +32,7 @@ Requirements:
 - Backend choice must be **capability-based**, not just env-name-based: a
   wlroots session missing `wlr-screencopy` globals must fall through to portal,
   not crash.
-- Degradation must be **visible and structured**: `/readyz` reports which
+- Degradation must be **visible and structured**: startup logs report which
   providers are `Some`, and tools on `None` providers return a typed
   capability-unavailable MCP error.
 
@@ -61,8 +61,8 @@ Requirements:
 
 - **Maximum reach:**one binary serves Hyprland fast paths and generic Wayland
   via the portal fallback.
-- **Honest failure modes:**`None` surfaces as a structured MCP error plus a
-  `/readyz` signal, so agents and operators can see exactly which capabilities a
+- **Honest failure modes:** `None` surfaces as a structured MCP error plus a
+  startup log line, so agents and operators can see exactly which capabilities a
   session offers - no half-working tools.
 - **Testability:**each chain element is a small `try_new() -> Result<Self>`;
   unit tests inject mocks directly, and integration tests exercise real chains
@@ -86,6 +86,6 @@ Requirements:
 
 - Emit a startup `tracing` table listing each provider's resolved backend (or
   `None`) - the single most useful support artifact.
-- `/readyz` payload: `{ready: true, providers: {capture: true, input: true,
-  window: false, ...}}` (booleans per provider, as shipped)
-  consumed by the systemd unit's readiness story and CI smoke tests.
+- Provider resolution is reported in the startup log table and in the
+  `capabilities.ultranix.providers` field of `tools/list`, so agents and CI
+  can see which backends are live without a health endpoint.

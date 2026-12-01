@@ -32,7 +32,7 @@ capture, AT-SPI2 UI
 tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools, plugin
 tool-macros,
 browser DOM) via the Model Context Protocol. Rust + tokio + rmcp.
-SOC2-ready posture: audit logging, rate limiting, input sanitization, and
+SOC2-ready posture: audit logging, consent gate, input sanitization, and
 AES-256-GCM-encrypted action history.
 ```
 
@@ -59,26 +59,16 @@ paru -S ultranix-mcp-bin        # or: ultranix-mcp / ultranix-mcp-git
 git clone https://github.com/jxoesneon/ultranix-mcp
 cd ultranix-mcp && cargo build --release
 
-# Run - stdio (default, for MCP client embedding)
-ultranix-mcp --transport stdio
-
-# Run - streamable HTTP on :3010
-ULTRANIX_MCP_API_KEY="uxcp_<64-hex>" ultranix-mcp --transport http --bind 127.0.0.1:3010
+# Run - stdio (MCP client spawns the process)
+ultranix-mcp
 ```
 
 ## Environment variables (referenced by every listing)
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `ULTRANIX_MCP_API_KEY` | API key(s) for HTTP auth (`uxcp_<64-hex>`, comma-separated for rotation) | none - **fail-closed**: the server refuses to bind `:3010` without a configured key; the stdio transport is unaffected |
-| `ULTRANIX_MCP_API_KEY_FILE` | Path to a key file (one `uxcp_*` key per line, mode `0600` enforced) - preferred over the env var under systemd | none |
-| `ULTRANIX_MCP_API_KEY_EXPIRES` | Optional key expiry - comma-separated RFC 3339 timestamps aligned with `ULTRANIX_MCP_API_KEY` (`expires=` suffix per line in key files) | none |
-| `ULTRANIX_MCP_DISABLE_AUTH` | Disable auth entirely (development only) | `false` |
-| `ULTRANIX_MCP_HISTORY_SECRET` | AES-256-GCM secret for `~/.ultranix-mcp/history.json` | per-install generated at first run; a dev fallback warns loudly |
+| `ULTRANIX_MCP_HISTORY_SECRET` | AES-256-GCM secret for `~/.ultranix-mcp/history.json` | per-install generated at first run |
 | `ULTRANIX_MCP_AUDIT_SECRET` | Optional HMAC-SHA256 signing of every `audit.jsonl` line (v1.3.0) - enable on a fresh/rotated log; pre-secret unsigned lines fail verification | unset |
-| `ULTRANIX_MCP_BIND` | HTTP bind address (or `--bind` flag) | `127.0.0.1:3010` | Key-source precedence: `ULTRANIX_MCP_API_KEY` -> `ULTRANIX_MCP_API_KEY_FILE`
--> `~/.ultranix-mcp/api-keys/*.json` (convention fallback: a directory of
-key-record files, JSON or line format, mode `0600` enforced per file).
 
 ## Runtime requirements (must appear in listings)
 
@@ -128,9 +118,6 @@ key-record files, JSON or line format, mode `0600` enforced per file).
       "transport": { "type": "stdio" },
       "runtimeHint": "docker",
       "environmentVariables": [
-        { "name": "ULTRANIX_MCP_API_KEY", "description": "API key(s) (uxcp_*) for HTTP transport auth - required for --transport http (fail-closed), unused on stdio", "isRequired": false, "isSecret": true },
-        { "name": "ULTRANIX_MCP_API_KEY_FILE", "description": "Path to a 0600 file holding uxcp_* keys, one per line", "isRequired": false, "isSecret": false },
-        { "name": "ULTRANIX_MCP_API_KEY_EXPIRES", "description": "Optional RFC 3339 expiry for the env-sourced key (self-revoking)", "isRequired": false, "isSecret": false },
         { "name": "ULTRANIX_MCP_HISTORY_SECRET", "description": "AES-256-GCM secret for encrypted action history (per-install generated if unset)", "isRequired": false, "isSecret": true },
         { "name": "ULTRANIX_MCP_AUDIT_SECRET", "description": "Optional HMAC-SHA256 signing secret for audit.jsonl lines (tamper evidence for SIEM ingestion)", "isRequired": false, "isSecret": true }
       ]
@@ -150,12 +137,10 @@ Notes for the submission PR:
   mode**(`docs/ARCHITECTURE.md` Deployment Architecture, PACKAGING.md §1):
   it requires bind-mounting `$XDG_RUNTIME_DIR` and the session bus, and
   yields portal/`None` providers. The **native install is
-  primary**(crates.io/AUR + `systemd --user`); the image exists for
-  headless tooling and CI smoke tests only - do not present it as a
-  production topology in any listing.
-- `transport.type` is `stdio`; the streamable-HTTP listener on `:3010` is
-  operator-invoked (`--transport http`) and documented, not advertised as a
-  remote.
+  primary** (crates.io/AUR); the image exists for headless tooling and CI
+  smoke tests only - do not present it as a production topology in any
+  listing.
+- `transport.type` is `stdio`; there is no remote endpoint or listener.
 - Version in `server.json` MUST equal the git tag. `server.json` is
   validated with `mcp-publisher validate` before registry submission (there
   is no automated CI gate - re-check `version`, `identifier`, and
@@ -182,7 +167,7 @@ Notes for the submission PR:
 Append under **Desktop Automation**:
 
 ```markdown
-- [jxoesneon/ultranix-mcp](https://github.com/jxoesneon/ultranix-mcp)    - Secure Linux desktop automation for AI agents: mouse/keyboard injection, screenshots + bounded/live capture, OCR + OWL-ViT visual search, AT-SPI2 UI tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools, plugin macros, and browser DOM queries. Rust + rmcp; stdio and streamable-HTTP transports.
+- [jxoesneon/ultranix-mcp](https://github.com/jxoesneon/ultranix-mcp)    - Secure Linux desktop automation for AI agents: mouse/keyboard injection, screenshots + bounded/live capture, OCR + OWL-ViT visual search, AT-SPI2 UI tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools, plugin macros, and browser DOM queries. Rust + rmcp; stdio transport.
 ```
 
 Emoji legend compliance:  Rust,  Linux,  local/self-hosted. Entry is
@@ -198,7 +183,7 @@ alphabetised and one line, per the list's contributing rules.
 - **GitHub:**`https://github.com/jxoesneon/ultranix-mcp`
 - **Language:**Rust
 - **Runtime:**native binary (cargo / AUR)
-- **Transports:**stdio, HTTP (streamable)
+- **Transports:**stdio
 - **License:**ISC
 - **Topics:**`mcp-server`, `linux`, `wayland`, `hyprland`, `automation`,
   `accessibility`, `computer-use`
@@ -213,9 +198,9 @@ alphabetised and one line, per the list's contributing rules.
 - **Description:**Desktop automation + visual intelligence for Linux via
   MCP. Native mouse/keyboard/screen control on Wayland/Hyprland, OCR and
   open-vocabulary icon finding (ONNX), AT-SPI2 UI-tree access.
-  Security-first: audit logging, rate limiting, input
-  sanitization, AES-256-GCM-encrypted action history, API-key auth. Single
-  Rust binary; stdio and HTTP transports; crates.io and AUR packages.
+  Security-first: audit logging, input
+  sanitization, AES-256-GCM-encrypted action history. Single
+  Rust binary; stdio transport; crates.io and AUR packages.
 - **Tags:**`linux`, `wayland`, `automation`, `ocr`, `vision`, `computer-use`
 
 ---
@@ -225,12 +210,9 @@ alphabetised and one line, per the list's contributing rules.
 - **Name:**ultranix-mcp
 - **Category:**Desktop / OS Automation
 - **Description:**Enterprise-grade Linux desktop automation for AI agents.
-- **Install:**`cargo install ultranix-mcp && ultranix-mcp --transport stdio`
-  (`--stdio` is an accepted alias)
-- **Env vars:**`ULTRANIX_MCP_API_KEY`, `ULTRANIX_MCP_API_KEY_FILE`,
-  `ULTRANIX_MCP_API_KEY_EXPIRES`, `ULTRANIX_MCP_DISABLE_AUTH`,
-  `ULTRANIX_MCP_HISTORY_SECRET`, `ULTRANIX_MCP_AUDIT_SECRET` (opt-in),
-  `ULTRANIX_MCP_BIND` (default `127.0.0.1:3010`)
+- **Install:**`cargo install ultranix-mcp` (the client spawns the binary over stdio)
+- **Env vars:**`ULTRANIX_MCP_HISTORY_SECRET`,
+  `ULTRANIX_MCP_AUDIT_SECRET` (opt-in)
 - **Repo:**`https://github.com/jxoesneon/ultranix-mcp`
 
 ---
@@ -257,6 +239,5 @@ alphabetised and one line, per the list's contributing rules.
 - [x] `assets/icon.png` (512×512) present + advertised via `server.json`
   `icons` (lands on the registry at the next version publish - the registry
   rejects re-publishing an existing version)
-- [x] Health endpoint (`GET /health`) verified on `:3010`
 - [x] Official MCP registry: `io.github.jxoesneon/ultranix-mcp` v1.4.0
   published 2026-09-16 (`status: active`). AUR pending the pause above.

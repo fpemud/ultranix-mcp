@@ -12,7 +12,7 @@
 //!
 //! * [`stdio_mock_transport_smoke`] - hermetic, runs in default `cargo
 //!   test`. Drives the same wire protocol over a spawned
-//!   `ultranix-mcp --mock --transport stdio`, so the JSON-RPC contract the
+//!   `ultranix-mcp --mock`, so the JSON-RPC contract the
 //!   live rig asserts is exercised on every CI run (Tier-1 §1.2 "stdio
 //!   transport" row).
 //! * [`nested_compositor_live`] - `#[ignore]`d and inert unless
@@ -218,7 +218,7 @@ fn stdio_mock_transport_smoke() {
     );
     let mut client = StdioClient::spawn(
         Command::new(&bin)
-            .args(["--transport", "stdio", "--mock"])
+            .args(["--mock"])
             .env("ULTRANIX_MCP_LOG_LEVEL", "warn"),
     )
     .expect("spawn ultranix-mcp --mock");

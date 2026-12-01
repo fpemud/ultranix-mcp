@@ -13,20 +13,10 @@ manifest `tool` sections that register first-class entries in `tools/list`
 (see [Plugin Manifests](#plugin-manifests)).
 
 - **Server**: `ultranix-mcp` (Rust 2024, tokio, `rmcp` SDK)
-- **Transports**: stdio and streamable HTTP on `:3010` (canonical JSON-RPC
-  endpoint `http://127.0.0.1:3010/mcp`)
+- **Transport**: stdio only - the MCP client spawns the process and owns its
+  stdin/stdout. There is no listener or client credential.
 - **Naming**: all tools are `snake_case`; category prefixes (`mouse_*`,
   `key_*`, `screen_*`, `get_*`) are part of the stable public contract
-- **Auth (HTTP only)**: `X-API-Key: uxcp_<64-hex>` is the canonical header,
-  supplied via `ULTRANIX_MCP_API_KEY` (`Authorization: Bearer uxcp_<64-hex>`
-  is accepted as an equivalent header). Auth is **fail-closed**: when no key
-  is configured the server refuses to bind `:3010` rather than listen
-  unauthenticated, and no development key is ever generated.
-  `ULTRANIX_MCP_DISABLE_AUTH=true` is an explicit operator opt-out for local
-  development. The stdio transport is trusted-local and performs no key check.
-- **Rate limit**: 10 requests/second token bucket per caller identity on
-  the HTTP transport - the API key, or the remote address when auth is
-  disabled (`ULTRANIX_MCP_DISABLE_AUTH`). See [Rate Limiting](#rate-limiting).
 - **Consent gate**: destructive tools return `-32015 ConsentRequired` with a
   short-lived challenge token on first call; retry with `consent_token`.
   See [Destructive-Action Consent](#destructive-action-consent).
@@ -49,7 +39,6 @@ manifest `tool` sections that register first-class entries in `tools/list`
   - [Spatial Focus](#spatial-focus)
   - [Focus Safety](#focus-safety)
   - [Capture Output Writes](#capture-output-writes)
-  - [Rate Limiting](#rate-limiting)
   - [Destructive-Action Consent](#destructive-action-consent)
   - [Error Model](#error-model)
 - [Mouse Tools](#mouse-tools)
@@ -167,9 +156,7 @@ Two failure modes are distinguished:
 
 1. **Protocol / validation failures**- malformed params, unknown tool,
    and security rejections are returned as JSON-RPC **error
-   objects**(no `result`). On the HTTP transport, auth and rate-limit
-   rejections surface earlier still - as HTTP `401`/`429` status codes
-   before the JSON-RPC layer is reached. See [Error Model](#error-model).
+   objects** (no `result`). See [Error Model](#error-model).
 2. **Execution failures**- the call was valid but the backend could not
    complete the action (e.g. capture failed mid-flight) - are returned as a
    normal `result` with `"isError": true` and a single `text` content item
@@ -255,18 +242,7 @@ Files are unlinked after the tool returns, including on error paths;
 systemd `PrivateTmp=yes` is recommended on top (see
 [THREAT_MODEL.md §4.6](THREAT_MODEL.md)).
 
-### Rate Limiting
 
-- Token bucket: **10 requests/second**per caller identity on the HTTP
-  transport - the API key (`key_id`), or the remote address when auth is
-  disabled.
-  The stdio transport is not rate-limited - it inherits the spawning
-  client's trust boundary and its calls go straight to input sanitization
-  (see the pipeline diagram in
-  [ARCHITECTURE.md §2](ARCHITECTURE.md#2-security-layer)).
-- Exceeding the bucket returns JSON-RPC error `-32005`
-  (`RateLimitExceeded`), surfaced as **HTTP 429**with a `Retry-After: 1`
-  header before the JSON-RPC layer is reached.
 - `sleep`, `wait_for_ui_element` count against the bucket like
   any other call; long-running waits are not exempt.
 - Administrative calls (`clear_action_history`, `replay_action`) are
@@ -322,10 +298,9 @@ carries a short-lived `consent_token` challenge:
 
 Token semantics:
 
-- Tokens are **single-use**and bound to
-  `{key_id (or stdio session id), tool, args_hash}` - the caller identity
-  (`key_id` on HTTP; on stdio, a CSPRNG session id generated at server
-  start), the tool name, and a hash of the exact arguments. `args_hash`
+- Tokens are **single-use** and bound to
+  `{session id, tool, args_hash}` - a CSPRNG session id generated at server
+  start, the tool name, and a hash of the exact arguments. `args_hash`
   is SHA-256 over the canonical JSON serialization of the call arguments
   (sorted keys, UTF-8, insignificant whitespace removed, `consent_token`
   itself excluded). For calls whose target is resolved at execution
@@ -366,11 +341,9 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 | `-32601` | `MethodNotFound` | Unknown method or tool name | typo'd tool; tool hidden by `--category` filter |
 | `-32602` | `InvalidParams` | Schema validation failed | missing required param, wrong type, enum violation, out-of-range |
 | `-32603` | `InternalError` | Unclassified server fault | panic-free unexpected failure |
-| `-32001` | `Unauthorized` | Missing/invalid API key | no `X-API-Key`, bad `uxcp_*` key |
 | `-32002` | `Forbidden` | Authenticated but not permitted | reserved - category filtering surfaces as `-32601` + `kind:"CategoryDisabled"` |
 | `-32003` | `CommandNotWhitelisted` **or**`ArgConstraintViolation` | Whitelist violation - `data.kind` discriminates: `CommandNotWhitelisted` = binary outside the allowed command set; `ArgConstraintViolation` = allowed binary invoked with a denied subcommand/argument | `system_command` outside `{grim, slurp, hyprctl}`; `hyprctl dispatch exec ...`/`exec-once ...` |
 | `-32004` | `PathNotWhitelisted` | Path outside allowed roots | path arg resolving outside `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**` |
-| `-32005` | `RateLimitExceeded` | Token bucket empty | >10 req/s |
 | `-32006` | `SanitizationRejected` | Argument failed input sanitization | shell metacharacters, oversized strings (>64 KiB), control bytes |
 | `-32010` | `ProviderUnavailable` | Backend not reachable | AT-SPI bus absent, no screencopy support |
 | `-32011` | `CaptureFailed` | Frame capture/encode failed | reserved - backend failures surface as `isError:true` results, not JSON-RPC codes |
@@ -1418,8 +1391,8 @@ Shipped at v1.4.0. Works on any backend that can capture frames - same
 
 Behaviour contract:
 
-- **Single stream server-wide.**The registry is process-global - HTTP
-  and stdio callers share it. A second `start` while a task is alive is an
+- **Single stream server-wide.**The registry is process-global. A second
+  `start` while a task is alive is an
   `isError` result naming the active `stream_id`; a *dead* task
   (`stop_reason` `capture_error`/`io_error`) does not block a fresh
   `start` - its finished handle is displaced and its dir + manifest stay
@@ -1463,10 +1436,8 @@ Behaviour contract:
   that started the stream, carrying `{stream_id, seq, file, width,
   height}` - metadata only, pixels still come from `latest`
   (notifications are an optimisation: a client that ignores them loses
-  nothing, and there is no pixel push). Delivery needs a transport
-  that carries server->client notifications - stdio does; streamable
-  HTTP delivers them on the client's standalone SSE stream when one is
-  open.
+  nothing, and there is no pixel push). Delivery uses stdio
+  server->client notifications.
 - **Ticking.**Missed ticks delay rather than burst (a slow backend
   never triggers a catch-up storm), and `stop` is checked before every
   tick; session-mode `stop` lands within one 200 ms poll slice.
@@ -1911,7 +1882,7 @@ and `clipboard_get` summaries keep only the MIME type and payload length.
 
 Re-execute a recorded action by ULID `id` or by `index` from
 `get_action_history`. Exactly one selector is required. The replayed call runs
-through the full middleware stack (rate limit on HTTP, sanitization, audit)
+through the full middleware stack (sanitization, audit)
 and is itself appended to history. Replay is destructive - the tool is consent-gated
 per [Destructive-Action Consent](#destructive-action-consent): the first call
 without `consent_token` returns `-32015 ConsentRequired`. Consent tokens
@@ -2388,11 +2359,11 @@ bypass:
 
 | Phase | Scope | Tools landed |
 | --- | --- | --- |
-| 0 - Scaffold | Transports (stdio + streamable HTTP on `:3010`), mock providers, `tools/list` + `tools/call` dispatch | none (health/initialize only) |
+| 0 - Scaffold | stdio transport, mock providers, `tools/list` + `tools/call` dispatch | none (initialize only) |
 | 1 - Hyprland I/O + security scaffolding | wlr capture+input, hyprctl windowing, arg-constrained exec; input sanitization, path whitelist, audit skeleton, consent gate | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`, `system_command`; `window_control`, `get_windows`, `get_active_window` |
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
-| 4 - Enterprise | HTTP auth surface (`uxcp_*` enforcement on `:3010`, fail-closed bind), rate limiting, AES-256-GCM history, replay | `get_action_history`, `replay_action`, `clear_action_history` |
+| 4 - Enterprise | AES-256-GCM history, replay, fail-closed policy | `get_action_history`, `replay_action`, `clear_action_history` |
 | 5 - Portability | Non-Hyprland backends (KDE/GNOME via portal; portal RemoteDesktop->PipeWire capture - v1.1.0) | no new tools - widens where existing ones work |
 | 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; KDE/GNOME portal routing; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
 | 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; live rolling-window capture; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | `screen_stream`; plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |

@@ -251,9 +251,6 @@ assert_eq!(info.server_info.name, "ultranix-mcp");
 # Binary
 ultranix-mcp --version        # ultranix-mcp 1.4.0
 
-# HTTP transport
-curl -s http://127.0.0.1:3010/health | jq .version   # "1.4.0"
-
 # Package metadata
 cargo info ultranix-mcp | head -1
 ```
@@ -266,8 +263,8 @@ cargo info ultranix-mcp | head -1
 - Required parameters, parameter types, enums used as input
 - Response content shape (text vs image; JSON field names/types)
 - Error codes and `data.kind` values
-- `uxcp_*` key format, `ULTRANIX_MCP_*` env var names, `:3010` default port,
-  canonical health endpoints (`/health`, `/readyz`)
+- `ULTRANIX_MCP_HISTORY_SECRET` / `ULTRANIX_MCP_AUDIT_SECRET` env var names
+  and the `__meta.serverVersion` field on every tool-result
 - Destructive-tool consent-gate semantics (`-32015 ConsentRequired`
   challenge flow, `consent_token` parameter, `--allow-destructive` bypass)
 - Command arg-constraint semantics (allowed binaries and their sanctioned

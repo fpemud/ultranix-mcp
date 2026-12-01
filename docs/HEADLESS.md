@@ -2,8 +2,8 @@
 
 **Status**: describes shipped v1.4.0 behaviour, verified against
 `src/backend/detect.rs` (`SessionInfo::from_env`, `plan_backends`).
-**Companion doc**: [HEADLESS_AUTH.md](HEADLESS_AUTH.md) covers transport
-authentication (stdio/HTTP/`uxcp_*` keys, SSH tunnelling). This doc covers
+**Companion doc**: [HEADLESS_AUTH.md](HEADLESS_AUTH.md) covers local and
+remote stdio operation. This doc covers
 *what runs* when there is no physical display - and the useful middle
 ground of a **headless compositor**.
 
@@ -113,10 +113,10 @@ COMP_PID=$!
 SWAYSOCK="$(find "$RUNTIME" -name 'sway-ipc.*.sock' | head -n1)" \
     swaymsg create_output
 
-# Then point the server at it:
+# Then have the MCP client spawn the server with this environment:
 env XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY=wayland-1 \
     SWAYSOCK="$SWAYSOCK" \
-    ultranix-mcp --transport http --bind 127.0.0.1:3010
+    ultranix-mcp
 ```
 
 Detected as `SessionKind::Sway` (via `SWAYSOCK`): capture = wlr-screencopy,
@@ -166,64 +166,30 @@ the portal rungs simply fail their probes and drop out, which is fine.
 
 ---
 
-## 3. systemd unit - headless-host variant
+## 3. Headless hosts: what the client can spawn
 
-The packaged unit (`packaging/ultranix-mcp.service`, reproduced in
-HEADLESS_AUTH.md §4) is bound to `graphical-session.target` and gated on
-`WAYLAND_DISPLAY` - correct for co-session deployment, dead on a seatless
-host. For a headless host where you still want the core tools (history,
-plugins):
+There is no daemon unit - stdio clients own the server process. On a seatless
+host where you still want the core tools (history, plugins), configure the
+MCP client to spawn `/usr/bin/ultranix-mcp` directly. Expect every
+provider-backed call to return `-32010` - that's the design, not a bug.
 
-```ini
-# ~/.config/systemd/user/ultranix-mcp.service - HEADLESS HOST variant
-[Unit]
-Description=ultranix-mcp - MCP server (headless: core tools only)
-After=default.target
+To get real automation on a headless box, the client should spawn a wrapper
+that starts a headless compositor, waits for its socket, and then `exec`s
+`ultranix-mcp` with the session environment. See
+`scripts/nested-test.sh` for the launch/wait-for-socket/output-creation
+sequence. In outline:
 
-[Service]
-Type=simple
-EnvironmentFile=-%h/.config/ultranix-mcp/env   # ULTRANIX_MCP_API_KEY=uxcp_...
-ExecStart=/usr/bin/ultranix-mcp --transport http --bind 127.0.0.1:3010
-Restart=on-failure
-RestartSec=3
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.ultranix-mcp
-PrivateTmp=true
-
-[Install]
-WantedBy=default.target
+```bash
+#!/bin/sh
+XDG_RUNTIME_DIR="$1" WLR_BACKENDS=headless WLR_RENDERER=pixman \
+  WLR_LIBINPUT_NO_DEVICES=1 sway -c "$2" &
+COMP_PID=$!
+# wait for $XDG_RUNTIME_DIR/wayland-1 and create an output (see §2)
+export XDG_RUNTIME_DIR="$1" WAYLAND_DISPLAY=wayland-1
+exec ultranix-mcp
 ```
 
-Expect every provider-backed call to return `-32010` - that's the design,
-not a bug. To get real automation on a headless box, run the compositor
-as a service instead:
-
-```ini
-# ~/.config/systemd/user/ultranix-nested.service - headless sway + server
-[Unit]
-Description=ultranix-mcp with headless sway session
-After=default.target
-
-[Service]
-Type=simple
-EnvironmentFile=-%h/.config/ultranix-mcp/env
-ExecStartPre=/usr/bin/env -u WAYLAND_DISPLAY -u DISPLAY \
-    XDG_RUNTIME_DIR=%t WLR_BACKENDS=headless WLR_RENDERER=pixman \
-    WLR_LIBINPUT_NO_DEVICES=1 /usr/bin/sway -c %h/.config/ultranix-mcp/sway-minimal.conf
-# (in practice wrap compositor+server in one ExecStart script - see
-# scripts/nested-test.sh for the launch/wait-for-socket/output-creation
-# sequence; a oneshot+socket dance is fiddlier than a wrapper)
-ExecStart=/usr/bin/ultranix-mcp --transport http --bind 127.0.0.1:3010
-Environment=WAYLAND_DISPLAY=wayland-1
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-```
-
-In practice: put the compositor launch, socket wait, and
+Configure the MCP client's `command` to that wrapper.
 `swaymsg create_output` into a small wrapper script (clone the launch
 half of `scripts/nested-test.sh`) and `ExecStart=` that.
 
@@ -263,6 +229,6 @@ export `WAYLAND_DISPLAY` for the server.
 
 ---
 
-*See also: [HEADLESS_AUTH.md](HEADLESS_AUTH.md) (transport auth and SSH
-tunnelling), [TESTING_STRATEGY.md](TESTING_STRATEGY.md) §2.2 (Tier-2
+*See also: [HEADLESS_AUTH.md](HEADLESS_AUTH.md) (stdio and remote operation),
+[TESTING_STRATEGY.md](TESTING_STRATEGY.md) §2.2 (Tier-2
 session integration), `scripts/nested-test.sh` (the reference launcher).*
