@@ -1,6 +1,7 @@
 # ADR 0008: Action History v2 - Framed Append Format
 
-- **Status:**Accepted
+- **Status:**Superseded - the encrypted action history this ADR specifies
+  was **removed** in a later release; no `history.json` is written.
 - **Date:**v1.2.0 wave
 - **Deciders:**ultranix-mcp maintainers
 - **Related:**ADR 0004 (degradation), THREAT_MODEL (history confidentiality)

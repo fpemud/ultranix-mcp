@@ -103,7 +103,7 @@ use serde_json::{Map, Value};
 pub const PLUGINS_DIR_NAME: &str = "plugins";
 
 /// Hard cap on `steps` per manifest - keeps a single `plugin_run`
-/// bounded (each step is a full secured dispatch + audit record).
+/// bounded (each step is a full secured dispatch).
 pub const MAX_STEPS: usize = 32;
 
 /// Hard cap on declared `params` per manifest.
@@ -368,16 +368,6 @@ pub enum ManifestError {
         /// The rejected tool name.
         tool: String,
     },
-    /// `step.tool` re-enters the dispatch layer (`replay_action`) - under
-    /// `--allow-destructive` it could replay a recorded `plugin_run`,
-    /// recursing through the plugin executor.
-    #[error("step {index}: {tool:?} re-enters dispatch - plugins may not invoke it")]
-    DispatchReentry {
-        /// 0-based step index.
-        index: usize,
-        /// The rejected tool name.
-        tool: String,
-    },
     /// Malformed `${...}` placeholder in a step arg string.
     #[error("step {index}: {source}")]
     Template {
@@ -627,15 +617,6 @@ fn validate(raw: RawManifest) -> Result<PluginManifest, ManifestError> {
         // self-referential manifest is rejected either way.
         if step.tool.starts_with("plugin_") {
             return Err(ManifestError::SelfReference {
-                index,
-                tool: step.tool.clone(),
-            });
-        }
-        // `replay_action` also re-enters the secured dispatch layer and
-        // could chain back into plugin execution - block it for defense in
-        // depth even though it is a normal catalog tool.
-        if step.tool == "replay_action" {
-            return Err(ManifestError::DispatchReentry {
                 index,
                 tool: step.tool.clone(),
             });

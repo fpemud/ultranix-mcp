@@ -64,21 +64,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # CLIP BPE tokenizer for OWL-ViT text queries. `fancy-regex` is pure Rust
 # (avoids a C oniguruma build) and covers the CLIP pre-tokenizer split.
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
-# Phase 4 action history: AES-256-GCM per-frame encryption of the
-# UNXHIST2 framed append log at <state>/history.json
-# (src/security/history.rs, ADR 0008) - not a whole-file mode.
-aes-gcm = "0.10"
-# ULID record ids - 26-char Crockford Base32, lexically time-sortable.
-ulid = "1"
 blake3 = "1.8.7"
 dashmap = { version = "6.2.1", optional = true }
-# Runtime access-control policy: TOML config file for per-key scoping,
-# readonly mode, and per-tool allow/deny lists (ADR 0010).
-toml = { version = "0.8", default-features = false, features = ["parse"] }
-# Optional HMAC-SHA256 over audit.jsonl lines for SIEM tamper evidence.
-hmac = "0.12"
-# Standard config-dir lookup for the default policy file path.
-dirs = "6"
 
 [features]
 # Per-backend feature split (v1.2.0): every backend group is default-on so

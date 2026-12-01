@@ -57,21 +57,14 @@ display to automate, and each slot fails closed.
 Works (provider-independent - server core):
 
 - `sleep` - tokio timer
-- `get_action_history`, `clear_action_history` - the encrypted
-  `~/.ultranix-mcp/history.json` log
-- `replay_action` - replays a recorded call; replaying a provider-backed
-  call re-dispatches it and *then* hits `-32010` at the provider boundary
 - `plugin_list`, `plugin_reload`, `plugin_run` - plugin host is
   compositor-independent (what a plugin *does* is up to the plugin)
-- `system_command` - still dispatches through the pinned-binary whitelist;
-  the whitelisted helpers that need a display (`grim`, `slurp`,
-  `hyprctl`) fail inside the helper, not at dispatch
 
 Everything else - all `mouse_*`, `type_text`, `key_control`,
 `mouse_move_path`, `screenshot`, `screen_info`, `screen_highlight`,
 `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`,
 `find_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element`,
-`invoke_element`, `screen_record`, `screen_stream`, `window_control`,
+`invoke_element`, `window_control`,
 `get_windows`,
 `get_active_window`, `clipboard_*` - returns
 **`-32010 ProviderUnavailable`**with `data.provider` naming the empty
@@ -167,7 +160,7 @@ wlr protocols or `grim`; no session bus service beyond AT-SPI2 is needed.
 ## 3. Headless hosts: what the client can spawn
 
 There is no daemon unit - stdio clients own the server process. On a seatless
-host where you still want the core tools (history, plugins), configure the
+host where you still want the core tools (sleep, plugins), configure the
 MCP client to spawn `/usr/bin/ultranix-mcp` directly. Expect every
 provider-backed call to return `-32010` - that's the design, not a bug.
 

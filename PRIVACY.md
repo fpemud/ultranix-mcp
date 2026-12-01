@@ -1,8 +1,8 @@
 # Privacy Policy
 
-**Last updated**: 2026 - **Policy version**: 1.2.0
+**Last updated**: 2026 - **Policy version**: 1.3.0
 **Status**: Implemented - describes the data handling of shipped ultranix-mcp
-v1.2.0; features marked *post-v1* are not yet wired.
+v1.4.1.
 
 ## Overview
 
@@ -25,9 +25,7 @@ third-party SDKs phoning home - unless you turn one on.
 2. **No hidden persistence.**Every artifact the server writes lives under
    `~/.ultranix-mcp/`. There is no state anywhere else except temporary
    screenshot files under `/tmp` (created via `mktemp`, mode `0600`, deleted
-   after use) - and, when the state directory is unwritable, `screen_record`
-   output under a fresh `0700` `/tmp` dir (v1.2.0; `/tmp` fallback only,
-   still owner-only).
+   after use).
 3. **No covert channels.**Screenshot pixel data is returned to the MCP client
    that requested it and is otherwise never transmitted, logged, or persisted.
 
@@ -39,43 +37,29 @@ third-party SDKs phoning home - unless you turn one on.
 
 | Data | Contents | Location | At-rest protection | Retention |
 | ---- | -------- | -------- | ------------------ | --------- |
-| **Action history**| Tool name, timestamp, arguments, result status | `~/.ultranix-mcp/history.json` | **AES-256-GCM**encrypted (key from `ULTRANIX_MCP_HISTORY_SECRET` or per-install derived material) | Until manually deleted (configurable cap) |
-| **Audit log**| Every tool invocation (`key_id`, `args_hash` - never raw args - `prev_hash`-chained) + auth events (accepted *and* rejected) | `~/.ultranix-mcp/logs/audit.jsonl` | Plaintext JSONL, dir `0700`, file `0600` | 30 days (rotated) |
-| **Runtime/debug log**| Operational messages, errors | `~/.ultranix-mcp/logs/` | Plaintext, `0600` | 30 days (rotated) |
 | **Screenshots**| Raw frame data requested by capture tools | In-memory; `/tmp` only if a tool needs a file | `mktemp` + `0600` + explicit cleanup | Lifetime of the request |
-| **`screen_record` output**(v1.2.0) | PNG frames + `manifest.json` per recording call | `~/.ultranix-mcp/captures/rec-<ulid>/` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; ≤600 frames / ≤512 MiB per run | **Retained on disk**- delete `captures/` to erase |
+| **Capture scratch**| Single-shot frame dirs used by capture helpers (`grim`/`slurp`) | `~/.ultranix-mcp/captures/` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; frames opened `0600`/`O_NOFOLLOW` | **Scratch only** - unlinked after the call |
 | **Clipboard contents**(v1.2.0) | Whatever `clipboard_get` reads; payload given to `clipboard_set` | In-memory (returned to client) / helper stdin | Text-only, ≤1 MiB; never written to disk by the server | Lifetime of the request |
 | **Plugin manifests**(v1.2.0) | Declarative tool-macro JSON you (or your agent) install | `~/.ultranix-mcp/plugins/*.json` | State dir `0700`; read-only scan per call | Until deleted |
 | **ONNX models**| Local vision/inference models | `~/.ultranix-mcp/models/` | SHA-256-verified at download | Until deleted |
+
 ### Notes on the sensitive items
 
 - **Screenshots are the crown jewels.**Frame data is processed in memory and
   returned directly to the requesting client. A file under `/tmp` is only
-  created when an external whitelisted tool (e.g. `grim`) requires a
-  path argument - it is then created via `mktemp` with mode `0600` inside the
-  path whitelist and removed after the call completes.
-- **Action history is encrypted**, not just permissioned. AES-256-GCM protects
-  `history.json` against casual reading by other processes or backups. The key
-  comes from `ULTRANIX_MCP_HISTORY_SECRET` when set, otherwise per-install
-  derived material under `~/.ultranix-mcp/` - note that a key stored next to
-  the ciphertext only protects against off-host copies (backups, stolen
-  disks), not same-host readers. It is *not* a substitute for full-disk
-  encryption - see the honest caveats below.
-- **Typed text is the sharpest edge.**`type_text` arguments necessarily
-  contain whatever the agent was asked to type - which may include secrets the
-  *user* pasted into a prompt. These land in `history.json` (encrypted, needed
-  for `replay_action`); the audit log records only a keyed `args_hash` of the
-  arguments, never the raw text. Still, **do not type passwords through
-  automation**- history retains them until cleared or rotated out.
-- **`screen_record` is the one capture tool that persists.**Unlike
-  `screenshot`, whose frames live only in memory (or a `0600` temp file
-  deleted after the call), `screen_record` writes PNG frames plus a
-  `manifest.json` to a kept `rec-<ulid>` directory - bounded per run but
-  accumulating across runs. Erase via `rm -rf ~/.ultranix-mcp/captures/`.
+  created when an external pinned helper (e.g. `grim`) requires a
+  path argument - it is then created via `mktemp` with mode `0600` and
+  removed after the call completes.
+- **No capture tool persists frames.**`screenshot`/`color_at` frames live
+  only in memory (or a `0600` temp file deleted after the call).
+  `~/.ultranix-mcp/captures/` is a scratch directory for single-shot
+  capture frames, unlinked after use - nothing accumulates there.
+  (`screen_record` and `screen_stream` were removed; they were the only
+  capture tools that wrote kept output.)
 - **Clipboard reads surface ambient exposure.**`clipboard_get` returns
   whatever the session clipboard already holds - frequently copied secrets -
-  to the requesting client. The server adds an audit record, not new
-  exposure; treat clipboard contents as sensitive.
+  to the requesting client. The server does not persist clipboard contents;
+  treat them as sensitive.
 
 ---
 
@@ -92,8 +76,6 @@ third-party SDKs phoning home - unless you turn one on.
 
 ---
 
----
-
 ## Third-Party / Network Interactions
 
 | Interaction | When | Destination | Opt-out |
@@ -107,19 +89,21 @@ third-party SDKs phoning home - unless you turn one on.
 
 ### Access
 
+There is no server-side action history or audit log to export. The only
+persistent data the server writes is downloaded ONNX models and any
+plugin manifests you install - all under `~/.ultranix-mcp/`.
+
 ```bash
-# Action history (encrypted - use the built-in export or your configured key)
-cat ~/.ultranix-mcp/history.json          # ciphertext
-ls ~/.ultranix-mcp/logs/                  # audit.jsonl, runtime logs
+ls ~/.ultranix-mcp/captures/     # capture scratch dir (frames unlinked after use)
+ls ~/.ultranix-mcp/models/       # downloaded ONNX models
+ls ~/.ultranix-mcp/plugins/      # plugin tool-macro manifests (v1.2.0)
 ```
 
 ### Erasure
 
 ```bash
-rm ~/.ultranix-mcp/history.json     # encrypted action history
-rm -rf ~/.ultranix-mcp/logs/        # audit + runtime logs
 rm -rf ~/.ultranix-mcp/models/      # downloaded ONNX models
-rm -rf ~/.ultranix-mcp/captures/    # screen_record frame output (v1.2.0)
+rm -rf ~/.ultranix-mcp/captures/    # capture scratch dir (safe to clear)
 rm -rf ~/.ultranix-mcp/plugins/     # plugin tool-macro manifests (v1.2.0)
 ```
 
@@ -128,26 +112,19 @@ pre-install data state.
 
 ### Restriction of processing
 
-- Disable history persistence via configuration (keeps the audit log, which is
-  a security control).
-- The audit log can be redirected but should not be disabled on a shared
-  machine - it is your only record of what an agent did.
+The server keeps no action history and writes no audit log, so there is no
+server-side record of tool invocations to restrict or disable - the only
+history that exists is whatever your MCP client chooses to retain on its side.
 
 ### Portability
 
-Audit logs are JSONL - one JSON object per line, importable anywhere. Action
-history decrypts to JSON.
+Plugin manifests are JSON - plain text, importable anywhere. There is no
+encrypted server-side store to export.
 
 ---
 
 ## Honest Caveats
 
-- **AES-256-GCM protects history at rest, not in use.**While the server runs,
-  history plaintext exists in memory; anything able to read the process's
-  memory (the same user, root, a debugger) can read it.
-- **The audit log is plaintext.**It records `key_id`, `args_hash`, outcome,
-  and timing metadata - never raw arguments - and is permissioned `0600`; it
-  can still reveal usage patterns on a shared machine.
 - **Wayland gives screenshot data to any app the compositor authorizes.**Once
   wlr-screencopy captures pixels for an authorized client, they are as exposed
   as your compositor allows - which is a session-policy decision, not ours.

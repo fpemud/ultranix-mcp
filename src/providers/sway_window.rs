@@ -824,7 +824,7 @@ mod tests {
 
     /// Serializes the env-mutating `new()` tests - they all touch the
     /// same two vars and run on parallel test threads. Same convention
-    /// as `security::history`'s `ENV_LOCK` (poison-tolerant).
+    /// as the sibling gate tests (poison-tolerant).
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     /// Save/set/restore for the env-mutating `new()` tests - the same

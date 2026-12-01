@@ -18,9 +18,9 @@ classes of debt:
    optionally advertises `zwlr_foreign_toplevel_manager_v1` - one
    protocol that enumerates toplevels (title/app-id/state) and dispatches
    activate/close/minimize/maximize/fullscreen.
-2. **`screen_stream` forced busy-polling.** `latest` answered
-   immediately or errored; an agent waiting for change had to call in a
-   sleep loop.
+2. **`screen_stream` forced busy-polling (superseded).** `screen_stream`'s
+   `latest` answered immediately or errored; the tool - and the concern -
+   was later removed.
 
 ## Decision
 
@@ -65,17 +65,11 @@ construction. `wlr-toplevel-N` selectors route to the toplevel path;
 Without the protocol the provider degrades to the v1.4.0 posture:
 `isError` enumeration, focused-view-only dispatch.
 
-### `screen_stream` `latest` long-polls
+### `screen_stream` `latest` long-polls (superseded)
 
-`action:"latest"` gains `since` (a `frames_written` watermark - every
-reply reports its `seq` so clients can chain) and `wait_ms`
-(0..=30000, default 0). The call snapshots the registry under the lock,
-drops it, and re-polls at 50 ms intervals until a qualifying frame
-exists or the deadline expires. Timeout returns a text-only "no new
-frame" result - `isError` false, since a quiet stream is a normal
-outcome. `stop` or task death removes the registry entry, which wakes
-parked calls immediately with the "no stream" error instead of waiting
-out the deadline. No mutex is held across an await.
+`action:"latest"` gained `since`/`wait_ms` long-poll semantics at
+v1.4.0+ and was removed with `screen_stream`; no live-capture tool
+remains.
 
 ## Consequences
 
@@ -87,9 +81,8 @@ out the deadline. No mutex is held across an await.
   geometry authority.
 - Wayfire without the IPC socket, and Hyprland/sway with a broken IPC
   rung, still enumerate via the shared fallback.
-- `latest` replies are self-describing (`seq` in the text block), so
-  agents can long-poll a screen diff loop with one tool call per frame
-  instead of a poll loop.
+- The `screen_stream` `latest` long-poll is gone with the tool; there is
+  no frame-diff loop anymore.
 - The wlr-toplevel index is snapshot-order, not compositor-stable -
   the expected-title/class check makes drift a failure, not a wrong
   target. Long-lived references should use title/class substrings where

@@ -7,8 +7,7 @@ shipped the post-v1 items that had a real implementation path, the
 v1.2.0 breadth wave landed the rest, the v1.3.0 policy-and-governance
 wave added the runtime access-control surface, and the v1.4.0 reach wave
 closed the compositor-coverage gaps (Wayfire/river/GNOME window rungs),
-shipped live `screen_stream` capture, dynamic plugin tool registration,
-and the OCI/`-bin` distribution artifacts**(see
+shipped dynamic plugin tool registration, and the OCI/`-bin` distribution artifacts**(see
 [CHANGELOG.md](CHANGELOG.md), [v1.1.0 - Post-v1 Wave](#v110--post-v1-wave-shipped),
 [v1.2.0 - Breadth Wave](#v120--breadth-wave-shipped),
 [v1.3.0 - Policy & Governance Wave](#v130--policy--governance-wave-shipped), and
@@ -18,14 +17,23 @@ below). This is a living document - update it as direction shifts.
 Legend: `[x]` done - `[ ]` planned - phases are strictly ordered; a phase's
 exit criteria gate the next.
 
+> **Note (post-v1.4.1):** the enterprise governance surface described below -
+> the audit log, encrypted action history, consent gate, path whitelist,
+> `--allow-destructive`, and the `--policy` config file - was **removed** in
+> this release, together with the `system_command` and action-history tools.
+> The remaining runtime access-control surface is the CLI-driven
+> `--readonly`/`--allow-tools`/`--deny-tools` policy (ADR 0010) plus
+> `--category`. Roadmap entries below that reference the removed features are
+> historical and no longer reflect the shipped product.
+
 **Verified target environment:**CachyOS (Arch), Hyprland on Wayland,
 live AT-SPI2 bus, Rust 1.98.1.
 Installed session tools: `hyprctl`, `grim`, `slurp`. Optional:
 `wl-clipboard` (`wl-copy`/`wl-paste` - clipboard tools on Wayland),
 `kdotool` (KDE window rung), `riverctl` (river window rung) - all
-provider-internal pins, unreachable by `system_command`; the GNOME Window
+provider-internal pins; the GNOME Window
 Calls extension enables the GNOME window rung. Not required:
-`gdbus`/`busctl` - removed from the command whitelist. Absent by design:
+`gdbus`/`busctl` - never used; D-Bus work is in-process via `zbus`. Absent by design:
 `wtype`, `ydotool`, `tesseract` - ultranix-mcp does not depend on them.
 
 ---
@@ -330,9 +338,8 @@ surface grew from 32 to **39 tools in 6 categories**:
       steps). Steps re-enter the secured dispatch - per-step consent,
       audit, and history; `plugin_*` steps rejected (no macro
       recursion); new `-32017 PluginStepError`
-- [x] **Bounded screen recording**- `screen_record` (vision): one frame
-      per `interval_ms` up to `duration_ms`, 600-frame + 512 MiB caps,
-      `rec-<ulid>` output dir + `manifest.json`; not consent-gated
+- ~~**Bounded screen recording**~~ - shipped at v1.2.0 as `screen_record`
+  (vision) and **removed**; the tool no longer ships.
 - [x] **Compositor breadth**- `SessionKind` detects Hyprland, sway,
       Wayfire, river, KDE, GNOME, Other; wlroots family shares the
       `wlr-*` rungs, KDE/GNOME keep only their window IPC rungs; `SwayWindow`
@@ -412,14 +419,8 @@ the tool surface grew from 39 to **40 tools in 6 categories**
       `dw,dh` params; `focus`/`minimize`/absolute geometry error
       honestly (no riverctl form). `riverctl` is pin-only (no
       `validate_command` arm - unreachable by `system_command`).
-- [x] **Live streaming capture**- `screen_stream` (vision):
-      `start`/`status`/`latest`/`stop` lifecycle; a background task
-      captures `fps` frames/s into a `stream-<ulid>` `0700` dir under
-      the captures root with a rolling window (`max_frames` ≤1800,
-      `max_bytes` ≤512 MiB, oldest evicted -> `dropped_frames`);
-      `latest` returns the newest frame in `screenshot`'s image shape;
-      `manifest.json` on every exit path; one active stream server-wide;
-      `NON_REPLAYABLE`. Rolling-window disk capture - not RTP.
+- ~~**Live streaming capture**~~ - shipped at v1.4.0 as `screen_stream`
+  (vision) and **removed**; the tool no longer ships.
 - [x] **Dynamic tool registration**- manifest `tool` sections
       (`name`/`description`/`params`) register first-class `tools/list`
       entries with generated `inputSchema`s; calls route through
@@ -456,22 +457,18 @@ share ([ADR 0012](docs/adr/0012-shared-wlroots-toplevel-rung.md)):
       (enumeration, `get_active_window`, per-window verbs on
       `wlr-toplevel-N` ids); without the protocol it degrades to the
       v1.4.0 focused-view posture.
-- [x] **`screen_stream` long-poll**- `latest` gains `since`
-      (`frames_written` watermark; replies report `seq`) and `wait_ms`
-      (0..=30000) so agents park for a newer frame instead of
-      busy-polling; timeout returns a text-only non-error result.
+- ~~**`screen_stream` long-poll**~~ - shipped in the wlroots-breadth wave
+  and **removed** with the tool (see [CHANGELOG.md](CHANGELOG.md)).
 - [x] **Stable toplevel identifiers**- `ext_foreign_toplevel_list_v1`
       bound beside the wlr manager; `wlr-toplevel-<identifier>` ids
       survive enumeration-order drift (correlated to handles by
       title/app-id), index ids remain the fallback, all-digit
       identifiers resolve as identifiers first. `monitor` populates
       from `output_enter`/`output_leave` where compositors emit them.
-- [x] **Damage-driven `screen_stream`**([ADR 0013](docs/adr/0013-damage-driven-capture-sessions.md)) -
-      `StreamCapture` sessions push only changed frames: wlroots uses
-      `ext-image-copy-capture` (compositor-held capture until change;
-      Hyprland >= 0.54 / wlroots >= 0.20) with a `copy_with_damage`
-      fallback. `fps` becomes a write-rate ceiling; polled providers
-      are unchanged.
+- ~~**Damage-driven `screen_stream`**~~ - shipped in the wlroots-breadth
+  wave ([ADR 0013](docs/adr/0013-damage-driven-capture-sessions.md)) and
+  **removed** with the tool; the full-screen streaming session no longer
+  exists.
 - [x] **`ext-workspace-v1` assessed for `WindowInfo.workspace`**- no
       toplevel-to-workspace association exists in the protocol, so the
       field honestly stays `-1` on this backend (recorded in ADR 0013).
@@ -498,10 +495,8 @@ cleared most of the former list; honest residuals are noted inline.)
   workflow (v1.4.0) now builds and publishes the image on tags, but it
   does not yet exercise GPU EPs.
 - ~~**Streaming capture**~~ - **shipped at v1.4.0**as `screen_stream`
-  (rolling-window disk capture; `latest` long-polls via `since`/`wait_ms`
-  and writes are damage-driven on session-capable backends after the
-  wlroots-breadth wave). Residual: true push-style streaming
-  (RTP/WebRTC/live feed) for remote-control UX remains open.
+  and **removed**; the tool no longer ships. Residual: true push-style
+  streaming (RTP/WebRTC/live feed) for remote-control UX remains open.
 - ~~**Headless operation**~~ - **shipped at v1.4.0**:
   [docs/HEADLESS.md](docs/HEADLESS.md) + `SessionType::Headless`
   detection (empty provider ladders, fail-closed) and documented

@@ -65,11 +65,12 @@ pub struct WindowInfo {
     pub monitor: Option<i64>,
 }
 
-/// Damage-driven frame source for `screen_stream`. Implementations own a
-/// persistent capture session (wlr-screencopy `copy_with_damage` or
-/// ext-image-copy-capture) and live on a dedicated blocking thread -
-/// `next_frame` performs synchronous roundtrips, so it must never run on
-/// the async executor.
+/// Damage-driven capture session abstraction. Implementations own a
+/// persistent ext-image-copy-capture session and live on a dedicated
+/// blocking thread - `next_frame` performs synchronous roundtrips, so it
+/// must never run on the async executor. Used by `screenshot {window}`,
+/// which opens a session scoped to one toplevel and waits out its first
+/// frame.
 pub trait StreamCapture: Send {
     /// Block up to `wait` for the next *changed* frame. `Ok(None)` means
     /// the deadline passed with no screen damage - the stream task must
@@ -86,41 +87,9 @@ pub trait CaptureProvider: Send + Sync {
     async fn cursor_position(&self) -> Result<(i32, i32)>;
     /// Monitor/output inventory as compositor-native JSON.
     async fn screen_info(&self) -> Result<Value>;
-    /// Cheap hint for `screen_stream`: whether `stream_capture` could
-    /// plausibly open a session here. `false` (default) skips the
-    /// session-driver thread entirely - no I/O, so it must stay a pure
-    /// probe of construction-time knowledge, never a live check.
-    /// Providers that override `stream_capture` override this too.
-    fn stream_sessions_supported(&self) -> bool {
-        false
-    }
-    /// Optional session-scoped capture for `screen_stream`: a fresh
-    /// damage-driven session, or `None` (default) for providers that
-    /// only support per-call frames. The returned session is created on
-    /// and owned by the caller's thread.
-    fn stream_capture(&self) -> Option<Box<dyn StreamCapture>> {
-        None
-    }
-    /// Cheap hint like [`stream_sessions_supported`](Self::stream_sessions_supported),
-    /// but for a session scoped to a single toplevel window. `false`
-    /// (default) lets `screen_stream` reject `window` on `start` without
-    /// touching the session thread.
-    fn window_stream_supported(&self) -> bool {
-        false
-    }
-    /// Damage-driven session scoped to one toplevel window, addressed
-    /// by the stable identifier `get_windows` reports (the suffix of
-    /// `wlr-toplevel-<id>` selectors). `Err` for providers that cannot
-    /// scope a session to a window, or when the id matches no live
-    /// toplevel - an unknown window must fail, never degrade to a
-    /// full-screen session.
-    fn stream_capture_window(&self, _window_id: &str) -> Result<Box<dyn StreamCapture>> {
-        anyhow::bail!("backend does not support per-window capture sessions")
-    }
-    /// Single frame of one toplevel window (the `screenshot`
-    /// counterpart of [`stream_capture_window`](Self::stream_capture_window)).
-    /// Default reports unsupported; backends that can open a window
-    /// session capture its first frame.
+    /// Single frame of one toplevel window (the `screenshot` window
+    /// scope). Default reports unsupported; backends that can open a
+    /// window session capture its first frame.
     async fn capture_window(&self, window_id: &str) -> Result<Frame> {
         let _ = window_id;
         anyhow::bail!("backend does not support per-window capture")

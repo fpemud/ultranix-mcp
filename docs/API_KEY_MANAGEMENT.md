@@ -9,8 +9,3 @@ that spawns the process owns its stdin/stdout, and the Unix account is the
 trust boundary. See [HEADLESS_AUTH.md](HEADLESS_AUTH.md) for local and
 remote-stdio operation, and [SECURITY.md](../SECURITY.md) for the tool-call
 security pipeline.
-
-Secrets that still apply:
-
-- `ULTRANIX_MCP_HISTORY_SECRET` - AES-256-GCM key for action history.
-- `ULTRANIX_MCP_AUDIT_SECRET` - optional HMAC for audit records.

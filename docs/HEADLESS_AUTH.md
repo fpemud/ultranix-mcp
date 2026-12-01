@@ -12,9 +12,8 @@ as that user, so an API key would only authenticate a caller that already
 holds superset access. The trust boundary is the Unix account itself.
 
 This does **not** make a malicious prompt-injected agent harmless: the
-transport is unauthenticated, but the tool pipeline (sanitization, command
-and path whitelists, consent gate, audit, encrypted history) still applies to
-every call.
+transport is unauthenticated, but the tool pipeline (sanitization and the
+runtime access-control policy) still applies to every call.
 
 ## 2. Remote operation
 
@@ -40,7 +39,8 @@ Requirements:
   process. A plain non-login SSH session often does not.
 - `ssh -X`/`ssh -Y` forward X11, not Wayland, and add reverse exposure; they
   are not useful here.
-- Secrets belong in the remote process environment (for example via
+- Runtime access-control flags (`--readonly`, `--allow-tools`,
+  `--deny-tools`) belong in the remote process environment (for example via
   `~/.config/environment.d/` or the SSH client's `SendEnv`/`SetEnv`), not in
   the MCP client config.
 
@@ -68,18 +68,16 @@ No key, no port, no tunnel - the process-spawn boundary is the security model.
 | Headless wlroots compositor (`WLR_BACKENDS=headless`) with a Wayland socket | `Wayland` | Full |
 | Bare SSH shell / container / seatless systemd user manager | `Headless` | Empty - every provider-backed tool returns `-32010 ProviderUnavailable` |
 
-On a truly headless host the server core still works: `sleep`, action
-history, plugins, and `system_command` dispatch (its whitelisted helpers fail
-at exec time without a display). See [HEADLESS.md](HEADLESS.md) for headless
-compositor recipes.
+On a truly headless host the server core still works: `sleep` and the plugin
+host. See [HEADLESS.md](HEADLESS.md) for headless compositor recipes.
 
 ## 5. Checklist
 
 - [ ] Prefer local stdio; for remote use, spawn the binary over SSH rather
       than exposing a service port.
 - [ ] Ensure the spawned process inherits the graphical session environment.
-- [ ] Keep audit records enabled; on an unattended but logged-in session the
-      audit log is the only witness to injected input.
+- [ ] Keep the runtime access-control policy restrictive (`--readonly`,
+      `--deny-tools`) for unattended sessions.
 - [ ] Unattended-but-logged-in sessions are high risk: injected input can
       interact with a lock screen.
 

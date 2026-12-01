@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 /// Random bytes carried in a capture-dir suffix - 16 bytes = 128 bits of
-/// CSPRNG entropy (the same budget as consent tokens). Unpredictability
+/// CSPRNG entropy. Unpredictability
 /// is the security property: a same-UID attacker cannot pre-place a
 /// symlink inside a directory it cannot name.
 const SUFFIX_BYTES: usize = 16;
@@ -37,11 +37,6 @@ const MAX_ATTEMPTS: usize = 32;
 /// Directory-name prefix - makes capture scratch dirs greppable under
 /// the captures dir and `/tmp`.
 const DIR_PREFIX: &str = "capture-";
-
-/// Directory-name prefix for bounded screen recordings (`screen_record`)
-/// - `rec-<ulid>` sorts chronologically and greps separately from
-///   single-shot `capture-` scratch dirs.
-const REC_PREFIX: &str = "rec-";
 
 /// Create a fresh, unpredictable, owner-only (`0700`) directory for one
 /// capture's output files.
@@ -80,45 +75,6 @@ fn fresh_capture_dir_at(preferred: &Path, fallback: &Path) -> anyhow::Result<Pat
     }
     mktemp_leaf(fallback)
         .with_context(|| format!("create capture dir under {}", fallback.display()))
-}
-
-/// Create a fresh, unpredictable, owner-only (`0700`) directory for one
-/// bounded screen recording's frame files (`screen_record`). Same
-/// preferred-`<state-dir>/captures`-then-`/tmp` flow as
-/// [`fresh_capture_dir`]; the leaf is `rec-<ULID>` - time-sortable, and
-/// the ULID's 80 random bits serve the same anti-symlink-preplacement
-/// role as the capture-dir suffix. Unlike `capture-` dirs, recording
-/// dirs are **kept**after the tool returns (the frames are the result).
-pub fn fresh_recording_dir() -> anyhow::Result<PathBuf> {
-    let preferred = preferred_captures_base();
-    match fresh_recording_dir_at(&preferred, Path::new("/tmp")) {
-        Ok(dir) => Ok(dir),
-        Err(err) => Err(err.context("no usable recording dir")),
-    }
-}
-
-/// The recording-dir create-preferred-then-fall-back flow, factored out
-/// for hermetic tests against tempdirs.
-fn fresh_recording_dir_at(preferred: &Path, fallback: &Path) -> anyhow::Result<PathBuf> {
-    match ensure_private_tree(preferred).and_then(|()| recording_leaf(preferred)) {
-        Ok(dir) => return Ok(dir),
-        Err(err) => {
-            tracing::warn!(
-                error = %err,
-                dir = %preferred.display(),
-                "preferred captures dir unusable - falling back to /tmp"
-            );
-        }
-    }
-    recording_leaf(fallback)
-        .with_context(|| format!("create recording dir under {}", fallback.display()))
-}
-
-/// One `rec-<ulid>` leaf inside an existing `base`, mode `0700`.
-/// `pub(crate)` so the record tool's test seam can mint a leaf under an
-/// injected base without touching the real state dir.
-pub(crate) fn recording_leaf(base: &Path) -> anyhow::Result<PathBuf> {
-    mktemp_leaf_named(base, || format!("{REC_PREFIX}{}", ulid::Ulid::new()))
 }
 
 /// `<state-dir>/captures` for the real process environment.
@@ -377,59 +333,6 @@ mod tests {
         let file_base = tmp.path().join("file");
         fs::write(&file_base, b"x").unwrap();
         assert!(mktemp_leaf(&file_base).is_err());
-    }
-
-    // ---- recording dirs ------------------------------------------------
-
-    #[test]
-    fn recording_leaf_is_fresh_0700_rec_ulid() {
-        let base = tempfile::tempdir().unwrap();
-        let d1 = recording_leaf(base.path()).unwrap();
-        let d2 = recording_leaf(base.path()).unwrap();
-        assert_ne!(d1, d2, "fresh dir per recording - never reused");
-        for d in [&d1, &d2] {
-            assert!(d.is_dir());
-            assert_eq!(mode_of(d), 0o700);
-            let name = d.file_name().unwrap().to_str().unwrap();
-            let ulid = name.strip_prefix(REC_PREFIX).expect("rec- prefix");
-            assert_eq!(ulid.len(), 26, "ULID is 26 Crockford-Base32 chars");
-            ulid.parse::<ulid::Ulid>().expect("suffix parses as a ULID");
-        }
-    }
-
-    #[test]
-    fn recording_dir_prefers_state_captures_tree() {
-        let tmp = tempfile::tempdir().unwrap();
-        let preferred = tmp.path().join("state").join("captures");
-        let fallback = tempfile::tempdir().unwrap();
-
-        let dir = fresh_recording_dir_at(&preferred, fallback.path()).unwrap();
-        assert!(dir.starts_with(&preferred), "must land under preferred");
-        assert_eq!(mode_of(&dir), 0o700);
-        assert_eq!(mode_of(&preferred), 0o700);
-    }
-
-    #[test]
-    fn recording_dir_falls_back_when_preferred_unusable() {
-        let tmp = tempfile::tempdir().unwrap();
-        let preferred = tmp.path().join("not-a-dir");
-        fs::write(&preferred, b"x").unwrap();
-        let fallback = tempfile::tempdir().unwrap();
-
-        let dir = fresh_recording_dir_at(&preferred, fallback.path()).unwrap();
-        assert!(dir.starts_with(fallback.path()), "must land under fallback");
-        assert_eq!(mode_of(&dir), 0o700);
-    }
-
-    #[test]
-    fn recording_dir_errors_when_both_locations_fail() {
-        let tmp = tempfile::tempdir().unwrap();
-        let preferred = tmp.path().join("not-a-dir");
-        fs::write(&preferred, b"x").unwrap();
-        let fallback = tmp.path().join("also-not-a-dir");
-        fs::write(&fallback, b"x").unwrap();
-
-        assert!(fresh_recording_dir_at(&preferred, &fallback).is_err());
     }
 
     // ---- open_nofollow --------------------------------------------------

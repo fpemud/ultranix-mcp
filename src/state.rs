@@ -2,10 +2,8 @@
 //!
 //! Layout:
 //! ```text
-//! <root>/logs/         audit + diagnostic logs
 //! <root>/models/       ONNX vision models (Phase 3)
 //! <root>/captures/     saved frames from the capture tools
-//! <root>/history.json  encrypted action history (Phase 4)
 //! ```
 //!
 //! Root resolution precedence (spec-canonical - docs pin `~/.ultranix-mcp/`):
@@ -16,11 +14,11 @@
 //!    bare container)
 //!
 //! `XDG_STATE_HOME` is deliberately *not* consulted: the spec fixes the
-//! state root at `~/.ultranix-mcp/` so docs, audit paths, and key files
-//! cannot drift between two candidate locations.
+//! state root at `~/.ultranix-mcp/` so docs and key files cannot drift
+//! between two candidate locations.
 //!
 //! Every directory in the layout is created - or tightened, if it already
-//! exists - to mode `0700`: history and audit logs are sensitive and must
+//! exists - to mode `0700`: models and captures are server-owned and must
 //! never be group/other-readable.
 
 use std::ffi::OsString;
@@ -30,7 +28,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 /// Subdirectories [`StateDir::bootstrap`] guarantees, all mode `0700`.
-pub const SUBDIRS: [&str; 3] = ["logs", "models", "captures"];
+pub const SUBDIRS: [&str; 2] = ["models", "captures"];
 
 /// A resolved, bootstrapped runtime state root.
 #[derive(Debug, Clone)]
@@ -82,7 +80,7 @@ impl StateDir {
 
     /// Ensure `path`'s parent directory exists and is `0700`. Used before
     /// writing state files so a file can never land in a loosely-permissioned
-    /// parent (e.g. a future nested history path).
+    /// parent (e.g. a future nested state path).
     pub fn ensure_parent(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             create_private_dir(parent)?;
@@ -95,11 +93,6 @@ impl StateDir {
         &self.root
     }
 
-    /// `<root>/logs` - audit + diagnostic logs.
-    pub fn logs_dir(&self) -> PathBuf {
-        self.root.join("logs")
-    }
-
     /// `<root>/models` - ONNX vision models.
     pub fn models_dir(&self) -> PathBuf {
         self.root.join("models")
@@ -108,18 +101,6 @@ impl StateDir {
     /// `<root>/captures` - saved capture frames.
     pub fn captures_dir(&self) -> PathBuf {
         self.root.join("captures")
-    }
-
-    /// `<root>/history.json` - the encrypted action history index
-    /// (Phase 4). Its parent is the root, already `0700`.
-    pub fn history_path(&self) -> PathBuf {
-        self.root.join("history.json")
-    }
-
-    /// `<root>/logs/audit.jsonl` - the append-only audit log. Its parent is
-    /// `logs/`, already `0700`.
-    pub fn audit_path(&self) -> PathBuf {
-        self.logs_dir().join("audit.jsonl")
     }
 }
 
@@ -257,7 +238,7 @@ mod tests {
         let dir = StateDir::at(&root);
         dir.ensure_layout().unwrap();
         dir.ensure_layout().unwrap();
-        assert!(dir.logs_dir().is_dir());
+        assert!(dir.models_dir().is_dir());
         fs::remove_dir_all(&root).ok();
     }
 
@@ -266,12 +247,12 @@ mod tests {
     fn ensure_layout_tightens_loose_existing_dir() {
         use std::os::unix::fs::PermissionsExt;
         let root = temp_path("loose");
-        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::create_dir_all(root.join("models")).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
 
         StateDir::at(&root).ensure_layout().unwrap();
         assert_eq!(mode_of(&root), 0o700);
-        assert_eq!(mode_of(&root.join("logs")), 0o700);
+        assert_eq!(mode_of(&root.join("models")), 0o700);
         fs::remove_dir_all(&root).ok();
     }
 
@@ -279,14 +260,8 @@ mod tests {
     fn path_accessors() {
         let dir = StateDir::at("/tmp/whatever");
         assert_eq!(dir.root(), Path::new("/tmp/whatever"));
-        assert_eq!(dir.logs_dir(), Path::new("/tmp/whatever/logs"));
         assert_eq!(dir.models_dir(), Path::new("/tmp/whatever/models"));
         assert_eq!(dir.captures_dir(), Path::new("/tmp/whatever/captures"));
-        assert_eq!(dir.history_path(), Path::new("/tmp/whatever/history.json"));
-        assert_eq!(
-            dir.audit_path(),
-            Path::new("/tmp/whatever/logs/audit.jsonl")
-        );
     }
 
     #[test]
@@ -295,7 +270,7 @@ mod tests {
         let dir = StateDir::at(&root);
         dir.ensure_layout().unwrap();
 
-        let nested = root.join("logs").join("deep").join("audit.jsonl");
+        let nested = root.join("captures").join("deep").join("frame.png");
         dir.ensure_parent(&nested).unwrap();
         #[cfg(unix)]
         assert_eq!(mode_of(nested.parent().unwrap()), 0o700);
@@ -347,7 +322,7 @@ mod tests {
         }
 
         assert_eq!(dir.root(), home.join(".ultranix-mcp").as_path());
-        assert!(dir.history_path().starts_with(home.join(".ultranix-mcp")));
+        assert!(dir.captures_dir().starts_with(home.join(".ultranix-mcp")));
         fs::remove_dir_all(&home).ok();
     }
 

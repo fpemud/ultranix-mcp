@@ -2,14 +2,6 @@
 //! reads text (or enumerates MIME types), `clipboard_set`/`clipboard_clear`
 //! overwrite or drop the user's clipboard.
 //!
-//! `clipboard_set` and `clipboard_clear` are in the destructive consent
-//! class - overwriting a clipboard destroys user state and can inject
-//! hostile content into the next paste. The gate lives upstream in
-//! `super::is_destructive` (`call_tool_secured` challenges before
-//! dispatch); by the time a call reaches this module the token is already
-//! verified, and the params only carry `consent_token` so the challenged
-//! schema matches what the client retries with.
-//!
 //! Reads are text-only by design - binary MIME payloads never move
 //! through the provider boundary (see [`crate::traits::ClipboardProvider`]).
 
@@ -48,16 +40,11 @@ struct ClipboardSetParams {
     /// Text to place on the clipboard (max 1 MiB)
     #[schemars(length(max = 1048576))]
     text: String,
-    /// Challenge token from a prior -32015 ConsentRequired response
-    consent_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ClipboardClearParams {
-    /// Challenge token from a prior -32015 ConsentRequired response
-    consent_token: Option<String>,
-}
+struct ClipboardClearParams {}
 
 /// The category's `tools/list` entries - registered via
 /// `super::all_tools`/`CATALOG` under the `clipboard` category.
@@ -69,11 +56,11 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<ClipboardSetParams>(
             "clipboard_set",
-            "Overwrite the clipboard with the given text (max 1 MiB; consent-gated).",
+            "Overwrite the clipboard with the given text (max 1 MiB).",
         ),
         tool::<ClipboardClearParams>(
             "clipboard_clear",
-            "Clear the clipboard entirely (consent-gated).",
+            "Clear the clipboard entirely.",
         ),
     ]
 }
@@ -145,9 +132,6 @@ async fn clipboard_set(
             p.text.len()
         )));
     }
-    // Consent is enforced upstream by `call_tool_secured` - the token is
-    // already spent by the time dispatch reaches this leg.
-    let _ = &p.consent_token;
     let clipboard = clipboard_provider(providers)?;
     backend!(clipboard.set_text(&p.text).await);
     Ok(text_result(format!(
@@ -161,8 +145,6 @@ async fn clipboard_clear(
     providers: &Providers,
 ) -> Result<CallToolResult, ErrorData> {
     let p: ClipboardClearParams = parse_args("clipboard_clear", args)?;
-    // Consent enforced upstream - see clipboard_set.
-    let _ = &p.consent_token;
     let clipboard = clipboard_provider(providers)?;
     backend!(clipboard.clear().await);
     Ok(text_result("Clipboard cleared"))
@@ -211,8 +193,8 @@ mod tests {
             assert_eq!(t.input_schema["type"], json!("object"));
             assert_eq!(t.input_schema["additionalProperties"], json!(false));
         }
-        // `mime` is optional; `text` is required; consent_token is
-        // optional on the two gated tools.
+        // `mime` is optional; `text` is required on `clipboard_set`;
+        // `clipboard_clear` has no parameters.
         let required = |t: &Tool| {
             t.input_schema
                 .get("required")
@@ -222,7 +204,7 @@ mod tests {
         };
         assert!(!required(&all[0]).iter().any(|v| v == "mime"));
         assert!(required(&all[1]).iter().any(|v| v == "text"));
-        assert!(required(&all[2]).iter().all(|v| v != "consent_token"));
+        assert!(required(&all[2]).is_empty());
     }
 
     #[test]
@@ -304,17 +286,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(text_of(&r), "Clipboard cleared");
-
-        // consent_token is an accepted field (the retry shape).
-        let r = dispatch(
-            "clipboard_clear",
-            &args(json!({"consent_token": "tok"})),
-            &p,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(r.is_error, Some(false));
     }
 
     #[tokio::test]
@@ -390,53 +361,5 @@ mod tests {
             assert_eq!(r.is_error, Some(true), "{name}");
             assert!(text_of(&r).contains("backend error"), "{name}");
         }
-    }
-
-    // ---- consent gate ---------------------------------------------------
-
-    #[tokio::test]
-    async fn set_and_clear_are_consent_gated_on_the_secured_path() {
-        // The destructive-class listing lives in `super::is_destructive`:
-        // both mutating tools must challenge without a token, accept the
-        // retry bound to the same args, and leave `clipboard_get` ungated.
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = crate::security::SecurityContext::new(tmp.path(), false).unwrap();
-        let p = providers();
-        const SESSION: &str = "clipboard-test-session";
-
-        for (name, a) in [
-            ("clipboard_set", json!({"text": "x"})),
-            ("clipboard_clear", json!({})),
-        ] {
-            let err =
-                super::super::call_tool_secured(name, args(a.clone()), &p, &sec, SESSION, None)
-                    .await
-                    .unwrap_err();
-            assert_eq!(err.code.0, crate::error::codes::CONSENT_REQUIRED, "{name}");
-            let token = err.data.as_ref().unwrap()["consent_token"]
-                .as_str()
-                .unwrap()
-                .to_string();
-
-            let mut retry = a.as_object().unwrap().clone();
-            retry.insert("consent_token".into(), json!(token));
-            let r = super::super::call_tool_secured(name, retry, &p, &sec, SESSION, None)
-                .await
-                .unwrap();
-            assert_eq!(r.is_error, Some(false), "{name}");
-        }
-
-        // The read path is not in the destructive class.
-        let r = super::super::call_tool_secured(
-            "clipboard_get",
-            args(json!({})),
-            &p,
-            &sec,
-            SESSION,
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(r.is_error, Some(false));
     }
 }

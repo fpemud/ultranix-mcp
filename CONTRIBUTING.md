@@ -22,7 +22,7 @@ respectful, inclusive, and constructive.
   compositor with its own `HYPRLAND_INSTANCE_SIGNATURE`.
 - **AT-SPI2 accessibility bus**- `org.a11y.Bus` on the session bus
   (required for `get_ui_tree`, `find_element`, and friends)
-- **Session tools**used by backends and `system_command`: `hyprctl`,
+- **Session tools**used by backends: `hyprctl`,
   `grim`, `slurp`
 - **Optional**:
   - `wl-clipboard` (`wl-copy`/`wl-paste`) - clipboard tools on Wayland
@@ -202,16 +202,15 @@ ultranix-mcp/
 
 ## Security
 
-**Always:**sanitize tool input, respect the arg-constrained,
-absolute-path-pinned command whitelist (`grim`, `slurp`, `hyprctl`
-without `dispatch exec`/`exec-once`) and path
-whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`), keep the
-destructive-tool consent gate (`-32015 ConsentRequired` + `consent_token`)
-intact, and log security events to the audit log (`key_id` + `args_hash`,
-`prev_hash`-chained - never raw args).
+**Always:**sanitize tool input, respect the runtime access-control policy
+(`--readonly`/`--allow-tools`/`--deny-tools`, default role; denied calls
+return `-32018`/`-32019` with a `denial_reason`), and keep
+provider-internal helper binaries (`grim`, `slurp`, `hyprctl`, `wl-copy`,
+`wl-paste`, `kdotool`, `riverctl`) pinned to absolute paths at startup and
+spawned only by provider code.
 
 **Never:**execute arbitrary shell commands, trust client input, expose
-stack traces to clients, commit API keys or `history.json`, or disable
+stack traces to clients, commit API keys or state files, or disable
 security features silently.
 
 **Reporting vulnerabilities:**do not open public issues - follow the

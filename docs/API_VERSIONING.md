@@ -20,7 +20,7 @@ always the *highest mutually supported* version from the `initialize`
 handshake.
 
 **Current versions:**server `1.4.0` - tool surface `2.0`
-(40 static tools, plus plugin-exposed dynamic entries) - protocol
+(32 static tools, plus plugin-exposed dynamic entries) - protocol
 negotiated per MCP spec.
 
 Tool-surface `2.0` (at server `1.1.0`): `find_element` and
@@ -32,21 +32,21 @@ a MAJOR bump per the matrix below.
 
 Server `1.2.0` is a purely additive MINOR wave against surface `2.0`:
 seven new tools (`clipboard_get`/`clipboard_set`/`clipboard_clear`,
-`plugin_list`/`plugin_run`/`plugin_reload`, `screen_record`), one new
+`plugin_list`/`plugin_run`/`plugin_reload`), one new
 category (`clipboard`), and one new error code (`-32017 PluginStepError`)
 - no existing name, schema, response shape, or code/kind set changed, so
 the tool-surface identifier stays `"2.0"`.
 
 Server `1.3.0` is also purely additive MINOR against surface `2.0`:
 no tools were added, but the runtime access-control policy
-(`policy.toml`, `--readonly`, `--allow-tools`, `--deny-tools`) changes
-which tools are *visible and callable per caller*. That is a policy
+(`--readonly`, `--allow-tools`, `--deny-tools`) changes
+which tools are *visible and callable*. That is a policy
 decision, not a wire-schema change, so `toolSurfaceVersion` remains
 `"2.0"`; new error codes `-32018 ReadOnlyMode` and `-32019
 NotInToolList` are additive.
 
 Server `1.4.0` is again purely additive MINOR against surface `2.0`:
-one new catalog tool (`screen_stream`, vision) and a new *mechanism* -
+a new *mechanism* -
 manifest `tool` sections register plugin-exposed dynamic tools in
 `tools/list`. Dynamic entries are not catalog tools (no stable name
 guarantee beyond the manifest author's, no `tools/list_changed`
@@ -64,7 +64,7 @@ only**(MAJOR semantics). Additive MINOR/PATCH waves - new tools,
 categories, or error codes - bump the *server* version while the surface
 identifier holds: `toolSurfaceVersion` stayed `"2.0"` across the
 `1.1.0` -> `1.2.0` wave despite seven new tools, and again across
-`1.3.0` -> `1.4.0` (one new tool + dynamic plugin tools).
+`1.3.0` -> `1.4.0` (dynamic plugin tools).
 
 - **MAJOR**: breaking changes to the tool surface (see matrix)
 - **MINOR**: new tools or backwards-compatible additions
@@ -87,16 +87,12 @@ identifier holds: `toolSurfaceVersion` stayed `"2.0"` across the
  **Non-breaking**(MINOR or PATCH):
 
 - Adding new tools (MINOR)
-- Adding **optional**parameters with defaults (MINOR) - including the
-  `consent_token` parameter on destructive tools
+- Adding **optional**parameters with defaults (MINOR)
 - Adding fields to JSON text-content responses (MINOR)
 - Widening an input enum, tightening an output range (MINOR)
 - New error codes in the server-defined `-32000...-32099` range and new
   `data.kind` variants for existing codes (MINOR - clients must treat
-  unknown codes/kinds as opaque). The destructive-action **consent gate**
-  (`-32015 ConsentRequired` challenge + `consent_token` retry) is such an
-  additive guard: it adds a new code and optional parameter without
-  changing any existing tool's schema, success shape, or code/kind set.
+  unknown codes/kinds as opaque).
 - Bug fixes, performance, provider fallback-chain changes (PATCH)
 - Exact error message text (PATCH - only codes/kinds are stable)
 
@@ -109,8 +105,7 @@ an addition and follows this process:
    working alias marked `[DEPRECATED] use <new> instead; removal in v<next MAJOR>`
    in its `tools/list` description.
 2. **Releases N -> N+2**(minimum two MINOR releases **or**90 days, whichever
-   is longer): both names work. Calls to the old name succeed and are
-   recorded in `audit.jsonl` with `"deprecated_alias": true`.
+   is longer): both names work. Calls to the old name succeed.
 3. **Next MAJOR**: the old name is removed; calls return `-32601
    MethodNotFound` with `data.kind = "RemovedTool"` and `data.removed_in`.
 
@@ -129,9 +124,8 @@ alias (mapped to the new name) for the deprecation window, then rejected with
    }
    ```
 
-2. **Support**- maintain for ≥ 2 minor versions (or ≥ 90 days); log a
-   deprecation line to `audit.jsonl` on every use; keep docs updated with a
-   migration note.
+2. **Support**- maintain for ≥ 2 minor versions (or ≥ 90 days); keep docs
+   updated with a migration note.
 3. **Remove**- at the next MAJOR only, with a migration guide in the
    changelog. `tools/list` output and `docs/TOOLS.md` are updated atomically
    with the removal - a tool never exists in code while absent from docs.
@@ -174,15 +168,14 @@ tool groups are registered:
 
 ## Runtime Policy
 
-The v1.3.0 access-control policy is a *per-caller* filter layered on top of
-the static category filter. It is configured by an optional TOML file
-(`~/.config/ultranix-mcp/policy.toml` or `--policy=...`) plus the CLI
-overrides `--readonly`, `--allow-tools`, and `--deny-tools`. Policy-hidden
+The v1.3.0 access-control policy is a *caller-agnostic* filter layered on top
+of the static category filter. It is configured solely by the CLI
+overrides `--readonly`, `--allow-tools`, and `--deny-tools`, which resolve a
+single default `Role` applied to every stdio caller. Policy-hidden
 tools are omitted from `tools/list` for that caller and denied in
 `tools/call`; the denial carries `-32018 ReadOnlyMode` or `-32019
-NotInToolList`. Per-key scoping is HTTP-only: the `key_id` fingerprint is
-looked up in `policy.keys`, falling back to `default_role` for stdio and
-unmapped keys. See [ADR 0010](adr/0010-policy-controls.md).
+NotInToolList`. There is no policy file and no per-key scoping. See
+[ADR 0010](adr/0010-policy-controls.md).
 
 ## Capability Negotiation
 
@@ -205,7 +198,6 @@ publishes an extension block:
           "providers": ["wlr-screencopy", "wlr-virtual-input", "atspi2", "hyprctl", "ort", "wl-clipboard"],
           "features": {
             "spatialFocus": true,
-            "actionHistory": true,
             "imageContent": true
           }
         }
@@ -263,19 +255,13 @@ cargo info ultranix-mcp | head -1
 - Required parameters, parameter types, enums used as input
 - Response content shape (text vs image; JSON field names/types)
 - Error codes and `data.kind` values
-- `ULTRANIX_MCP_HISTORY_SECRET` / `ULTRANIX_MCP_AUDIT_SECRET` env var names
-  and the `__meta.serverVersion` field on every tool-result
-- Destructive-tool consent-gate semantics (`-32015 ConsentRequired`
-  challenge flow, `consent_token` parameter, `--allow-destructive` bypass)
-- Command arg-constraint semantics (allowed binaries and their sanctioned
-  argument sets may be added, never removed, in a MINOR; removing a binary
-  or tightening an existing binary's argument set is MAJOR)
+- The `__meta.serverVersion` field on every tool-result
 
 **May change in MINOR/PATCH:**
 
 - Optional parameters and response fields (additions only)
 - Provider fallback order and internal mechanisms
-- Error message text, audit log line format (schema-tagged)
+- Error message text
 - Performance characteristics
 
 ## Experimental Features

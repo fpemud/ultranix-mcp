@@ -12,10 +12,9 @@ registry and backend ladders:
 
 1. **Clipboard tools.**`ultramac`/`ultrawin` expose clipboard read/write;
    Linux has no clipboard API - only `wl-clipboard` subprocesses or a raw
-   `wl_data_device` seat grab. Clipboard writes are
-   destructive (they silently replace user state), so they need the consent
-   boundary, and clipboard reads can carry secrets, so payloads must be
-   bounded.
+   `wl_data_device` seat grab. Clipboard writes
+   silently replace user state, and clipboard reads can carry secrets, so
+   payloads must be bounded.
 2. **Compositor breadth.**v1.1 detection ordered Hyprland -> generic wlroots
    -> `None`, but Sway, Wayfire, river, KDE, and GNOME sessions each
    have distinct IPC surfaces (`SWAYSOCK`, `WAYFIRE_SOCKET`, `kdotool`,
@@ -30,8 +29,7 @@ registry and backend ladders:
 - **`ClipboardProvider` trait**joins the registry (`src/traits.rs`):
   `get_text`, `set_text`, `clear`, `list_mimes`. Text-first: binary
   clipboard payloads do not cross the provider boundary; text is capped at
-  **1 MiB**. `clipboard_set`/`clipboard_clear` are consent-gated like every
-  other state-destroying tool.
+  **1 MiB**.
 - **Clipboard ladder**(ADR 0004 extension): Wayland -> `wl-copy`/`wl-paste`
   -> `None`.
 - **`SessionKind` detection**expands to Hyprland, Sway, Wayfire, river,

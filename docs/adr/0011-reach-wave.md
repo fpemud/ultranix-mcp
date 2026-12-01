@@ -15,8 +15,9 @@ IPC exists" or "bounded version shipped":
    client-window IPC.
 2. **Wayfire / river window management**- Wayfire's IPC was assessed as
    plugin-scoped; river's `riverctl` manages layout, not windows.
-3. **True live streaming**- `screen_record` is a bounded burst
-   recorder; remote-control UX wants a caller-driven start/stop feed.
+3. **Live streaming (superseded)**- `screen_stream` shipped at v1.4.0 as
+   a caller-driven start/stop feed and was later **removed**; no
+   live-capture tool remains.
 4. **Dynamic third-party tool registration**- plugins shipped as
    macros over the fixed catalog; tools with their own schemas were out
    of scope.
@@ -45,9 +46,8 @@ continued deferral.
   the `"focused"` selector - and for an omitted selector on such a
   backend, where the focused view is the only addressable target - and
   accepts relative `dx,dy`/`dw,dh` params for `move`/`resize` (rejected
-  on list-capable backends). `close` consent binds the `"focused"`
-  pseudo-id. `riverctl` joins the pin set -
-  provider-internal only, no `validate_command` arm.
+  on list-capable backends). `riverctl` joins the pin set -
+  provider-internal only.
 - **GNOME**(`WindowBackend::GnomeShell`, `providers/gnome_window.rs`):
   the community-standard **Window Calls**Shell extension exposes
   `org.gnome.Shell.Extensions.Windows` on the session bus - `List`,
@@ -60,15 +60,18 @@ continued deferral.
 Ladder rows: Wayfire `[WayfireIpc]`, river `[Riverctl]`, GNOME Wayland
 `[GnomeShell]`.
 
-### Live streaming - `screen_stream`, bounded and rolling
+### Live streaming - `screen_stream` (superseded)
 
-`screen_stream{action}` = `start|status|latest|stop`. `start` spawns a
-background task capturing at `fps` (1-10) into a server-owned
-`stream-<ulid>` `0700` dir under the captures root; the rolling window
-evicts oldest frames at `max_frames`/`max_bytes`; `latest` returns the
-newest frame in the same image shape `screenshot` uses; `stop` joins the
-task and writes the manifest. Single active stream per server -
-concurrency is a policy question, not an implementation gap.
+`screen_stream{action}` = `start|status|latest|stop` shipped at v1.4.0:
+`start` spawned a background task capturing at `fps` (1-10) into a
+server-owned `stream-<ulid>` `0700` dir under the captures root; the
+rolling window evicted oldest frames at `max_frames`/`max_bytes`;
+`latest` returned the newest frame in the same image shape `screenshot`
+uses; `stop` joined the task and wrote the manifest. The tool - and the
+live-capture category of features it carried (damage-driven sessions,
+`notify` per-frame notifications, `window` scoping) - was later
+**removed**; no live-capture tool remains. See
+[CHANGELOG.md](../CHANGELOG.md) (Unreleased).
 
 ### Dynamic tool registration - manifests can expose tools
 
@@ -76,8 +79,8 @@ Plugin manifests gain an optional `tool` section (`name`, `description`,
 typed `params` with `required`/`description`). A manifest with a `tool`
 section registers that name in `tools/list` with a generated JSON
 `inputSchema`; calling it routes through the same secured dispatch as
-`plugin_run` - policy applies to the tool's own name, consent
-re-challenges per step, audit/history unchanged. Names are
+`plugin_run` - policy applies to the tool's own name, and every step
+re-enters the policy check. Names are
 `[a-z][a-z0-9_]{0,63}` and must not collide with the static catalog or
 sibling plugin tools - collisions skip the manifest with a `plugin_reload`
 diagnostic. `listChanged` notification is not emitted (documented
@@ -88,11 +91,12 @@ limitation).
 - The backend ladder now has a real implementation at every compositor
   rung; "no IPC exists" survives only where it is *literally* true
   (river list, GNOME without the extension) and the error path says so.
-- `screen_stream` adds one tool to the catalog (39 -> 40) and introduces
-  server-owned background task state - bounded by the same captures
-  discipline as `screen_record`.
+- `screen_stream` (now removed) added one tool to the catalog (39 -> 40)
+  at v1.4.0 and introduced server-owned background task state, bounded by
+  the same captures discipline as `screen_record`; its removal returns the
+  catalog to 32 tools.
 - Dynamic tools keep the security invariants: no code execution, policy
-  enforcement per tool name, per-step consent, collision-safe.
+  enforcement per tool name, per-step policy re-check, collision-safe.
 - Distribution: `Dockerfile` + `oci.yml` publish
   `ghcr.io/jxoesneon/ultranix-mcp` on tags; `.SRCINFO` files keep the AUR
   PKGBUILDs submission-ready.
@@ -101,7 +105,8 @@ limitation).
 
 - **GNOME `Eval` / `gdbus` scripting**: rejected - `Eval` is disabled by
   default for exactly the reasons we would use it (arbitrary JS in the
-  compositor), and `gdbus` was removed from the whitelist in v1.1.
+  compositor), and `gdbus` is never used - D-Bus work is in-process via
+  `zbus`.
 - **Unbounded stream until client disconnects**: rejected - a dropped
   MCP connection must not leak a writer; the rolling cap plus explicit
   `stop` keeps disk use provable.

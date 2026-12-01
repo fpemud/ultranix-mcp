@@ -19,20 +19,8 @@
       "runtimeHint": "docker",
       "environmentVariables": [
         {
-          "name": "ULTRANIX_MCP_HISTORY_SECRET",
-          "description": "AES-256-GCM secret for encrypted action history (per-install generated if unset)",
-          "isRequired": false,
-          "isSecret": true
-        },
-        {
           "name": "ULTRANIX_MCP_SENTRY_DSN",
           "description": "Optional Sentry DSN for error reporting (unset = disabled)",
-          "isRequired": false,
-          "isSecret": true
-        },
-        {
-          "name": "ULTRANIX_MCP_AUDIT_SECRET",
-          "description": "Optional HMAC-SHA256 signing secret for audit.jsonl lines (tamper evidence for SIEM ingestion)",
           "isRequired": false,
           "isSecret": true
         }

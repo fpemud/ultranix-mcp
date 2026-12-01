@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ErrorData};
 use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 
-/// The frozen catalog: `(tool_name, category)` - 38 entries, order matches
+/// The frozen catalog: `(tool_name, category)` - 32 entries, order matches
 /// the Tool Summary table in docs/TOOLS.md.
 pub const TOOLS: &[(&str, &str)] = &[
     // mouse (7)
@@ -20,7 +20,7 @@ pub const TOOLS: &[(&str, &str)] = &[
     // keyboard (2)
     ("type_text", "keyboard"),
     ("key_control", "keyboard"),
-    // vision (14)
+    // vision (12)
     ("screenshot", "vision"),
     ("screen_info", "vision"),
     ("screen_highlight", "vision"),
@@ -33,19 +33,13 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("find_icon", "vision"),
     ("wait_for_ui_element", "vision"),
     ("invoke_element", "vision"),
-    ("screen_record", "vision"),
-    ("screen_stream", "vision"),
-    // automation (3)
+    // automation (2)
     ("sleep", "automation"),
     ("mouse_move_path", "automation"),
-    ("system_command", "automation"),
-    // admin (9)
+    // admin (6)
     ("window_control", "admin"),
     ("get_windows", "admin"),
     ("get_active_window", "admin"),
-    ("get_action_history", "admin"),
-    ("replay_action", "admin"),
-    ("clear_action_history", "admin"),
     ("plugin_list", "admin"),
     ("plugin_run", "admin"),
     ("plugin_reload", "admin"),
@@ -79,57 +73,29 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "invoke_element",
     "sleep",
     "mouse_move_path",
-    "system_command",
     "window_control",
     "get_windows",
     "get_active_window",
-    "get_action_history",
-    "replay_action",
-    "clear_action_history",
     "plugin_list",
     "plugin_run",
     "plugin_reload",
     "clipboard_get",
     "clipboard_set",
     "clipboard_clear",
-    "screen_record",
-    "screen_stream",
 ];
 
 /// Tools implemented by a provider backend (per the Tool Summary "Backend"
-/// column). Server-core tools (`sleep`, `set_spatial_focus`,
-/// `system_command`, `metrics`, `get_action_history`, `replay_action`,
-/// `clear_action_history`, `plugin_*`) are excluded - they never produce
-/// -32010.
+/// column). Server-core tools (`sleep`, `set_spatial_focus`, `plugin_*`)
+/// are excluded - they never produce -32010.
 pub fn is_provider_backed(name: &str) -> bool {
     !matches!(
         name,
         "sleep"
             | "set_spatial_focus"
-            | "system_command"
-            | "get_action_history"
-            | "replay_action"
-            | "clear_action_history"
             | "plugin_list"
             | "plugin_run"
             | "plugin_reload"
     )
-}
-
-/// Tools that are consent-gated (docs/TOOLS.md §Destructive-Action Consent):
-/// `system_command`, `replay_action`, `clear_action_history`,
-/// `clipboard_set`/`clipboard_clear` (they overwrite/drop user clipboard
-/// state), and `window_control` only for `action:"close"`.
-pub fn is_consent_gated(name: &str, args: &Map<String, Value>) -> bool {
-    match name {
-        "system_command"
-        | "replay_action"
-        | "clear_action_history"
-        | "clipboard_set"
-        | "clipboard_clear" => true,
-        "window_control" => args.get("action").and_then(Value::as_str) == Some("close"),
-        _ => false,
-    }
 }
 
 /// Build a `serde_json::Map` from a `json!` object literal.
@@ -183,21 +149,15 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
             "points": [{"x": 0, "y": 0}, {"x": 5, "y": 5}, {"x": 10, "y": 0}],
             "duration_ms": 0
         })),
-        "system_command" => args(json!({"command": "slurp", "args": ["-f", "%x %y %w %h"]})),
         "window_control" => args(json!({"action": "focus", "window": "0x0"})),
         "get_windows" => args(json!({})),
         "get_active_window" => args(json!({})),
-        "get_action_history" => args(json!({"limit": 5})),
-        "replay_action" => args(json!({"index": 0})),
-        "clear_action_history" => args(json!({})),
         "plugin_list" => args(json!({})),
         "plugin_run" => args(json!({"name": "no-such-plugin"})),
         "plugin_reload" => args(json!({})),
         "clipboard_get" => args(json!({})),
         "clipboard_set" => args(json!({"text": "hi"})),
         "clipboard_clear" => args(json!({})),
-        "screen_record" => args(json!({"duration_ms": 100, "interval_ms": 100})),
-        "screen_stream" => args(json!({"action": "status"})),
         other => panic!("no valid_args fixture for unknown tool {other}"),
     }
 }
@@ -251,17 +211,10 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "sleep" => args(json!({"ms": 60001})),
         // points below minItems 2
         "mouse_move_path" => args(json!({"points": [{"x": 0, "y": 0}]})),
-        // command outside the enum
-        "system_command" => args(json!({"command": "curl"})),
         // action outside the enum
         "window_control" => args(json!({"action": "explode"})),
         "get_windows" => args(json!({"bogus": 1})),
         "get_active_window" => args(json!({"bogus": 1})),
-        // limit below minimum 1
-        "get_action_history" => args(json!({"limit": 0})),
-        // neither selector present (anyOf fails)
-        "replay_action" => args(json!({})),
-        "clear_action_history" => args(json!({"bogus": 1})),
         "plugin_list" => args(json!({"bogus": 1})),
         // missing required `name`
         "plugin_run" => args(json!({})),
@@ -270,10 +223,6 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         // missing required `text`
         "clipboard_set" => args(json!({})),
         "clipboard_clear" => args(json!({"bogus": 1})),
-        // missing required `duration_ms`
-        "screen_record" => args(json!({"interval_ms": 100})),
-        // action outside the enum
-        "screen_stream" => args(json!({"action": "pause"})),
         other => panic!("no invalid_args fixture for unknown tool {other}"),
     }
 }
@@ -323,13 +272,10 @@ pub async fn env_lock() -> tokio::sync::MutexGuard<'static, ()> {
 /// [`env_lock`].
 ///
 /// Why it exists: dispatch-level calls that resolve the *ambient* state
-/// root - `screen_record`'s `rec-<ulid>` output dir, the `plugin_*`
-/// manifest scan - would otherwise write into / read from the real
-/// `~/.ultranix-mcp/` tree (or `/tmp`) during integration tests: the
-/// `#[cfg(test)]` `TEST_RECORDING_BASE` seam does not exist in the lib
-/// build these tests link against. `preferred_captures_base` resolves
-/// through `StateDir::resolve_root`, so the env var is the hermetic
-/// seam.
+/// root - the `plugin_*` manifest scan - would otherwise read from the
+/// real `~/.ultranix-mcp/` tree (or `/tmp`) during integration tests.
+/// `preferred_captures_base` resolves through `StateDir::resolve_root`,
+/// so the env var is the hermetic seam.
 pub struct ScopedStateDir(Option<std::ffi::OsString>);
 
 impl ScopedStateDir {

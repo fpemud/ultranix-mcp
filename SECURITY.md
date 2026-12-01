@@ -50,7 +50,7 @@ public Discord channels, or PR descriptions.**
 | ----- | ---------- |
 | Acknowledgment | Within **48 hours**|
 | Triage & severity assessment | Within **7 days**(CVSS 3.1 scored) |
-| Fix - Critical (RCE-equivalent: auth bypass, whitelist escape) | Within **14 days**|
+| Fix - Critical (RCE-equivalent: auth bypass, policy escape) | Within **14 days**|
 | Fix - High/Medium | Within **30 days**|
 | Fix - Low | Next regular release | ### Disclosure process
 
@@ -84,61 +84,19 @@ as the user; authentication would add no boundary.
 ```
 runtime policy (readonly/allow/deny)
     -> shell-metacharacter sanitization
-    -> arg-constrained command whitelist {grim, slurp, hyprctl}
-    -> path whitelist {$XDG_RUNTIME_DIR, /tmp, ~/.ultranix-mcp/**}
-    -> consent gate (destructive-class tools)
-    -> audit log (JSONL, append-only, hash-chained + optional HMAC)
 ```
 
 | Layer | Control | Failure mode |
 | ----- | ------- | ------------ |
-| Runtime policy | `--readonly` non-mutating preset, `--allow-tools`/`--deny-tools` per-tool lists, or `policy.toml` default role | Reject + `denial_reason` audit event (`readonly_mode`/`not_in_tool_list`) |
-| Sanitization | Strip/reject shell metacharacters in any argument that reaches a spawned process | Reject + `sanitize.rejected` audit event |
-| Command whitelist | Arg-constrained closed set of desktop tools (below); binaries resolved to absolute paths and pinned at startup | Reject + `whitelist.violation` audit event |
-| Path whitelist | Canonicalized paths must resolve under `$XDG_RUNTIME_DIR`, `/tmp`, or `~/.ultranix-mcp/**` - `$HOME` at large is **not**writable; symlinks resolved before the check | Reject + `path.violation` audit event |
-| Consent gate | Destructive-class tools require a short-lived `consent_token` obtained via a `-32015 ConsentRequired` challenge | Challenge + `consent.required` audit event |
-| Audit | Every invocation - accepted or rejected - appended to `~/.ultranix-mcp/logs/audit.jsonl`, each record `prev_hash`-chained to its predecessor; `ULTRANIX_MCP_AUDIT_SECRET` adds HMAC-SHA256 per line for tamper evidence | Always-on; an I/O failure logs a warning but does not block the call (fail-open audit posture - calls are never refused for audit unavailability) | #### Arg-constrained command whitelist
+| Runtime policy | `--readonly` non-mutating preset, `--allow-tools`/`--deny-tools` per-tool lists | Reject + `denial_reason` (`readonly_mode`/`not_in_tool_list`) |
+| Sanitization | Strip/reject shell metacharacters in any argument | Reject + `SanitizationRejected` | #### Pinned-binary spawn
 
-Whitelist membership is necessary but not sufficient - each member's
-arguments are constrained at the validator layer:
-
-- **`hyprctl`**- read subcommands only (`clients`, `activewindow`,
-  `monitors`, `workspaces`) plus `dispatch` restricted to `focuswindow`,
-  `movewindow`, `resizewindow`, `workspace`, `movetoworkspace`.
-  **`dispatch exec` / `exec-once` are denied**- they are arbitrary command
-  execution wearing a whitelisted binary's name.
-- **`busctl`, `gdbus`**- **removed from the whitelist.**D-Bus access
-  (AT-SPI2, GNOME Shell IPC) happens in-process via `zbus`; the CLI helpers can
-  reach methods like `StartTransientUnit` that amount to arbitrary exec.
-- Every whitelisted binary is resolved to its **absolute path at startup
-  and pinned**- a hijacked `PATH` cannot redirect execution. Provider-internal
-  helpers (`wl-copy`, `wl-paste`,
-  `kdotool` - pinned for the KDE window rung - and `riverctl` - pinned
-  for the river window rung, v1.4.0) are
-  likewise pinned but have **no `validate_command` arm**:
-  `system_command` cannot invoke them; only provider code spawns them,
-  with scrubbed environments and bounded execution.
-
-#### Consent gate for destructive-class tools
-
-A trusted client does not prove *a human approved the action*.
-Destructive-class tools - `system_command`,
-`clear_action_history`, `replay_action`,
-`window_control{action:"close"}`, `clipboard_set`, and
-`clipboard_clear` - therefore return JSON-RPC error
-`-32015 ConsentRequired` with a short-lived (60 s), single-use challenge
-token on first call; the client surfaces the challenge to the operator and
-re-issues the call with `consent_token`. Tokens are CSPRNG-generated
-(≥128-bit) and bound to `{stdio session id, tool, args_hash}`,
-so they cannot be transplanted across callers, tools, or arguments -
-and `replay_action` never inherits the original call's consent: replaying
-a recorded destructive-class action re-challenges through the full gate.
-`plugin_run` steps re-enter the gate individually - consent for the plugin
-call does not authorize a destructive step (the step's `-32015` surfaces
-annotated with `plugin`/`step`/`step_tool`).
-`--allow-destructive` bypasses the gate for
-trusted local use; the bypass is logged at startup and stamped on the
-affected audit records.
+Provider-internal helpers are resolved to their **absolute path at startup
+and pinned**- a hijacked `PATH` cannot redirect execution. `wl-copy`,
+`wl-paste` (clipboard), `kdotool` (KDE window rung), and `riverctl` (river
+window rung, v1.4.0) are spawned only by provider code, with scrubbed
+environments and bounded execution. There is **no external
+command-execution surface**: no caller-visible shell-out.
 
 ### Backend privilege posture
 
@@ -152,14 +110,14 @@ preference order:
    [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#4-linux-specific-attack-surfaces-detailed).
 
 Screen capture uses **wlr-screencopy**where the compositor supports it, falling
-back to the whitelisted `grim`/`slurp` helpers. Compositor control goes
+back to the pinned `grim`/`slurp` helpers. Compositor control goes
 through the **hyprctl IPC socket**(or **sway's `$SWAYSOCK`**on sway
 sessions, v1.2.0+; **Wayfire's `$WAYFIRE_SOCKET`**`ipc`/`ipc-rules`
 plugins, the pinned **`riverctl`**subprocess on river - a
 focused-view-only rung: no window-list IPC exists, so
 `get_windows`/`get_active_window` return `isError` results while
-`window_control` drives the focused view (and `riverctl` stays
-unreachable from `system_command`) - and GNOME's **Window Calls**
+`window_control` drives the focused view (and `riverctl` is
+provider-internal) - and GNOME's **Window Calls**
 extension object on
 session D-Bus, all
 v1.4.0+; `org.gnome.Shell.Eval` is deliberately never used) and **AT-SPI2**
@@ -169,11 +127,8 @@ for the accessibility tree.
 
 | Artifact | Location | Protection |
 | -------- | -------- | ---------- |
-| Action history | `~/.ultranix-mcp/history.json` | AES-256-GCM at rest (`ULTRANIX_MCP_HISTORY_SECRET` or per-install derived key); `UNXHIST2` framed append format since v1.2.0 - O(1) sealed appends, full rewrite only on FIFO eviction or v1->v2 migration |
-| Audit log | `~/.ultranix-mcp/logs/audit.jsonl` | JSONL, file mode `0600`, dir mode `0700`; `prev_hash` hash-chaining makes silent edits detectable; optional `ULTRANIX_MCP_AUDIT_SECRET` signs each line with HMAC-SHA256 - enable it on a fresh/rotated log, since verification of a file containing pre-secret unsigned lines fails on those lines |
 | Plugin manifests | `~/.ultranix-mcp/plugins/*.json` | Declarative tool-macros (no code); strict validation; state dir `0700`; fresh read-only scan per call. A `tool` section (v1.4.0) registers the plugin as a `tools/list` entry - calls route through `plugin_run`'s secured dispatch with dual policy (the tool's own name **and**`plugin_run` must be allowed) |
-| `screen_record` output | `~/.ultranix-mcp/captures/rec-*` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; ≤600 frames / ≤512 MiB per run; `manifest.json` audit |
-| `screen_stream` output | `~/.ultranix-mcp/captures/stream-*` | Server-owned `0700` dirs; rolling window ≤1800 frames / ≤512 MiB with oldest-first eviction; `manifest.json` on every exit path; one active stream server-wide; `replay_action`-refused |
+| Capture scratch | `~/.ultranix-mcp/captures/` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; single-shot frames opened `0600`/`O_NOFOLLOW`, unlinked after use |
 | Screenshots | In-memory; tmp files only when required | `mktemp` + mode `0600` + explicit cleanup |
 | ONNX models | `~/.ultranix-mcp/models/` | SHA-256 checksum verified at download | ### Supply chain
 
@@ -191,19 +146,13 @@ for the accessibility tree.
 
 - [ ] Remember that stdio is deliberately unauthenticated: the MCP client
   that spawns the process is fully trusted. Only configure clients you trust.
-- [ ] `ULTRANIX_MCP_HISTORY_SECRET` set to a strong secret - or rely on the
-  per-install secret generated on first run (stored mode `0600` under
-  `~/.ultranix-mcp/`). Rotate deliberately: existing history must be
-  re-encrypted or it becomes unreadable.
-- [ ] `ULTRANIX_MCP_AUDIT_SECRET` set if audit records need tamper evidence
-  beyond the built-in hash chain.
 
 **Process isolation**
 
 - [ ] Runs under a dedicated, unprivileged service user - **not**root, and
   ideally not the interactive login user (so a compromised MCP client cannot
   silently read unrelated user files through tool path arguments)
-- [ ] `~/.ultranix-mcp/` mode `0700`; `logs/` mode `0700`; key files mode `0600`
+- [ ] `~/.ultranix-mcp/` mode `0700`
 - [ ] systemd hardening recommended: `NoNewPrivileges=yes`,
   `ProtectSystem=strict`, `ProtectHome=read-only` (with `ReadWritePaths=` for
   the data dir), `PrivateTmp=yes`
@@ -218,23 +167,17 @@ for the accessibility tree.
 
 **Operations**
 
-- [ ] Audit log (`audit.jsonl`) reviewed or shipped to a local SIEM;
-  `auth.failure`, `whitelist.violation`, and `path.violation` events warrant
-  alerting
 - [ ] `cargo audit` run on every upgrade
-- [ ] Full-disk encryption (e.g., LUKS) enabled - history is encrypted at rest,
-  but swap and tmp files are outside the server's control
+- [ ] Full-disk encryption (e.g., LUKS) enabled - swap and tmp files are
+  outside the server's control
 
 ---
 
 ## Known Limitations (honest assessment)
 
-- **A fully authorized client can drive the whole desktop.**The consent
-  gate forces a human-visible challenge for the destructive tool class, but
-  it cannot prove *whether the human approved every action*. A prompt-injected
-  but trusted agent is inside the trust boundary; the arg-constrained
-  whitelist, consent gate, and hash-chained audit log bound but do not
-  eliminate that risk.
+- **A fully authorized client can drive the whole desktop.**The runtime
+  access-control policy bounds but does not eliminate this risk: a
+  prompt-injected but trusted agent is inside the trust boundary.
 - **stdio is deliberately unauthenticated.**This is correct for the local
   threat model but means any process running as the user that can launch or
   ptrace the server can use it.

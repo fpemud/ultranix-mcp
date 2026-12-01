@@ -3,7 +3,7 @@
 - **Status:**Accepted
 - **Date:**v1.2.0 wave
 - **Deciders:**ultranix-mcp maintainers
-- **Related:**ADR 0006 (categories), THREAT_MODEL (consent boundary)
+- **Related:**ADR 0006 (categories), THREAT_MODEL (policy boundary)
 
 ## Context
 
@@ -27,8 +27,8 @@ without shipping a bespoke tool per workflow. Options:
   **plugin tools as steps are rejected**(no recursion); malformed
   manifests are skipped with warnings - `plugin_list` stays honest.
 - **Execution**(`plugin_run`) resolves args, then calls
-  `call_tool_secured` per step - consent challenges, audit, history, and
-  metrics apply to every step exactly as if the client had called the tool
+  `call_tool_secured` per step - the runtime access-control policy check,
+  and metrics apply to every step exactly as if the client had called the tool
   itself. First failing step aborts the run with step context.
 - `plugin_list`/`plugin_reload` rescan the directory live - no restart.
 
@@ -36,8 +36,8 @@ without shipping a bespoke tool per workflow. Options:
 
 - Plugins inherit the entire security model for free; there is no second
   execution path to audit.
-- A plugin cannot exceed the caller's authority - a consent-gated step
-  still challenges.
+- A plugin cannot exceed the caller's authority - a policy-denied step
+  is still denied.
 - Cost: no conditionals/loops - multi-step linear workflows only, which is
   the stated use case.
 

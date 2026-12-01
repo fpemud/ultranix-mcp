@@ -97,9 +97,9 @@ fn category_filter_each_category() {
     let expected = [
         ("mouse", 7usize),
         ("keyboard", 2),
-        ("vision", 14),
-        ("automation", 3),
-        ("admin", 9),
+        ("vision", 12),
+        ("automation", 2),
+        ("admin", 6),
         ("clipboard", 3),
     ];
     for (cat, count) in expected {
@@ -132,7 +132,7 @@ fn category_filter_mouse_keyboard_returns_9() {
 }
 
 #[test]
-fn category_filter_all_six_returns_38() {
+fn category_filter_all_six_returns_32() {
     let tools = list_tools(Some(&cats(&[
         "mouse",
         "keyboard",
@@ -141,7 +141,7 @@ fn category_filter_all_six_returns_38() {
         "admin",
         "clipboard",
     ])));
-    assert_eq!(tools.len(), 38, "got {:?}", names(&tools));
+    assert_eq!(tools.len(), 32, "got {:?}", names(&tools));
 }
 
 #[test]
@@ -165,5 +165,5 @@ fn category_filter_is_order_independent() {
     let sa: BTreeSet<String> = a.into_iter().collect();
     let sb: BTreeSet<String> = b.into_iter().collect();
     assert_eq!(sa, sb);
-    assert_eq!(sa.len(), 16);
+    assert_eq!(sa.len(), 13);
 }

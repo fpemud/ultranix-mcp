@@ -5,8 +5,7 @@
 //!
 //! - **Scrubbed environment**- `env_clear()` plus a minimal allowlist
 //!   of session variables the binaries genuinely need ([`PASS_ENV`]).
-//!   Process-local secrets (`ULTRANIX_MCP_HISTORY_SECRET`,
-//!   `ULTRANIX_MCP_AUDIT_SECRET`, HTTP/SOCKS proxies, `LD_*`) never
+//!   Process-local secrets (HTTP/SOCKS proxies, `LD_*`, tokens) never
 //!   reach a child's environment.
 //! - **Bounded wait**- [`output_within`] / [`std_output_within`] wrap
 //!   the wait in a timeout and kill the child on expiry, so a wedged

@@ -1,5 +1,5 @@
 //! `tools/call` dispatch against `Providers::all_mocks()`: every one of the
-//! 38 tools accepts schema-valid arguments (deterministic success or an
+//! 34 tools accepts schema-valid arguments (deterministic success or an
 //! isError-free result) and rejects schema-invalid arguments with
 //! `-32602 InvalidParams`.
 
@@ -14,18 +14,13 @@ use ultranix_mcp::providers::Providers;
 const INVALID_PARAMS: i32 = -32602;
 const METHOD_NOT_FOUND: i32 = -32601;
 const PROVIDER_UNAVAILABLE: i32 = -32010;
-const CONSENT_REQUIRED: i32 = -32015;
 const ELEMENT_NOT_FOUND: i32 = -32016;
-const HISTORY_ERROR: i32 = -32014;
-const COMMAND_NOT_WHITELISTED: i32 = -32003;
 
-/// Happy path: every tool that is neither consent-gated nor
-/// not-found-by-design must succeed outright with all-mock providers.
+/// Happy path: every tool that is neither flexible-by-design must succeed
+/// outright with all-mock providers.
 #[tokio::test]
 async fn all_tools_valid_args_succeed_with_mocks() {
-    // `screen_record` writes a real `rec-<ulid>` dir under the ambient
-    // captures root - the `#[cfg(test)]` TEST_RECORDING_BASE seam does
-    // not exist in the lib build integration tests link. Redirect the
+    // `plugin_*` scans the ambient plugin-manifest root - redirect the
     // state root into a tempdir for the whole loop (serialized via
     // env_lock: the environment is process-global).
     let _env = common::env_lock().await;
@@ -33,22 +28,12 @@ async fn all_tools_valid_args_succeed_with_mocks() {
     let _state = common::ScopedStateDir::set(state_tmp.path());
     let providers = Providers::all_mocks();
     // invoke_element (mock tree has no match -> -32016 is legal),
-    // system_command / replay_action / clear_action_history (consent gate),
-    // get_action_history (history store may not exist yet),
     // plugin_run (the fixture names a plugin that does not exist ->
     // InvalidParams is legal), and
     // screen_highlight (MockOverlay no-ops; the -32010 path is covered
     // in dispatch_coverage) are
     // exercised by dedicated tests below / in dispatch_coverage.
-    let flexible = [
-        "invoke_element",
-        "system_command",
-        "replay_action",
-        "clear_action_history",
-        "get_action_history",
-        "plugin_run",
-        "screen_highlight",
-    ];
+    let flexible = ["invoke_element", "plugin_run", "screen_highlight"];
     for (name, _cat) in TOOLS {
         if flexible.contains(name) {
             continue;
@@ -57,7 +42,7 @@ async fn all_tools_valid_args_succeed_with_mocks() {
         assert_success(&res, name);
     }
     // The flexible list must not drift from the catalog.
-    assert_eq!(ALL_TOOL_NAMES.len(), 38);
+    assert_eq!(ALL_TOOL_NAMES.len(), 32);
 }
 
 /// With a mock AT-SPI tree `invoke_element` finds no match: per spec a
@@ -74,69 +59,6 @@ async fn invoke_element_no_match_is_element_not_found_or_success() {
             e.code.0, ELEMENT_NOT_FOUND,
             "expected -32016 ElementNotFound, got {e:?}"
         ),
-    }
-}
-
-/// Consent-gated tools: the first call without `consent_token` must either
-/// execute (Phase-0 stub) or return `-32015 ConsentRequired`. Nothing else.
-#[tokio::test]
-async fn system_command_without_token_executes_or_challenges() {
-    let providers = Providers::all_mocks();
-    let res = call("system_command", valid_args("system_command"), &providers).await;
-    match res {
-        Ok(r) => assert!(r.is_error != Some(true)),
-        Err(e) => assert!(
-            [CONSENT_REQUIRED, COMMAND_NOT_WHITELISTED].contains(&e.code.0),
-            "expected -32015 ConsentRequired (or -32003 when slurp is absent), got {e:?}"
-        ),
-    }
-}
-
-#[tokio::test]
-async fn replay_action_without_token_executes_or_challenges() {
-    let providers = Providers::all_mocks();
-    let res = call("replay_action", valid_args("replay_action"), &providers).await;
-    match res {
-        Ok(r) => assert!(r.is_error != Some(true)),
-        // -32015 consent challenge; -32602/-32014 when the history store
-        // has no index 0 yet - all are spec-shaped Phase-0 outcomes.
-        Err(e) => assert!(
-            [CONSENT_REQUIRED, INVALID_PARAMS, HISTORY_ERROR].contains(&e.code.0),
-            "unexpected code for replay_action: {e:?}"
-        ),
-    }
-}
-
-#[tokio::test]
-async fn clear_action_history_without_token_executes_or_challenges() {
-    let providers = Providers::all_mocks();
-    let res = call(
-        "clear_action_history",
-        valid_args("clear_action_history"),
-        &providers,
-    )
-    .await;
-    match res {
-        Ok(r) => assert!(r.is_error != Some(true)),
-        Err(e) => assert!(
-            [CONSENT_REQUIRED, HISTORY_ERROR].contains(&e.code.0),
-            "unexpected code for clear_action_history: {e:?}"
-        ),
-    }
-}
-
-#[tokio::test]
-async fn get_action_history_succeeds_or_reports_history_error() {
-    let providers = Providers::all_mocks();
-    let res = call(
-        "get_action_history",
-        valid_args("get_action_history"),
-        &providers,
-    )
-    .await;
-    match res {
-        Ok(r) => assert!(r.is_error != Some(true)),
-        Err(e) => assert_eq!(e.code.0, HISTORY_ERROR, "got {e:?}"),
     }
 }
 
@@ -157,19 +79,13 @@ async fn not_found_queries_are_success_results() {
 }
 
 /// Every tool rejects schema-invalid input with -32602 InvalidParams.
-/// For consent-gated tools the gate may legally fire before schema
-/// validation (-32015); both orderings are accepted there.
 #[tokio::test]
 async fn all_tools_invalid_args_are_invalid_params() {
     let providers = Providers::all_mocks();
     for (name, _cat) in TOOLS {
         let invalid = invalid_args(name);
-        let res = call(name, invalid.clone(), &providers).await;
-        if common::is_consent_gated(name, &invalid) {
-            assert_error_code(&res, &[INVALID_PARAMS, CONSENT_REQUIRED], name);
-        } else {
-            assert_error_code(&res, &[INVALID_PARAMS], name);
-        }
+        let res = call(name, invalid, &providers).await;
+        assert_error_code(&res, &[INVALID_PARAMS], name);
     }
 }
 
@@ -192,24 +108,6 @@ async fn window_control_move_requires_geometry() {
     )
     .await;
     assert_error_code(&res, &[INVALID_PARAMS], "window_control move without x/y");
-}
-
-#[tokio::test]
-async fn replay_action_with_both_selectors_is_invalid_params() {
-    let providers = Providers::all_mocks();
-    let res = call(
-        "replay_action",
-        args(json!({"index": 0, "id": "01J9XKQV0R6T4H2Y8ZQ3N0AB12"})),
-        &providers,
-    )
-    .await;
-    // Exactly-one-selector rule. The consent gate may fire first; both are
-    // legal orderings in Phase 0.
-    assert_error_code(
-        &res,
-        &[INVALID_PARAMS, CONSENT_REQUIRED],
-        "replay_action with both selectors",
-    );
 }
 
 #[tokio::test]
@@ -245,24 +143,6 @@ async fn screenshot_without_region_succeeds() {
 }
 
 #[tokio::test]
-async fn window_control_close_is_consent_gated_or_executes() {
-    let providers = Providers::all_mocks();
-    let res = call(
-        "window_control",
-        args(json!({"action": "close", "window": "0x0"})),
-        &providers,
-    )
-    .await;
-    match res {
-        Ok(r) => assert!(r.is_error != Some(true)),
-        Err(e) => assert_eq!(
-            e.code.0, CONSENT_REQUIRED,
-            "window_control close: expected -32015, got {e:?}"
-        ),
-    }
-}
-
-#[tokio::test]
 async fn unknown_tool_name_is_method_not_found() {
     let providers = Providers::all_mocks();
     let res = call("definitely_not_a_tool", args(json!({})), &providers).await;
@@ -275,9 +155,8 @@ async fn unknown_tool_name_is_method_not_found() {
 /// answer everywhere.)
 #[tokio::test]
 async fn valid_calls_never_report_provider_unavailable() {
-    // Same screen_record hermeticity seam as
-    // `all_tools_valid_args_succeed_with_mocks` - this loop dispatches
-    // it too.
+    // Same plugin-manifest hermeticity seam as
+    // `all_tools_valid_args_succeed_with_mocks`.
     let _env = common::env_lock().await;
     let state_tmp = tempfile::tempdir().unwrap();
     let _state = common::ScopedStateDir::set(state_tmp.path());

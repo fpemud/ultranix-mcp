@@ -159,8 +159,8 @@ fn drive_readonly_flow(client: &mut StdioClient, expect_providers: bool) {
         .unwrap_or_else(|| panic!("tools/list reply: {r}"));
     assert_eq!(
         tools.len(),
-        38,
-        "tools/list must advertise exactly 38 tools"
+        32,
+        "tools/list must advertise exactly 32 tools"
     );
 
     for (id, name) in [(3, "get_windows"), (4, "screen_info"), (5, "screenshot")] {

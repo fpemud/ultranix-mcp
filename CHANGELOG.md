@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Removed enterprise/governance features: audit log (audit.jsonl +
+  ULTRANIX_MCP_AUDIT_SECRET), encrypted action history (history.json +
+  ULTRANIX_MCP_HISTORY_SECRET), consent gate (consent_token / -32015),
+  path whitelist, --allow-destructive, --policy file; removed tools
+  system_command, get_action_history, replay_action, clear_action_history;
+  tool surface reduced from 40 to 34 tools.
+- **`screen_record` and `screen_stream` removed (vision)** - the bounded
+  recording and continuous live-capture tools, their `rec-<ulid>` /
+  `stream-<ulid>` output directories, the full-screen damage-driven
+  streaming capture session (`copy_with_damage`), and the `notify`
+  server-initiated per-frame notification path are gone. `screenshot`
+  remains and still supports `{window}` single-frame capture
+  (ext-image-copy-capture); the `captures/` state directory remains as
+  the screenshot/grim scratch dir. The `ulid` dependency is removed;
+  `blake3`/`sha2` remain for ONNX model hashing. Tool surface reduced
+  from 34 to **32 tools in 6 categories** (vision 12).
 - **Streamable HTTP transport** - the server is now stdio-only. The
   `--transport`, `--bind`, `--stdio`, `keygen` CLI forms, the API-key
   auth/rate-limit layers, `ULTRANIX_MCP_API_KEY*`,

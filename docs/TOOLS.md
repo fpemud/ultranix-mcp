@@ -2,13 +2,12 @@
 
 Complete API specification for every tool exposed by **ultranix-mcp**, the
 Rust MCP server for Linux desktop automation. This document describes the
-shipped **v1.4.0 tool surface - 40 tools in 6 categories**: v1.2.0 grew the
+shipped **v1.4.0 tool surface - 32 tools in 6 categories**: v1.2.0 grew the
 catalog to 39, v1.3.0 left it unchanged while adding runtime controls
-around it (the `policy.toml` access-control policy with per-key role
-scoping, the `--readonly`/`--allow-tools`/`--deny-tools` flags,
-`-32018`/`-32019` policy denials, and optional audit-log HMAC - see [Maturity Phases](#maturity-phases) and
-[ADR 0010](adr/0010-policy-controls.md)), and v1.4.0 added `screen_stream`
-(live rolling-window capture) plus **plugin-exposed dynamic tools**-
+around it (the `--readonly`/`--allow-tools`/`--deny-tools` flags and the
+`-32018`/`-32019` policy denials - see [Maturity Phases](#maturity-phases) and
+[ADR 0010](adr/0010-policy-controls.md)), and v1.4.0 added
+**plugin-exposed dynamic tools**-
 manifest `tool` sections that register first-class entries in `tools/list`
 (see [Plugin Manifests](#plugin-manifests)).
 
@@ -17,14 +16,9 @@ manifest `tool` sections that register first-class entries in `tools/list`
   stdin/stdout. There is no listener or client credential.
 - **Naming**: all tools are `snake_case`; category prefixes (`mouse_*`,
   `key_*`, `screen_*`, `get_*`) are part of the stable public contract
-- **Consent gate**: destructive tools return `-32015 ConsentRequired` with a
-  short-lived challenge token on first call; retry with `consent_token`.
-  See [Destructive-Action Consent](#destructive-action-consent).
-- **State directory**: `~/.ultranix-mcp/` - AES-256-GCM action history
-  (`history.json`, `UNXHIST2` framed append format since v1.2.0), JSONL
-  audit log (`audit.jsonl`), config, plugin manifests (`plugins/*.json`),
-  `screen_record`/`screen_stream` output (`captures/rec-*`,
-  `captures/stream-*`).
+- **State directory**: `~/.ultranix-mcp/` - model files (`models/`),
+  plugin manifests (`plugins/*.json`), and screenshot/grim scratch frames
+  (`captures/`, unlinked after use).
 
 ---
 
@@ -39,7 +33,6 @@ manifest `tool` sections that register first-class entries in `tools/list`
   - [Spatial Focus](#spatial-focus)
   - [Focus Safety](#focus-safety)
   - [Capture Output Writes](#capture-output-writes)
-  - [Destructive-Action Consent](#destructive-action-consent)
   - [Error Model](#error-model)
 - [Mouse Tools](#mouse-tools)
 - [Keyboard Tools](#keyboard-tools)
@@ -69,7 +62,7 @@ canonical normative fallback-chain table lives in
 | `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
 | `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (`wl-clipboard`, backend name `"wl-clipboard"`) on Wayland | - |
-| Server core | Timing, session state, history, plugin macros | tokio timers, `~/.ultranix-mcp/` stores | - | ---
+| Server core | Timing, session state, plugin macros | tokio timers, `~/.ultranix-mcp/` plugin store | - |
 
 ## Tool Summary
 
@@ -96,24 +89,18 @@ canonical normative fallback-chain table lives in
 | `find_text_on_screen` | vision | VisionProvider + CaptureProvider | 3 |
 | `find_icon` | vision | VisionProvider + CaptureProvider | 3 |
 | `wait_for_ui_element` | vision | UIAutomationProvider | 2 |
-| `screen_record` | vision | CaptureProvider | 6 |
-| `screen_stream` | vision | CaptureProvider | 7 |
 | `sleep` | automation | Server core | 1 |
 | `mouse_move_path` | automation | InputProvider | 1 |
-| `system_command` | automation | Server core (arg-constrained exec, consent-gated) | 1 |
-| `window_control` | admin | WindowProvider (`close` is consent-gated) | 1 |
+| `window_control` | admin | WindowProvider | 1 |
 | `get_windows` | admin | WindowProvider | 1 |
 | `get_active_window` | admin | WindowProvider | 1 |
-| `get_action_history` | admin | Server core (encrypted history) | 4 |
-| `replay_action` | admin | Server core (encrypted history, consent-gated) | 4 |
-| `clear_action_history` | admin | Server core (encrypted history, consent-gated) | 4 |
 | `plugin_list` | admin | Server core (plugin store) | 6 |
 | `plugin_run` | admin | Server core (plugin store; per-step secured dispatch) | 6 |
 | `plugin_reload` | admin | Server core (plugin store) | 6 |
 | `clipboard_get` | clipboard | ClipboardProvider | 6 |
-| `clipboard_set` | clipboard | ClipboardProvider (consent-gated) | 6 |
-| `clipboard_clear` | clipboard | ClipboardProvider (consent-gated) | 6 | **Total: 40 tools**(mouse 7 - keyboard 2 - vision 14 - automation 4 -
-admin 10 - clipboard 3). Plugin-exposed dynamic tools (manifest `tool`
+| `clipboard_set` | clipboard | ClipboardProvider | 6 |
+| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 32 tools**(mouse 7 - keyboard 2 - vision 12 - automation 2 -
+admin 6 - clipboard 3). Plugin-exposed dynamic tools (manifest `tool`
 sections, v1.4.0) are **not**counted here - they join `tools/list` at
 runtime; see [Plugin Manifests](#plugin-manifests).
 
@@ -174,7 +161,7 @@ match rather than reporting it, a query with no AT-SPI match is an error
 | Content type | Shape | Used by |
 | --- | --- | --- |
 | `text` | `{ "type": "text", "text": "<string>" }` - either a human-readable sentence or a JSON document (documented per tool; JSON payloads are always parseable with `JSON.parse`/`serde_json`) | all tools |
-| `image` | `{ "type": "image", "data": "<base64>", "mimeType": "image/png" }` | `screenshot`, `screen_stream` (`action: "latest"`) | Tools that return JSON text content always place it in a **single**`text`
+| `image` | `{ "type": "image", "data": "<base64>", "mimeType": "image/png" }` | `screenshot` | Tools that return JSON text content always place it in a **single**`text`
 item; clients should parse `content[0].text` as JSON when the tool's "Returns"
 section specifies a JSON payload.
 
@@ -227,7 +214,7 @@ at the exact keystroke.
 
 ### Capture Output Writes
 
-Capture tools and capture-adjacent whitelist binaries (`grim`, `slurp`)
+Capture tools and capture-adjacent helper binaries (`grim`, `slurp`)
 never write to a caller-chosen path directly. The server creates a
 **fresh `mktemp`-style directory**(mode `0700`) per capture under
 `~/.ultranix-mcp/captures/` (preferred) - falling back to `/tmp` (also
@@ -243,90 +230,12 @@ systemd `PrivateTmp=yes` is recommended on top (see
 [THREAT_MODEL.md §4.6](THREAT_MODEL.md)).
 
 
-- `sleep`, `wait_for_ui_element` count against the bucket like
-  any other call; long-running waits are not exempt.
-- Administrative calls (`clear_action_history`, `replay_action`) are
-  additionally written to the JSONL audit log regardless of outcome.
-
 ### Destructive-Action Consent
 
-Destructive or hard-to-reverse tools are gated behind an explicit consent
-challenge. The gated set is:
-
-- `system_command` (every invocation)
-- `replay_action`
-- `clear_action_history`
-- `clipboard_set`
-- `clipboard_clear`
-- `window_control` **only**when `action` is `"close"`
-
-The clipboard writes joined the class at v1.2.0: overwriting or clearing
-the clipboard destroys user state and can plant hostile content into the
-next paste. `clipboard_get` is a read and is **not**gated.
-
-**Consent-class boundary.**The gate covers the *state/system-mutating*
-class above and nothing else. UI-interaction tools (`mouse_click`,
-`type_text`, `key_control`, `invoke_element`, and the rest of the
-pointer/keyboard/AT-SPI surface) are **not**consent-gated: they are
-physical-input-equivalent, in the same residual class as any input
-injector on the session (see [THREAT_MODEL.md](THREAT_MODEL.md) R-7), so a
-per-call challenge would add friction without adding a boundary. Note that
-`invoke_element` can reach privileged dialogs (e.g. a polkit
-"Authenticate" prompt) through the AT-SPI Action interface - that reach is
-a registered residual risk (THREAT_MODEL.md R-13), not a gating miss.
-
-The first call to a gated tool **without**a valid token is not executed;
-the server returns JSON-RPC error `-32015` (`ConsentRequired`) whose `data`
-carries a short-lived `consent_token` challenge:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 12,
-  "error": {
-    "code": -32015,
-    "message": "Destructive action requires consent",
-    "data": {
-      "kind": "ConsentRequired",
-      "tool": "system_command",
-      "consent_token": "r9mK2vQx...",
-      "expires_in_ms": 60000
-    }
-  }
-}
-```
-
-Token semantics:
-
-- Tokens are **single-use** and bound to
-  `{session id, tool, args_hash}` - a CSPRNG session id generated at server
-  start, the tool name, and a hash of the exact arguments. `args_hash`
-  is SHA-256 over the canonical JSON serialization of the call arguments
-  (sorted keys, UTF-8, insignificant whitespace removed, `consent_token`
-  itself excluded). For calls whose target is resolved at execution
-  time (e.g. `window_control {action:"close"}` with `window` omitted),
-  the **resolved target identity**(window address) is folded into the
-  token scope at challenge time - a change of the resolved target
-  between challenge and retry invalidates the token. A token issued for
-  one caller or one command authorises neither a different command nor a
-  different caller.
-- Tokens expire after **60 seconds**(`expires_in_ms` is authoritative).
-- Tokens are **CSPRNG-generated**with at least 128 bits of entropy (e.g.
-  16 random bytes, base64url-encoded) - *not* a bare ULID or other
-  guessable/sequential identifier. The `{key_id, tool, args_hash}` binding
-  means a forged or transplanted token is rejected even if the attacker
-  can guess or capture another call's token.
-- Retry the identical call with the token supplied as the optional
-  `consent_token` parameter; on success the action executes normally.
-- An expired, mismatched, or already-spent token returns `-32015` again with
-  a fresh challenge.
-- Launching the server with `--allow-destructive` disables the gate entirely
-  (operator opt-out for trusted automation); every gated call is still
-  written to `audit.jsonl` with `"consent": "bypassed"`.
-
-`consent_token` is an optional parameter on each gated tool - omitting it is
-never an `InvalidParams` violation; it simply routes the call through the
-challenge flow above.
+There is **no consent gate** in the current surface: every tool the runtime
+access-control policy allows executes directly, subject to
+`--readonly`/`--allow-tools`/`--deny-tools` (see
+[ADR 0010](adr/0010-policy-controls.md)).
 
 ### Error Model
 
@@ -342,31 +251,15 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 | `-32602` | `InvalidParams` | Schema validation failed | missing required param, wrong type, enum violation, out-of-range |
 | `-32603` | `InternalError` | Unclassified server fault | panic-free unexpected failure |
 | `-32002` | `Forbidden` | Authenticated but not permitted | reserved - category filtering surfaces as `-32601` + `kind:"CategoryDisabled"` |
-| `-32003` | `CommandNotWhitelisted` **or**`ArgConstraintViolation` | Whitelist violation - `data.kind` discriminates: `CommandNotWhitelisted` = binary outside the allowed command set; `ArgConstraintViolation` = allowed binary invoked with a denied subcommand/argument | `system_command` outside `{grim, slurp, hyprctl}`; `hyprctl dispatch exec ...`/`exec-once ...` |
-| `-32004` | `PathNotWhitelisted` | Path outside allowed roots | path arg resolving outside `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**` |
 | `-32006` | `SanitizationRejected` | Argument failed input sanitization | shell metacharacters, oversized strings (>64 KiB), control bytes |
 | `-32010` | `ProviderUnavailable` | Backend not reachable | AT-SPI bus absent, no screencopy support |
 | `-32011` | `CaptureFailed` | Frame capture/encode failed | reserved - backend failures surface as `isError:true` results, not JSON-RPC codes |
 | `-32012` | `InputInjectionFailed` | Virtual input device failed | reserved - backend failures surface as `isError:true` results |
 | `-32013` | `FocusChanged` | Active window changed mid-action | delivered as `isError:true` result text (`FocusChanged: ...`), not a JSON-RPC code |
-| `-32014` | `HistoryError` | Encrypted history store fault | corrupt `history.json`, bad `ULTRANIX_MCP_HISTORY_SECRET` |
-| `-32015` | `ConsentRequired` | Destructive call lacks a valid consent token | first `system_command`, `replay_action`, `clear_action_history`, `clipboard_set`, `clipboard_clear`, or `window_control{action:"close"}` without `consent_token`; `data` carries the challenge token (see [Destructive-Action Consent](#destructive-action-consent)) |
 | `-32016` | `ElementNotFound` | Action-targeted element query matched nothing | `invoke_element` query with no AT-SPI match |
-| `-32017` | `PluginStepError` | A `plugin_run` step failed at the tool level (`isError` result) or hit a post-validation template fault | `plugin_run` whose step returned an `isError` result; `data` carries `plugin`, `step`, `tool`, `detail`. JSON-RPC errors from the inner dispatch keep their own code instead (a step's `-32015 ConsentRequired` survives intact) |
-| `-32018` | `ReadOnlyMode` | Tool denied by a readonly role - the `--readonly` flag or `readonly = true` on the resolved role in `policy.toml` | a tool outside the 15-tool readonly preset (and not opted back in via `allow_tools`) called under a readonly role |
-| `-32019` | `NotInToolList` | Tool denied by the runtime policy allowlist/denylist | a tool not in `allow_tools`, or present in `deny_tools`, for the resolved role | Example error response:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 9,
-  "error": {
-    "code": -32003,
-    "message": "Command not whitelisted",
-    "data": { "kind": "CommandNotWhitelisted", "command": "curl" }
-  }
-}
-```
+| `-32017` | `PluginStepError` | A `plugin_run` step failed at the tool level (`isError` result) or hit a post-validation template fault | `plugin_run` whose step returned an `isError` result; `data` carries `plugin`, `step`, `tool`, `detail`. JSON-RPC errors from the inner dispatch keep their own code instead |
+| `-32018` | `ReadOnlyMode` | Tool denied by a readonly role - the `--readonly` flag | a tool outside the readonly preset (and not opted back in via `allow_tools`) called under a readonly role |
+| `-32019` | `NotInToolList` | Tool denied by the runtime policy allowlist/denylist | a tool not in `allow_tools`, or present in `deny_tools` |
 
 ---
 
@@ -1035,7 +928,7 @@ AT-SPI Action interface**- no synthesized pointer event. This is the
 preferred way to act on controls that expose accessible actions: it is
 unaffected by occlusion, pointer position, or focus races, and reduces
 reliance on coordinate-based `mouse_click` calls. UI-interaction class:
-not consent-gated (physical-input-equivalent); can reach privileged
+physical-input-equivalent; can reach privileged
 dialogs - see THREAT_MODEL.md residual R-13.
 
 **inputSchema**
@@ -1213,319 +1106,7 @@ not an error).
 
 **Errors**: `InvalidParams`, `ProviderUnavailable`.
 
-### `screen_record`
-
-Record a bounded burst of screen captures: one PNG frame every
-`interval_ms` for up to `duration_ms`. This is the bounded version of
-capture - for a caller-driven live feed see
-[`screen_stream`](#screen_stream) (v1.4.0). Frames are written to a fresh
-`rec-<ulid>` directory (mode `0700`) under the captures root
-(`~/.ultranix-mcp/captures/` preferred, `/tmp` fallback) together with a
-`manifest.json`, and the directory is **kept**after the call returns.
-
-Shipped at v1.2.0. Works on any backend that can capture frames -
-wlr-screencopy and grim on wlroots sessions - and returns
-`-32010 ProviderUnavailable` where no `CaptureProvider` resolved.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "duration_ms": {
-      "type": "integer", "minimum": 100, "maximum": 30000,
-      "description": "Total recording length in milliseconds"
-    },
-    "interval_ms": {
-      "type": "integer", "default": 250, "minimum": 50, "maximum": 5000,
-      "description": "Capture interval in milliseconds"
-    },
-    "region": {
-      "type": "object",
-      "description": "Crop rect in logical coordinates (same convention as screenshot)",
-      "properties": {
-        "x": { "type": "integer" },
-        "y": { "type": "integer" },
-        "w": { "type": "integer", "minimum": 1 },
-        "h": { "type": "integer", "minimum": 1 }
-      },
-      "required": ["x", "y", "w", "h"],
-      "additionalProperties": false
-    },
-    "display": {
-      "type": "string",
-      "description": "Output name from screen_info (e.g. \"eDP-1\"); omit for all outputs"
-    }
-  },
-  "required": ["duration_ms"],
-  "additionalProperties": false
-}
-```
-
-Scope precedence mirrors `screenshot`: explicit `region` wins, then
-`display` resolves to that output's layout rect, else the full layout.
-The session spatial-focus rect is **not**consulted.
-
-Behaviour contract:
-
-- Target frame count is `duration_ms / interval_ms` (at least 1), hard-
-  capped at **600 frames**; total bytes written are hard-capped at
-  **512 MiB**. A frame that would cross the byte cap is dropped and the
-  recording ends with `truncated: true` / `stop_reason: "byte_cap"`.
-- Missed ticks delay rather than burst - successive captures stay at
-  least `interval_ms` apart even if a capture runs long.
-- The call always runs to its bound (duration, frame cap, or byte cap);
-  **mid-record cancellation is not supported**. For "live" UX, re-invoke
-  with small `duration_ms` values.
-- `manifest.json` is written on every exit path - including partial or
-  failed recordings - so the output directory is self-describing.
-- The `rec-<ulid>` dir is **kept**after the call returns - there is no
-  auto-prune; the operator removes recordings. Each recording is bounded
-  by the 512 MiB cap above.
-- **Not consent-gated**: the tool reads pixels and writes only into a
-  fresh server-owned `0700` directory - nothing caller-chosen is written
-  or destroyed.
-
-**Returns**: `text` containing JSON:
-
-```json
-{
-  "dir": "/home/user/.ultranix-mcp/captures/rec-01J9XKQV0R6T4H2Y8ZQ3N0AB12",
-  "frames": 40,
-  "duration_ms": 10042,
-  "truncated": false,
-  "manifest": {
-    "tool": "screen_record",
-    "schema": 1,
-    "backend": "wlr-screencopy",
-    "frame_target": 40,
-    "frames_written": 40,
-    "total_bytes": 1843200,
-    "byte_cap": 536870912,
-    "stop_reason": "duration",
-    "frames": [
-      { "file": "frame_0001.png", "bytes": 46080, "width": 1920, "height": 1080, "t_ms": 251 }
-    ]
-  }
-}
-```
-
-The manifest records `args`, `backend` (the resolved capture backend
-name), `region`/`display`, `started_at`/`finished_at`/`elapsed_ms`,
-`frames[]` (`file`, `bytes`, `width`, `height`, `t_ms`), `truncated`,
-`stop_reason` (`duration` | `byte_cap` | `capture_error` | `io_error`),
-and `error` when a failure occurred. A call that captures **zero**frames
-because the backend faulted is an `isError` result, not a success.
-
-**Errors**: `InvalidParams` (out-of-range `duration_ms`/`interval_ms`,
-`region` w/h < 1, unknown `display` name - the error lists the known
-outputs), `ProviderUnavailable` (no capture backend), `InternalError`
-(recording-dir creation failure). Backend capture faults mid-run surface
-as `isError` results with the partial manifest still on disk.
-
-### `screen_stream`
-
-Continuous live screen capture with a `start` / `status` / `latest` /
-`stop` lifecycle - the live counterpart to `screen_record`'s bounded
-burst. `start` spawns a background task on the server's
-tokio runtime that captures one PNG frame per `fps` interval into a fresh
-`stream-<ulid>` directory (mode `0700`) under the captures root
-(`~/.ultranix-mcp/captures/` preferred, `/tmp` fallback), keeping a
-bounded **rolling window**on disk: when `max_frames` or `max_bytes` would
-be crossed the *oldest* frames are evicted and counted as
-`dropped_frames`. `latest` returns the newest frame as image content so
-clients can poll; `stop` cancels and joins the task and returns final
-stats. This is a rolling-window disk capture, **not**an RTP/streaming
-protocol - frames are pulled per `latest` call.
-
-Shipped at v1.4.0. Works on any backend that can capture frames - same
-`CaptureProvider` coverage as `screen_record` - and `start` returns
-`-32010 ProviderUnavailable` where none resolved.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "action": {
-      "type": "string",
-      "enum": ["start", "status", "latest", "stop"],
-      "description": "Lifecycle action"
-    },
-    "fps": {
-      "type": "integer", "default": 2, "minimum": 1, "maximum": 10,
-      "description": "Capture rate in frames/second; start only"
-    },
-    "max_frames": {
-      "type": "integer", "default": 600, "minimum": 1, "maximum": 1800,
-      "description": "Rolling window size in frames; start only"
-    },
-    "max_bytes": {
-      "type": "integer", "default": 536870912, "minimum": 1, "maximum": 536870912,
-      "description": "Rolling window byte budget (default and ceiling 512 MiB); start only"
-    },
-    "since": {
-      "type": "integer",
-      "description": "latest only: frames_written watermark - only frames newer than this seq count; every latest reply reports its seq"
-    },
-    "wait_ms": {
-      "type": "integer", "default": 0, "minimum": 0, "maximum": 30000,
-      "description": "latest only: long-poll up to this long for a frame newer than since (or the first frame) before answering"
-    },
-    "notify": {
-      "type": "boolean", "default": false,
-      "description": "start only: emit an ultranix/stream_frame notification to the calling session on every written frame"
-    },
-    "window": {
-      "type": "string",
-      "description": "start only: scope the stream to one toplevel window - same selector resolution as screenshot's window"
-    }
-  },
-  "required": ["action"],
-  "additionalProperties": false
-}
-```
-
-Behaviour contract:
-
-- **Single stream server-wide.**The registry is process-global. A second
-  `start` while a task is alive is an
-  `isError` result naming the active `stream_id`; a *dead* task
-  (`stop_reason` `capture_error`/`io_error`) does not block a fresh
-  `start` - its finished handle is displaced and its dir + manifest stay
-  on disk.
-- **Rolling eviction.**Eviction runs before each write: oldest frames
-  are removed while the window is at `max_frames` or the byte budget would
-  overflow; a frame larger than the whole `max_bytes` budget is dropped
-  unwritten, so `buffered_bytes <= max_bytes` holds unconditionally.
-  On-disk frames are `frame_NNNNN.png` (sequence-numbered).
-- **`manifest.json` is written by the task on every exit path**- `stop`,
-  `capture_error`, `io_error` - so a stream that died on its own is still
-  self-describing on disk. The manifest records `tool`/`schema`/
-  `stream: true`, the call `args`, `backend` (resolved capture backend
-  name), `dir`, `fps`/`interval_ms`/`max_frames`/`max_bytes`,
-  `started_at`/`finished_at`/`elapsed_ms`, the extant `frames[]` list
-  (`file`, `bytes`, `width`, `height`, `t_ms`), `buffered_*`,
-  `frames_written`/`bytes_written`, `dropped_frames`, `stop_reason`
-  (`stopped` | `capture_error` | `io_error`), and `error` when a failure
-  occurred.
-- **Damage-driven sessions.**On capture backends that can hold a
-  session - wlroots (`ext-image-copy-capture`, or
-  `zwlr_screencopy` `copy_with_damage` elsewhere) - the capture task
-  pushes **only changed frames**: `frames_written`/`seq` advance on real
-  damage, an idle desktop produces no disk churn, and `fps` acts as a
-  write-rate ceiling rather than a timer. Backends without a session mode
-  (grim) keep the per-tick polling loop verbatim; the first frame still
-  lands as soon as the backend produces one.
-- **Window-scoped streams**(`start {window}`): where the compositor
-  advertises `ext-foreign-toplevel-image-capture-source` (Hyprland
-  >= 0.54 / wlroots >= 0.20) the session captures a single toplevel
-  instead of the whole output - same selector resolution as
-  `screenshot`'s `window`. A selector that matches nothing fails the
-  stream with `capture_error`; window mode never falls back to
-  full-screen polling.
-- **Frame notifications**(`start {notify: true}`): every written frame
-  emits an `ultranix/stream_frame` server notification to the session
-  that started the stream, carrying `{stream_id, seq, file, width,
-  height}` - metadata only, pixels still come from `latest`
-  (notifications are an optimisation: a client that ignores them loses
-  nothing, and there is no pixel push). Delivery uses stdio
-  server->client notifications.
-- **Ticking.**Missed ticks delay rather than burst (a slow backend
-  never triggers a catch-up storm), and `stop` is checked before every
-  tick; session-mode `stop` lands within one 200 ms poll slice.
-- **`latest` long-polls.**`since` is a `frames_written` watermark (every
-  `latest` reply reports its `seq` for chaining) and `wait_ms`
-  (0..=30000, default 0) is how long the call parks for a newer frame -
-  or the first frame at all on a cold start. On timeout it returns a
-  text-only "no new frame" result (`isError` stays false - a quiet
-  stream is not a fault); a stopped/dead stream answers the "no stream"
-  error immediately rather than waiting out the deadline.
-- **Retention.**The `stream-<ulid>` dir is **kept**after the stream
-  ends, matching `screen_record` - there is no auto-prune; the operator
-  removes stream dirs. Disk use while running is bounded by
-  `max_frames`/`max_bytes`.
-- **Not consent-gated**- same posture as `screen_record`: pixels are
-  read and written only into a fresh server-owned `0700` directory;
-  nothing caller-chosen is written or destroyed.
-- **Not replayable**- `screen_stream` is in `NON_REPLAYABLE`: replaying
-  a recorded `start` would spawn a background capture task, so
-  `replay_action` refuses it (`InvalidParams`). Lifecycle calls
-  (`start`/`stop`) are still recorded to audit/history; the polling
-  actions (`status`/`latest`) are suppressed from history - they are
-  per-frame reads that would flood the bounded store.
-- **No shutdown drain.**There is no server-level cancel hook - dropping
-  the runtime aborts the task; frames already on disk survive (the
-  manifest may be absent on a hard kill).
-- `fps`/`max_frames`/`max_bytes` are accepted on every action but only
-  meaningful on `start` - `status`/`latest`/`stop` ignore them.
-
-**Returns**- per action:
-
-- `start`: `text` containing JSON -
-
-  ```json
-  {
-    "stream_id": "01J9XKQV0R6T4H2Y8ZQ3N0AB12",
-    "dir": "stream-01J9XKQV0R6T4H2Y8ZQ3N0AB12",
-    "fps": 2,
-    "interval_ms": 500,
-    "max_frames": 600,
-    "max_bytes": 536870912,
-    "started_at": "2026-09-16T08:00:00Z"
-  }
-  ```
-
-  (`dir` is the basename only - the full path never crosses the wire.)
-
-- `status`: `text` containing JSON - `{"active": false}` when no stream
-  exists (ever ran); otherwise:
-
-  ```json
-  {
-    "active": true,
-    "stream_id": "01J9XKQV0R6T4H2Y8ZQ3N0AB12",
-    "dir": "stream-01J9XKQV0R6T4H2Y8ZQ3N0AB12",
-    "fps": 2,
-    "started_at": "2026-09-16T08:00:00Z",
-    "frames_written": 41,
-    "bytes_written": 1889280,
-    "buffered_frames": 41,
-    "buffered_bytes": 1889280,
-    "dropped_frames": 0,
-    "latest_frame": "frame_00041.png",
-    "last_error": null,
-    "stop_reason": null,
-    "finished_at": null
-  }
-  ```
-
-- `latest`: two content items - `text` (`"Latest frame frame_00041.png
-  (1920x1080 PNG) of stream <id>"`) then `image` (`image/png`, base64) -
-  the same wire shape as `screenshot`, so clients can poll frames.
-- `stop`: `text` containing JSON - `{"stopped": true, "aborted": ...,
-  "stream_id": ..., "dir": ..., "fps": ..., "started_at": ..., "finished_at": ...,
-  "frames_written": ..., "bytes_written": ..., "buffered_frames": ...,
-  "buffered_bytes": ..., "dropped_frames": ..., "latest_frame": ...,
-  "stop_reason": ..., "last_error": ..., "manifest": "manifest.json"}`.
-  `aborted` is `true` when the task did not exit within the 15 s join
-  budget and was killed (stats are best-effort then; the manifest is
-  still written by the task's drop guard with `stop_reason`
-  `"terminated"`/`"panic"`). A dead-but-unreaped stream still reports
-  its final stats (the task already wrote its own manifest).
-
-**Errors**
-
-|| Condition | Code / result |
-|| --- | --- |
-|| Missing `action`, unknown action, `fps`/`max_frames`/`max_bytes` out of range, unknown fields | `-32602 InvalidParams` |
-|| No capture backend | `-32010 ProviderUnavailable` (`start` only) |
-|| Stream-dir creation/rename failure | `-32603 InternalError` |
-|| `start` while a stream is alive | `isError` result naming the active `stream_id` |
-|| `latest`/`stop` with no stream, `latest` before the first frame | `isError` result |
-|| Mid-stream capture/io fault | stream ends (`stop_reason` `capture_error`/`io_error`); `status`/`stop` report `last_error`, manifest still written | ---
+---
 
 ## Automation Tools
 
@@ -1589,93 +1170,6 @@ Move the pointer through a polyline of points over `duration_ms`
 
 **Errors**: `InvalidParams` (<2 points), `InputInjectionFailed`.
 
-### `system_command`
-
-Execute a binary from the fixed, **arg-constrained**command set - the only
-sanctioned escape hatch. This is a destructive tool: every invocation is
-gated by the [consent challenge](#destructive-action-consent) unless the
-server was launched with `--allow-destructive`.
-
-Execution rules:
-
-- **Direct spawn, no shell**- `Command::new` + an argument vector; never
-  `sh -c`. Every argument is sanitised before spawn.
-- **Absolute path pinning**- each allowed binary is resolved once at
-  startup via `PATH` lookup to an absolute path; spawn always uses the
-  pinned path, so a later `PATH` hijack cannot substitute a different
-  binary.
-- **Per-binary argument constraints**- an allowed binary may only be
-  invoked with its sanctioned subcommands/flags; everything else is rejected
-  with `-32003 ArgConstraintViolation`.
-- **Path confinement**- any argument that resolves to a filesystem path
-  must land under `$XDG_RUNTIME_DIR`, `/tmp`, or `~/.ultranix-mcp/**` (see
-  [Error Model](#error-model)). `$HOME` at large is *not* an allowed root.
-
-**Allowed commands and argument constraints**
-
-| `command` | Permitted invocations | Denied |
-| --- | --- | --- |
-| `grim` | `grim`, `grim -o <output>`, `grim -g <geometry>` - no caller `[file]` argument; the server supplies a path inside a fresh `0700` mktemp dir under `~/.ultranix-mcp/captures/` and returns the image content directly | any caller-chosen path or other flag |
-| `slurp` | `slurp [-f <format>] [-d] [-b <color>] [-c <color>]` - fixed flag set, no path arguments | everything else |
-| `hyprctl` | `hyprctl [-j] clients`, `activewindow`, `monitors`, `workspaces`; `hyprctl [-j] dispatch focuswindow|movewindow|resizewindow|workspace|movetoworkspace <args>` - `-j` (JSON output) is a sanctioned global flag | `dispatch exec`, `dispatch exec-once`, `keyword`, `setprop`, `reload`, and every other flag, dispatcher, or subcommand |
-The pin-only posture covers `wl-copy`, `wl-paste`, `kdotool` (v1.2.0
-clipboard + KDE window rungs) and `riverctl` (v1.4.0 river window rung).
-
-`busctl` and `gdbus` are **not**in the command set: D-Bus interactions
-(AT-SPI2, GNOME Shell IPC) are performed in-process via `zbus`/`atspi`,
-never through a shell-out.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "command": {
-      "type": "string",
-      "enum": ["grim", "slurp", "hyprctl"],
-      "description": "Allowed binary to execute (resolved to a pinned absolute path at startup)"
-    },
-    "args": {
-      "type": "array",
-      "items": { "type": "string", "maxLength": 512 },
-      "maxItems": 16,
-      "description": "Arguments passed verbatim (no shell expansion); validated against the per-binary constraints above"
-    },
-    "consent_token": {
-      "type": "string",
-      "description": "Challenge token from a prior -32015 ConsentRequired response for this exact call"
-    }
-  },
-  "required": ["command"],
-  "additionalProperties": false
-}
-```
-
-**Returns**: `text` containing JSON -
-`{"exit_code": 0, "stdout": "...", "stderr": "..."}` (stdout/stderr truncated to
-64 KiB each). A non-zero exit is a successful result carrying the code, not a
-protocol error. Commands time out at 15 s (`{"timed_out": true}`).
-
-**Errors**
-
-| Condition | Code |
-| --- | --- |
-| `command` outside the enum | `-32602 InvalidParams` |
-| No `consent_token` supplied (or token expired/spent/mismatched) | `-32015 ConsentRequired` - `data.consent_token` carries the challenge |
-| Binary absent from `PATH` at startup pin time | `-32003 CommandNotWhitelisted` (treated as unavailable) |
-| Allowed binary invoked with a denied subcommand/flag (e.g. `hyprctl dispatch exec`) | `-32003 ArgConstraintViolation` |
-| Path argument outside the path whitelist | `-32004 PathNotWhitelisted` |
-| Metacharacters (`;`, `|`, `&`, `` ` ``, `$()`, NUL) in args | `-32006 SanitizationRejected` | **Example**
-
-```json
-{ "jsonrpc": "2.0", "id": 8, "method": "tools/call",
-  "params": { "name": "system_command",
-    "arguments": { "command": "slurp", "args": ["-f", "%x %y %w %h"] } } }
-// -> {"exit_code": 0, "stdout": "320 180 640 400", "stderr": ""}
-```
-
-
 ## Admin Tools
 
 Window tools use `WindowProvider` - `hyprctl` IPC on Hyprland, `sway-ipc`
@@ -1690,8 +1184,7 @@ fallback rung behind every compositor-specific provider and the sole rung
 on unknown wlroots sessions, `kdotool`
 on KDE, `gnome-shell` on GNOME (**requires the "Window Calls" Shell
 extension**- `org.gnome.Shell.Extensions.Windows`; without it the rung
-drops out and GNOME reports `ProviderUnavailable`); history tools
-are server core, Phase 4.
+drops out and GNOME reports `ProviderUnavailable`).
 
 ### `window_control`
 
@@ -1720,11 +1213,7 @@ backend (hyprctl dispatchers on Hyprland; the per-session rungs listed in
     "dx": { "type": "integer", "description": "Relative x delta (move only; focused-view backends such as river)" },
     "dy": { "type": "integer", "description": "Relative y delta (move only; focused-view backends such as river)" },
     "dw": { "type": "integer", "description": "Relative width delta (resize only; focused-view backends such as river)" },
-    "dh": { "type": "integer", "description": "Relative height delta (resize only; focused-view backends such as river)" },
-    "consent_token": {
-      "type": "string",
-      "description": "Challenge token from a prior -32015 ConsentRequired response (close only)"
-    }
+    "dh": { "type": "integer", "description": "Relative height delta (resize only; focused-view backends such as river)" }
   },
   "required": ["action"],
   "additionalProperties": false
@@ -1760,19 +1249,9 @@ non-focused selectors and verbs beyond `close`/geometry error honestly.
 Ambiguous `window` substrings (>1 match) fail with
 `InvalidParams` listing the candidate addresses.
 
-`close` is a destructive action: it is consent-gated per
-[Destructive-Action Consent](#destructive-action-consent). The first
-`window_control { "action": "close" }` call without `consent_token` returns
-`-32015 ConsentRequired` and does not close the window; retry the identical
-call with the returned token. When `window` is omitted, the token binds the
-window resolved at challenge time - if the active window changes before the
-retry, the token is rejected and a fresh challenge is issued. `focus`,
-`move`, `resize`, and `minimize` are not gated.
-
 **Returns**: `text` - `"<action> applied to <address> (\"<title>\")"`.
 
-**Errors**: `InvalidParams`, `ConsentRequired` (`action:"close"` without a
-valid token), `ProviderUnavailable` (no window backend resolved for the
+**Errors**: `InvalidParams`, `ProviderUnavailable` (no window backend resolved for the
 session - e.g. GNOME without the Window Calls extension),
 `InternalError` (dispatcher rejected).
 
@@ -1822,135 +1301,6 @@ Return the focused window (single object in `get_windows` shape) or
 **Returns**: `text` containing JSON (see above) or `{"focused": null}`.
 
 **Errors**: `ProviderUnavailable`.
-
-### `get_action_history`
-
-Read the AES-256-GCM-encrypted action history
-(`~/.ultranix-mcp/history.json`), newest-first.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "limit": {
-      "type": "integer", "default": 50, "minimum": 1, "maximum": 1000
-    },
-    "action": {
-      "type": "string",
-      "description": "Case-insensitive substring filter over tool names (e.g. \"window\" matches window_control)"
-    }
-  },
-  "additionalProperties": false
-}
-```
-
-**Returns**: `text` containing JSON:
-
-```json
-{
-  "count": 2,
-  "actions": [
-    {
-      "id": "01J9XKQV0R6T4H2Y8ZQ3N0AB12",
-      "index": 41,
-      "timestamp": "2026-09-14T20:31:07.512Z",
-      "tool": "mouse_click",
-      "args": { "x": 640, "y": 420, "button": "left" },
-      "success": true,
-      "duration_ms": 8,
-      "result_summary": "Clicked left at (640, 420)"
-    }
-  ]
-}
-```
-
-`result_summary` is truncated to 200 chars; arguments are stored verbatim
-except sensitive values: `type_text.text`, `clipboard_set.text`, and
-`plugin_run.params` are redacted to `<redacted:N chars>` / `<redacted:N params>`,
-and `clipboard_get` summaries keep only the MIME type and payload length.
-
-**Errors**: `HistoryError` (decrypt/read failure).
-
-### `replay_action`
-
-Re-execute a recorded action by ULID `id` or by `index` from
-`get_action_history`. Exactly one selector is required. The replayed call runs
-through the full middleware stack (sanitization, audit)
-and is itself appended to history. Replay is destructive - the tool is consent-gated
-per [Destructive-Action Consent](#destructive-action-consent): the first call
-without `consent_token` returns `-32015 ConsentRequired`. Consent tokens
-never authorize replay beyond the `replay_action` call itself: when the
-*replayed* action belongs to the destructive class (e.g. replaying a
-recorded `system_command` or `window_control{action:"close"}`), the
-replayed invocation passes back through the full consent gate and
-re-challenges on its own `{key_id/session, tool, args_hash}` binding - the
-consent granted for the original recorded call is never inherited.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "index": { "type": "integer", "minimum": 0 },
-    "id": { "type": "string", "minLength": 26, "maxLength": 26 },
-    "consent_token": {
-      "type": "string",
-      "description": "Challenge token from a prior -32015 ConsentRequired response for this exact call"
-    }
-  },
-  "anyOf": [
-    { "required": ["index"], "not": { "required": ["id"] } },
-    { "required": ["id"], "not": { "required": ["index"] } }
-  ],
-  "additionalProperties": false
-}
-```
-
-Non-replayable tools are refused with `InvalidParams`:
-`get_action_history`, `replay_action`, `clear_action_history` (recursion and
-no-op guards), `plugin_list`, `plugin_reload` (read-only catalog/rescan
-operations - nothing to replay), and `screen_stream` (a `start` replay
-would spawn a background capture task - the record is kept, replay is
-refused).
-
-**Returns**: `text` containing JSON -
-`{"replayed": "<tool>", "id": "<ulid>", "result": <original result content>}`.
-
-**Errors**: `InvalidParams` (no/ambiguous selector, unknown id/index,
-non-replayable tool), `ConsentRequired` (no valid `consent_token` - replay is
-a destructive, consent-gated action; see
-[Destructive-Action Consent](#destructive-action-consent)), `HistoryError`,
-plus any error the replayed tool itself raises.
-
-### `clear_action_history`
-
-Securely wipe `history.json` (overwrite + delete) and reset the in-memory
-index. The wipe itself is recorded to `audit.jsonl` - audit is never
-cleared by this tool. This is a destructive, consent-gated action (see
-[Destructive-Action Consent](#destructive-action-consent)).
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "consent_token": {
-      "type": "string",
-      "description": "Challenge token from a prior -32015 ConsentRequired response"
-    }
-  },
-  "additionalProperties": false
-}
-```
-
-**Returns**: `text` - `"Action history cleared (<n> records removed)"`.
-
-**Errors**: `ConsentRequired` (no valid `consent_token`), `HistoryError`
-(filesystem failure; partial wipes are reported).
 
 ### `plugin_list`
 
@@ -2012,27 +1362,19 @@ and run the steps in order. Shipped at v1.2.0.
 
 Execution semantics:
 
-- `plugin_run` is **not**itself consent-gated. Each step re-enters the
+- `plugin_run` is **not**itself gated. Each step re-enters the
   normal dispatch path - `call_tool_secured` when a `SecurityContext`
   exists (the production path), `call_tool` otherwise - exactly like
-  `replay_action` re-dispatches the recorded call. Destructive steps
-  therefore challenge the consent gate on their own
-  `{caller, tool, args_hash}` binding, are audited, and land in action
-  history; consent granted to `plugin_run`'s caller never covers a step.
-  A manifest that wants to thread a challenge token through declares a
-  `consent_token` string param and references `${consent_token}` in the
-  step args.
+  any other tool call. Destructive steps therefore execute under the
+  same runtime access-control policy as any other call; the policy
+  granted to `plugin_run`'s caller never covers a step.
 - Steps run in manifest order and execution **stops on the first failing
   step**. A step's `isError` result surfaces as `-32017 PluginStepError`;
-  a step's JSON-RPC error keeps its own code - a `-32015 ConsentRequired`
-  from a destructive step passes through intact (with `plugin`, `step`,
-  and `step_tool` added to `data`) so the client can retry with the
-  challenge token.
+  a step's JSON-RPC error keeps its own code (with `plugin`, `step`,
+  and `step_tool` added to `data`).
 - Steps can only name real catalog tools - `plugin_*` tools are rejected
   at manifest load, so plugins cannot compose into unbounded macro
   recursion.
-- `plugin_run` calls are themselves recorded in action history and are
-  replayable like any non-meta tool.
 - A manifest `tool` section (v1.4.0) makes the plugin callable by its own
   `tools/list` name - that call *is* `plugin_run` through the same secured
   path with an extra policy check on the exposed name; see
@@ -2050,14 +1392,12 @@ Execution semantics:
 }
 ```
 
-Per-step `result` text is truncated to 200 chars (the action-history
-`result_summary` convention).
+Per-step `result` text is truncated to 200 chars.
 
 **Errors**: `InvalidParams` (unknown plugin name, missing required param,
 undeclared param supplied, wrong param type, a step referencing an
 unsupplied optional param), `PluginStepError` (step `isError`), plus any
-JSON-RPC error a step raises (e.g. `ConsentRequired`,
-`ProviderUnavailable`).
+JSON-RPC error a step raises (e.g. `ProviderUnavailable`).
 
 ### `plugin_reload`
 
@@ -2092,9 +1432,8 @@ diagnostics, not to flush state. Shipped at v1.2.0.
 Clipboard tools read and write the desktop clipboard through
 `ClipboardProvider` (shipped at v1.2.0). The backend ladder is
 `wl-copy`/`wl-paste` (the `wl-clipboard` package) on Wayland sessions.
-Helpers are spawned through the pinned, env-scrubbed whitelist path
-(`wl-copy`, `wl-paste` are provider-internal pins - `system_command`
-cannot invoke them); write
+Helpers are spawned through the pinned, env-scrubbed path
+(`wl-copy`, `wl-paste` are provider-internal pins); write
 payloads are fed over **stdin, never argv**, so copied secrets cannot leak
 through the process list.
 
@@ -2141,10 +1480,6 @@ use `"list"` to see what is offered.
 ### `clipboard_set`
 
 Overwrite the clipboard with the given text (max **1 MiB**of UTF-8).
-This is a destructive, consent-gated action - see
-[Destructive-Action Consent](#destructive-action-consent): the first call
-without `consent_token` returns `-32015 ConsentRequired`; retry the
-identical call with the returned token.
 
 **inputSchema**
 
@@ -2155,10 +1490,6 @@ identical call with the returned token.
     "text": {
       "type": "string", "maxLength": 1048576,
       "description": "Text to place on the clipboard (max 1 MiB)"
-    },
-    "consent_token": {
-      "type": "string",
-      "description": "Challenge token from a prior -32015 ConsentRequired response"
     }
   },
   "required": ["text"],
@@ -2169,31 +1500,22 @@ identical call with the returned token.
 **Returns**: `text` - `"Copied <n> bytes to clipboard"`.
 
 **Errors**: `InvalidParams` (missing `text`, payload over 1 MiB),
-`ConsentRequired`, `ProviderUnavailable`.
+`ProviderUnavailable`.
 
 ### `clipboard_clear`
 
 Clear the clipboard entirely (drop the selection so subsequent reads
-report empty). Destructive and consent-gated like `clipboard_set`.
+report empty).
 
 **inputSchema**
 
 ```json
-{
-  "type": "object",
-  "properties": {
-    "consent_token": {
-      "type": "string",
-      "description": "Challenge token from a prior -32015 ConsentRequired response"
-    }
-  },
-  "additionalProperties": false
-}
+{ "type": "object", "properties": {}, "additionalProperties": false }
 ```
 
 **Returns**: `text` - `"Clipboard cleared"`.
 
-**Errors**: `ConsentRequired`, `ProviderUnavailable`. The Wayland clear
+**Errors**: `ProviderUnavailable`. The Wayland clear
 primitive is `wl-copy --clear`; when the helper was absent at pin time the
 tool reports `ProviderUnavailable`.
 
@@ -2245,13 +1567,10 @@ also carry a `tool` section that registers the plugin as a first-class
   (`string` | `number` | `boolean`), `required` (default `false`), and an
   optional `description`. Cap: 64 params.
 - `steps` is non-empty, capped at **32 steps**(each step is a full
-  secured dispatch + audit record - the cap keeps one `plugin_run`
+  secured dispatch - the cap keeps one `plugin_run`
   bounded).
 - `step.tool` must be a real catalog tool; `plugin_*` names are rejected
-  so plugins cannot compose into unbounded macro recursion, and
-  `replay_action` is likewise rejected (since v1.3.0) - it re-enters the
-  secured dispatch layer and could chain a recorded `plugin_run` back
-  into plugin execution.
+  so plugins cannot compose into unbounded macro recursion.
 - Every `${ref}` inside a step's string args must reference a declared
   param.
 - `tool` (optional; `expose_as_tool` alias accepted, v1.4.0) declares a
@@ -2322,11 +1641,9 @@ bypass:
 - Calling `deploy_notes{env: "prod"}` is exactly
   `plugin_run{name: "deploy-notes", params: {env: "prod"}}` through the
   same secured pipeline: `call_tool_secured` policy-checks the tool's
-  **own name**and audits/history under it; the call's argument
+  **own name**; the call's argument
   object *is* the manifest `params` map; every step then re-enters the
-  full dispatch - per-step consent re-challenge, audit, history,
-  `-32017 PluginStepError` on a step `isError`, and `-32015` pass-through
-  on a destructive step.
+  full dispatch - `-32017 PluginStepError` on a step `isError`.
 - **Dual policy gate**: a plugin-exposed tool is advertised and callable
   iff the caller's role allows `plugin_run` **and**the tool's own name
   passes the role's allow/deny. A `readonly` role denies them
@@ -2344,9 +1661,6 @@ bypass:
   request and `plugin_reload` needs no cache flush - but clients must
   re-list themselves after `plugin_reload` or a manifest change; nothing
   is pushed.
-- History summaries treat an exposed tool like `plugin_run`: step payloads
-  are never persisted - only `plugin=<name> steps=<n>` is recorded (the
-  check is on the result shape, not the dispatch name).
 
 ---
 
@@ -2355,14 +1669,13 @@ bypass:
 | Phase | Scope | Tools landed |
 | --- | --- | --- |
 | 0 - Scaffold | stdio transport, mock providers, `tools/list` + `tools/call` dispatch | none (initialize only) |
-| 1 - Hyprland I/O + security scaffolding | wlr capture+input, hyprctl windowing, arg-constrained exec; input sanitization, path whitelist, audit skeleton, consent gate | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`, `system_command`; `window_control`, `get_windows`, `get_active_window` |
+| 1 - Hyprland I/O + security scaffolding | wlr capture+input, hyprctl windowing; input sanitization | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`; `window_control`, `get_windows`, `get_active_window` |
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
-| 4 - Enterprise | AES-256-GCM history, replay, fail-closed policy | `get_action_history`, `replay_action`, `clear_action_history` |
 | 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; `grim`/`slurp` subprocess capture) | no new tools - widens where existing ones work |
-| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
-| 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; live rolling-window capture; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | `screen_stream`; plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
-| 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); `screen_stream` damage-driven capture sessions (ext-image-copy-capture / `copy_with_damage`) + `latest` long-poll + `notify`/`window` start params; per-window capture via `ext-foreign-toplevel-image-capture-source` | `screen_stream` gains `since`/`wait_ms`/`notify`/`window` and damage-driven writes; `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
+| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
+| 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
+| 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); per-window capture via `ext-foreign-toplevel-image-capture-source` | `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
 
 Tools advertised in `tools/list` always reflect the *currently available*
 providers: a Phase-2 tool on a system without an AT-SPI bus is still listed
@@ -2377,9 +1690,8 @@ add entries to the listing at runtime - the server emits no
 A second, finer-grained filter was added at v1.3.0: the runtime
 access-control policy (`docs/adr/0010-policy-controls.md`). The server can
 be started with `--readonly` (advertises only the non-mutating catalog),
-`--allow-tools=tool1,tool2`, `--deny-tools=tool3`, or `--policy=/path/to/policy.toml`
-for per-key role scoping. Policy-hidden tools are removed from
-`tools/list` *and* rejected in `tools/call` - a caller cannot guess a
-hidden tool into existence. Denied calls return `-32018 ReadOnlyMode`
-or `-32019 NotInToolList` and are audited with an explicit
+`--allow-tools=tool1,tool2`, or `--deny-tools=tool3`. Policy-hidden tools
+are removed from `tools/list` *and* rejected in `tools/call` - a caller
+cannot guess a hidden tool into existence. Denied calls return
+`-32018 ReadOnlyMode` or `-32019 NotInToolList` with an explicit
 `denial_reason` field.

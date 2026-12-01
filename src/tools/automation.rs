@@ -1,15 +1,14 @@
-//! Automation tools (3) - timing, pointer paths, arg-constrained exec.
+//! Automation tools (2) - timing and pointer paths.
 
 use std::time::Duration;
 
 use rmcp::model::{CallToolResult, ErrorData, Tool};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
-    backend, input_provider, invalid_params, json_result, parse_args, sanitization_rejected,
-    text_result, tool,
+    backend, input_provider, invalid_params, parse_args, text_result, tool,
 };
 use crate::providers::Providers;
 
@@ -46,39 +45,6 @@ fn default_path_ms() -> u64 {
     500
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum CommandName {
-    Grim,
-    Slurp,
-    Hyprctl,
-}
-
-impl CommandName {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Grim => "grim",
-            Self::Slurp => "slurp",
-            Self::Hyprctl => "hyprctl",
-        }
-    }
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SystemCommandParams {
-    /// Allowed binary to execute (resolved to a pinned absolute path at startup)
-    command: CommandName,
-    /// Arguments passed verbatim (no shell expansion); validated against the
-    /// per-binary constraints in docs/TOOLS.md
-    #[serde(default)]
-    #[schemars(length(max = 16))]
-    args: Vec<String>,
-    /// Challenge token from a prior -32015 ConsentRequired response for this
-    /// exact call (accepted; the consent gate itself lands in Phase 1)
-    consent_token: Option<String>,
-}
-
 pub(super) fn tools() -> Vec<Tool> {
     vec![
         tool::<SleepParams>(
@@ -88,10 +54,6 @@ pub(super) fn tools() -> Vec<Tool> {
         tool::<MovePathParams>(
             "mouse_move_path",
             "Move the pointer through a polyline of points over duration_ms (a hover, not a drag).",
-        ),
-        tool::<SystemCommandParams>(
-            "system_command",
-            "Execute a binary from the fixed, arg-constrained command set (consent-gated).",
         ),
     ]
 }
@@ -104,7 +66,6 @@ pub(super) async fn dispatch(
     Some(match name {
         "sleep" => sleep(args).await,
         "mouse_move_path" => mouse_move_path(args, providers).await,
-        "system_command" => system_command(args).await,
         _ => return None,
     })
 }
@@ -180,42 +141,4 @@ async fn mouse_move_path(
         pts.len(),
         p.duration_ms
     )))
-}
-
-/// Shell metacharacters denied in `system_command` args (docs/TOOLS.md
-/// `-32006 SanitizationRejected`).
-fn arg_has_metachars(arg: &str) -> bool {
-    arg.chars()
-        .any(|c| matches!(c, ';' | '|' | '&' | '`' | '\0' | '\n' | '\r'))
-        || arg.contains("$(")
-}
-
-async fn system_command(args: &Map<String, Value>) -> Result<CallToolResult, ErrorData> {
-    let p: SystemCommandParams = parse_args("system_command", args)?;
-    if p.args.len() > 16 {
-        return Err(invalid_params("system_command: at most 16 args"));
-    }
-    for a in &p.args {
-        if a.chars().count() > 512 {
-            return Err(invalid_params(
-                "system_command: each arg must be <= 512 chars",
-            ));
-        }
-        if arg_has_metachars(a) {
-            return Err(sanitization_rejected(format!(
-                "system_command: arg {a:?} contains shell metacharacters"
-            )));
-        }
-    }
-    // Unsecured (Phase-0/test) path only - the secured production dispatch
-    // (`call_tool_secured`) intercepts `system_command` and performs the
-    // pinned-binary exec before reaching here.
-    let _ = &p.consent_token;
-    Ok(json_result(&json!({
-        "phase0_stub": true,
-        "executed": false,
-        "command": p.command.as_str(),
-        "args": p.args,
-        "note": "system_command is a Phase-0 stub: validated but not executed",
-    })))
 }

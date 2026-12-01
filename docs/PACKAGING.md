@@ -120,8 +120,8 @@ optdepends=(
   'wl-clipboard: clipboard tools on Wayland (wl-copy/wl-paste) - v1.2.0+'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
-  'grim: whitelisted system_command capture helper (wlroots)'
-  'slurp: whitelisted system_command region-picker (wlroots)'
+  'grim: provider-internal capture helper (wlroots)'
+  'slurp: provider-internal region-picker (wlroots)'
   'kdotool: window-management rung on KDE (Wayland) - v1.2.0+'
   'river: riverctl for the river window rung (focused-view window_control only - no list IPC) - v1.4.0+'
 )
@@ -220,7 +220,7 @@ order; the permission requirements below are per-backend.
 | Backend | Capability used | Privilege required | Setup |
 | --- | --- | --- | --- |
 | **wlroots-native**(wlr-screencopy-unstable-v1) | screen capture | **None.**Compositor-granted to any client on the socket. | Hyprland/wlroots session; `WAYLAND_DISPLAY` set. |
-| **wlroots-native**(wlr-virtual-pointer-unstable-v1, virtual-keyboard-unstable-v1) | mouse + keyboard injection | **None.**No root, no group, no consent prompt on Hyprland. | Same as above. |
+| **wlroots-native**(wlr-virtual-pointer-unstable-v1, virtual-keyboard-unstable-v1) | mouse + keyboard injection | **None.**No root, no group, no prompt on Hyprland. | Same as above. |
 | **AT-SPI2**| semantic UI tree, accessible-name targeting | Accessibility bus must be enabled; no extra privileges. | `at-spi2-core` installed; `org.a11y.Bus` reachable on the session bus (usually via `at-spi-bus-launcher` autostart or D-Bus activation). Under GNOME also: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`. Under Hyprland ensure `exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` so the a11y bus inherits the session. |
 | **hyprctl IPC**| window list/focus/move/resize | **None**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` is user-owned. | Hyprland session. |
 | **sway IPC**(v1.2.0+) | window list/focus/move/resize on sway | **None**- `$SWAYSOCK` is user-owned; `GET_TREE`/`RUN_COMMAND` over the i3-flavoured protocol. | sway session (`$SWAYSOCK` set). |
@@ -230,66 +230,47 @@ order; the permission requirements below are per-backend.
 | Package | Needed for | Required? |
 | --- | --- | --- |
 | `wl-clipboard` (`wl-copy`/`wl-paste`) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland (v1.2.0+) | No - clipboard tools return `ProviderUnavailable` without it |
-| `grim` / `slurp` | whitelisted `system_command` helpers on wlroots | Recommended |
+| `grim` / `slurp` | provider-internal capture helpers on wlroots | Recommended |
 | `at-spi2-core` | AT-SPI2 backend | Recommended |
 | `onnxruntime` | system ONNX lib instead of bundled download | No |
 ### 5.3 Environment & data directory
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `ULTRANIX_MCP_HISTORY_SECRET` | AES-256-GCM key for `history.json` | per-install generated at first run (stored `0600` under `~/.ultranix-mcp/`) |
-| `ULTRANIX_MCP_AUDIT_SECRET` | Optional HMAC-SHA256 secret for audit records | unset |
 | `ULTRANIX_MCP_LOG_LEVEL` / `RUST_LOG` | tracing verbosity | `info` |
 
-Startup flags: `--category=<csv>` to cap the served tool surface and
-`--allow-destructive` to bypass the destructive-tool consent gate (§5.4).
+Startup flags: `--category=<csv>` to cap the served tool surface and the
+runtime access-control flags `--readonly`, `--allow-tools=<csv>`,
+`--deny-tools=<csv>` (single default role; see
+`docs/ARCHITECTURE.md` §2).
 
 ONNX models are *not* packaged: the vision provider lazily downloads
 SHA-256-pinned weights into `~/.ultranix-mcp/models/` on the first vision
 call (see `docs/ARCHITECTURE.md` §6), so packages must not ship model blobs.
 
-All state lives under `~/.ultranix-mcp/`: `logs/` (incl. `audit.jsonl`),
-`history.json` (AES-256-GCM-encrypted action history - `UNXHIST2` framed
-append log since v1.2.0), `models/` (ONNX), `plugins/` (declarative
-tool-macro manifests for `plugin_*` tools, v1.2.0+), and `captures/`
-(`screen_record` `rec-<ulid>` output dirs, v1.2.0+ - falls back to a
-`0700` `/tmp` dir when the state dir is unusable).
+All state lives under `~/.ultranix-mcp/`: `models/` (ONNX), `plugins/`
+(declarative tool-macro manifests for `plugin_*` tools, v1.2.0+), and
+`captures/` (screenshot/grim scratch frames - single-shot dirs, v1.2.0+,
+falling back to a `0700` `/tmp` dir when the state dir is unusable).
 Permissions are created `0700`/file `0600` at first run.
-`rec-<ulid>` recording dirs under `captures/` are **kept until the
-operator removes them**- there is no auto-prune; each recording is
-individually bounded by the 512 MiB write cap.
+Scratch dirs under `captures/` are **unlinked after the capture call** -
+there is no auto-prune needed and nothing accumulates.
 
-### 5.4 Whitelisted helpers & the consent gate
+### 5.4 Runtime access control & pinned helpers
 
-`system_command` may only invoke the arg-constrained command whitelist
-(canonical definition: `docs/ARCHITECTURE.md` §2): `grim`, `slurp`,
-`hyprctl`. Constraints that packagers and operators must not weaken:
+There is **no caller-visible command execution**: `system_command` was
+removed, so no tool accepts a command string or an arbitrary binary path.
+The only binaries spawned by the server are provider-internal helpers,
+pinned to absolute paths at startup (`wl-copy`, `wl-paste`, `kdotool`,
+`riverctl`, `grim`, `slurp`, `hyprctl`) and invoked only by provider code
+with a scrubbed environment and bounded execution.
 
-- **Absolute binary pinning.**Each whitelist entry resolves to a pinned
-  absolute path at startup (e.g. `/usr/bin/grim`); `PATH` tricks and
-  same-name shims elsewhere cannot satisfy the whitelist. If the pinned
-  binary is absent, that entry is simply unavailable.
-- **Per-command argument constraints.**`hyprctl` may not be invoked with
-  `dispatch exec` / `dispatch exec-once` (arbitrary code execution - the
-  sharpest edge flagged in `docs/THREAT_MODEL.md` §4.4). `busctl`/`gdbus`
-  are **not** whitelisted (free-form D-Bus calls
-  are out of scope for v1).
-- **No shell.**Arguments pass as an `exec` argv vector, never through
-  `sh -c`; sanitization strips metacharacters before dispatch.
-- **Path whitelist.**File arguments must canonicalize beneath
-  `$XDG_RUNTIME_DIR`, `/tmp`, or `~/.ultranix-mcp/**`; anything else returns
-  `-32004 PathNotWhitelisted`.
-
-**Consent gate (Phase 1).**Destructive tools - `system_command`,
-`clear_action_history`, `replay_action`, `window_control` with
-`action: "close"`, and (v1.2.0+) `clipboard_set`/`clipboard_clear` -
-return `-32015 ConsentRequired` with a single-use
-challenge token on first invocation; the client retries the identical call
-with `consent_token` attached. `plugin_run` steps re-enter the gate
-individually - consent for the plugin call does not authorize a
-destructive step. Passing `--allow-destructive` at startup
-bypasses the gate (operator opt-out, logged as a startup warning and an
-audit event).
+The runtime access-control policy is a single default `Role` resolved from
+the CLI flags `--readonly` / `--allow-tools=<csv>` / `--deny-tools=<csv>`.
+There is no policy file and no per-key scoping. Policy-hidden tools are
+omitted from `tools/list` and denied in `tools/call` with `-32018
+ReadOnlyMode` or `-32019 NotInToolList` plus a `denial_reason`. See
+[ADR 0010](adr/0010-policy-controls.md).
 
 ---
 
@@ -310,9 +291,9 @@ session environment:
 }
 ```
 
-Set `ULTRANIX_MCP_HISTORY_SECRET` (and optionally `ULTRANIX_MCP_AUDIT_SECRET`)
-in the client's environment. Diagnostics go to stderr; tool JSON-RPC goes to
-stdout. For remote desktops, spawn the binary over SSH - see
+Set the runtime access-control flags (`--readonly`/`--allow-tools`/
+`--deny-tools`) in the client's environment. Diagnostics go to stderr; tool
+JSON-RPC goes to stdout. For remote desktops, spawn the binary over SSH - see
 [HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 
 ---
@@ -383,7 +364,7 @@ Run in order on a live Hyprland session:
 - [ ] `echo $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP` - non-empty; on Hyprland,
       `hyprctl version` responds and `HYPRLAND_INSTANCE_SIGNATURE` is set.
 - [ ] `ultranix-mcp` starts on stdio; an MCP `initialize` handshake succeeds
-      and `tools/list` returns all 40 tools (unfiltered run).
+      and `tools/list` returns all 32 tools (unfiltered run).
 - [ ] Startup probe logs (`RUST_LOG=info`) show provider resolution -
       `CaptureProvider=WlrCapture`, `InputProvider=WlrInput`,
       `WindowProvider=HyprctlWindow` on Hyprland (`sway-ipc` on sway);
@@ -394,12 +375,11 @@ Run in order on a live Hyprland session:
 - [ ] `mouse_move` + `type_text` round-trip into a test window; `get_windows`
       returns live clients via the hyprctl socket.
 - [ ] AT-SPI: `busctl --user introspect org.a11y.Bus /org/a11y/bus` responds.
-- [ ] `~/.ultranix-mcp/` exists with `0700`; `logs/` JSONL appends one audit
-      line per tool call; `history.json` is not plaintext.
+- [ ] `~/.ultranix-mcp/` exists with `0700`; `models/`, `plugins/`, and
+      `captures/` are the only state subdirectories.
 - [ ] `--category=mouse` run exposes only the 7 mouse tools via `tools/list`.
-- [ ] With `wl-clipboard` installed: `clipboard_set` -> `-32015` consent
-      challenge -> retry with `consent_token` -> `clipboard_get` returns the
-      payload. Without the helpers, the clipboard tools answer
+- [ ] With `wl-clipboard` installed: `clipboard_set` -> `clipboard_get`
+      returns the payload. Without the helpers, the clipboard tools answer
       `ProviderUnavailable`.
 - [ ] `plugin_list` returns `[]` (or the manifests dropped into
       `~/.ultranix-mcp/plugins/`); `plugin_reload` reports
@@ -439,6 +419,6 @@ release tarball, then:
 
 ---
 
-*Companion docs: `docs/ENTERPRISE_PLAN.md` (governance/compliance),
+*Companion docs: `docs/ENTERPRISE_PLAN.md` (superseded governance plan),
 `docs/MARKET_ANALYSIS.md` (landscape). Packaging files live under
 `packaging/` in the repo root.*

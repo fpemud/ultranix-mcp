@@ -1,5 +1,5 @@
 //! Tool registry: schemas, categories, dispatch. Canonical catalog lives in
-//! docs/TOOLS.md - this module is its compiled mirror (40 tools).
+//! docs/TOOLS.md - this module is its compiled mirror (32 tools).
 
 mod admin;
 mod automation;
@@ -7,21 +7,18 @@ mod clipboard;
 mod keyboard;
 mod mouse;
 mod plugin;
-mod record;
-mod stream;
 mod vision;
 
 use std::sync::{Arc, LazyLock};
 
-use rmcp::RoleServer;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, ErrorData, JsonObject, Tool};
-use rmcp::service::Peer;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::error::codes;
 use crate::providers::Providers;
+use crate::security::SecurityContext;
 use crate::traits::{
     CaptureProvider, InputProvider, Rect, UIAutomationProvider, VisionProvider, WindowInfo,
     WindowProvider,
@@ -31,9 +28,9 @@ use crate::traits::{
 /// (element lookup lands with Phase 2).
 const ELEMENT_NOT_FOUND: i32 = -32016;
 
-/// Policy-denial error constructors. The `denial_reason` is recorded in
-/// the audit log and returned as `data.denial_reason` so clients can
-/// distinguish `--readonly` from per-tool list violations.
+/// Policy-denial error constructors. The `denial_reason` is returned as
+/// `data.denial_reason` so clients can distinguish `--readonly` from
+/// per-tool list violations.
 fn policy_denied(tool: &str, reason: &str) -> ErrorData {
     let code = if reason == "readonly_mode" {
         codes::READ_ONLY_MODE
@@ -84,23 +81,15 @@ const CATALOG: &[(&str, &[&str])] = &[
             "find_icon",
             "wait_for_ui_element",
             "invoke_element",
-            "screen_record",
-            "screen_stream",
         ],
     ),
-    (
-        "automation",
-        &["sleep", "mouse_move_path", "system_command"],
-    ),
+    ("automation", &["sleep", "mouse_move_path"]),
     (
         "admin",
         &[
             "window_control",
             "get_windows",
             "get_active_window",
-            "get_action_history",
-            "replay_action",
-            "clear_action_history",
             "plugin_list",
             "plugin_run",
             "plugin_reload",
@@ -115,15 +104,13 @@ const CATALOG: &[(&str, &[&str])] = &[
 /// Every advertised tool definition, built once (schemas are static).
 fn all_tools() -> &'static [Tool] {
     static ALL: LazyLock<Vec<Tool>> = LazyLock::new(|| {
-        let mut v = Vec::with_capacity(40);
+        let mut v = Vec::with_capacity(32);
         v.extend(mouse::tools());
         v.extend(keyboard::tools());
         v.extend(vision::tools());
         v.extend(automation::tools());
         v.extend(admin::tools());
         v.extend(clipboard::tools());
-        v.extend(record::tools());
-        v.extend(stream::tools());
         v.extend(plugin::tools());
         v
     });
@@ -164,17 +151,15 @@ pub fn category_gate(name: &str, categories: Option<&[String]>) -> Option<ErrorD
     ))
 }
 
-/// `tools/list` with an optional runtime policy: per-key scoping on HTTP,
-/// default role on stdio. When `policy` is `None`, this is exactly
-/// [`list_tools`].
+/// `tools/list` with an optional runtime policy: the default role decides
+/// on stdio. When `policy` is `None`, this is exactly [`list_tools`].
 pub fn list_tools_for(
     categories: Option<&[String]>,
     policy: Option<&crate::security::policy::Policy>,
-    key_id: Option<&str>,
 ) -> Vec<Tool> {
     let mut tools = list_tools(categories);
     if let Some(policy) = policy {
-        let role = policy.resolve(key_id);
+        let role = policy.resolve();
         tools.retain(|t| policy.is_tool_allowed(role, &t.name));
     }
     tools
@@ -193,38 +178,24 @@ pub fn list_tools(categories: Option<&[String]>) -> Vec<Tool> {
 }
 
 /// Dispatch a `tools/call` request into the provider layer.
-///
-/// Every call - hit or miss - is audited. The secured wrapper
-/// [`call_tool_secured`] routes through the consent gate and adds the
-/// audit record.
 pub async fn call_tool(
     name: &str,
     args: serde_json::Map<String, Value>,
     providers: &Providers,
 ) -> Result<CallToolResult, ErrorData> {
-    call_tool_with_peer(name, args, providers, None).await
+    dispatch(name, &args, providers, None).await
 }
 
-/// [`call_tool`] with the request's MCP peer attached. Tools that emit
-/// server-initiated notifications (`screen_stream`'s per-frame notices)
-/// deliver them to this peer; `None` disables notification delivery.
-pub async fn call_tool_with_peer(
-    name: &str,
-    args: serde_json::Map<String, Value>,
-    providers: &Providers,
-    peer: Option<Peer<RoleServer>>,
-) -> Result<CallToolResult, ErrorData> {
-    dispatch(name, &args, providers, peer.as_ref()).await
-}
-
-/// The category-dispatch chain behind [`call_tool`]. Takes `&Map` so the
-/// secured wrapper can reuse `args` for consent binding and the audit
-/// hash without an extra clone.
+/// The category-dispatch chain. Takes `&Map` so the secured wrapper can
+/// reuse `args` for the policy hash without an extra clone. `security` is
+/// forwarded to the plugin leg (its exposed-tool category/policy
+/// conjuncts and per-step re-dispatch need it); `None` on the unsecured
+/// test path.
 async fn dispatch(
     name: &str,
     args: &Map<String, Value>,
     providers: &Providers,
-    peer: Option<&Peer<RoleServer>>,
+    security: Option<&SecurityContext>,
 ) -> Result<CallToolResult, ErrorData> {
     if let Some(r) = mouse::dispatch(name, args, providers).await {
         return r;
@@ -244,24 +215,18 @@ async fn dispatch(
     if let Some(r) = clipboard::dispatch(name, args, providers).await {
         return r;
     }
-    if let Some(r) = record::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = stream::dispatch(name, args, providers, peer).await {
-        return r;
-    }
-    if let Some(r) = plugin::dispatch(name, args, providers).await {
+    if let Some(r) = plugin::dispatch(name, args, providers, security).await {
         return r;
     }
     Err(unknown_tool(name))
 }
 
-/// Resolve a `window` selector for per-window capture (`screenshot`,
-/// `screen_stream`). `wlr-toplevel-*` stable identifiers pass through
-/// verbatim; a `get_windows` id that matches a live window resolves to
-/// its *title* - compositor ids like Hyprland's `0x...` addresses are
-/// not capture identifiers, but the window's title is; anything else
-/// passes through for the backend's own identifier/title match.
+/// Resolve a `window` selector for per-window capture (`screenshot`).
+/// `wlr-toplevel-*` stable identifiers pass through verbatim; a
+/// `get_windows` id that matches a live window resolves to its *title* -
+/// compositor ids like Hyprland's `0x...` addresses are not capture
+/// identifiers, but the window's title is; anything else passes through
+/// for the backend's own identifier/title match.
 pub(crate) async fn resolve_window_selector(providers: &Providers, window: &str) -> String {
     if window.starts_with("wlr-toplevel-") {
         return window.to_string();
@@ -275,54 +240,6 @@ pub(crate) async fn resolve_window_selector(providers: &Providers, window: &str)
     window.to_string()
 }
 
-/// `dispatch` for the secured path - identical except the admin leg uses
-/// [`admin::dispatch_secured`], so `replay_action` re-enters
-/// [`call_tool_secured`] for the recorded call: consent re-challenge,
-/// audit record, and metric sample on its own `{caller, tool, args_hash}`
-/// binding rather than an ungated Phase-0 replay.
-async fn dispatch_secured(
-    name: &str,
-    args: &Map<String, Value>,
-    providers: &Providers,
-    security: SecRef<'_>,
-    session_id: &str,
-    key_id: Option<&str>,
-    peer: Option<&Peer<RoleServer>>,
-) -> Result<CallToolResult, ErrorData> {
-    if let Some(r) = mouse::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = keyboard::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = vision::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = automation::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) =
-        admin::dispatch_secured(name, args, providers, security, session_id, key_id).await
-    {
-        return r;
-    }
-    if let Some(r) = clipboard::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = record::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = stream::dispatch(name, args, providers, peer).await {
-        return r;
-    }
-    if let Some(r) =
-        plugin::dispatch_secured(name, args, providers, security, session_id, key_id).await
-    {
-        return r;
-    }
-    Err(unknown_tool(name))
-}
-
 /// `-32601 MethodNotFound` for a name no category claimed.
 fn unknown_tool(name: &str) -> ErrorData {
     ErrorData::new(
@@ -332,573 +249,42 @@ fn unknown_tool(name: &str) -> ErrorData {
     )
 }
 
-/// Map a dispatch result onto the audit `outcome` vocabulary:
-/// `ok`, `tool_error` (`isError` result), `consent_required`, `error`.
-fn outcome_of(result: &Result<CallToolResult, ErrorData>) -> &'static str {
-    match result {
-        Ok(r) if r.is_error == Some(true) => "tool_error",
-        Ok(_) => "ok",
-        Err(e) if e.code == ErrorCode(codes::CONSENT_REQUIRED) => "consent_required",
-        Err(_) => "error",
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Secured dispatch - consent gate + audit + whitelist-constrained exec.
+// Secured dispatch - runtime access-control policy + category gate.
 // ---------------------------------------------------------------------------
 
-/// Shared-or-borrowed [`crate::security::SecurityContext`] handle accepted
-/// by [`call_tool_secured`].
-///
-/// `UltraNixServer` holds the context in an `Arc`; passing that
-/// `&Arc<SecurityContext>` ([`SecRef::Shared`]) lets the hash-chained
-/// audit append move onto `tokio::task::spawn_blocking` like the
-/// encrypted-history write (EFF-1). A plain `&SecurityContext`
-/// ([`SecRef::Borrowed`]) has no `'static` handle to move, so its audit
-/// records are appended inline - the record bytes are identical either
-/// way; only the executor placement differs.
-#[derive(Clone, Copy)]
-pub enum SecRef<'a> {
-    /// Borrowed context - audit appends run on the current task.
-    Borrowed(&'a crate::security::SecurityContext),
-    /// `Arc`-shared context - audit appends run on `spawn_blocking`.
-    Shared(&'a Arc<crate::security::SecurityContext>),
-}
-
-impl<'a> From<&'a crate::security::SecurityContext> for SecRef<'a> {
-    fn from(ctx: &'a crate::security::SecurityContext) -> Self {
-        Self::Borrowed(ctx)
-    }
-}
-
-impl<'a> From<&'a Arc<crate::security::SecurityContext>> for SecRef<'a> {
-    fn from(ctx: &'a Arc<crate::security::SecurityContext>) -> Self {
-        Self::Shared(ctx)
-    }
-}
-
-impl std::ops::Deref for SecRef<'_> {
-    type Target = crate::security::SecurityContext;
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Borrowed(ctx) => ctx,
-            Self::Shared(ctx) => ctx,
-        }
-    }
-}
-
-/// `-32015 ConsentRequired` - destructive call needs a challenge retry.
-fn consent_required(token: &str, expires_in_ms: u64, tool: &str) -> ErrorData {
-    ErrorData::new(
-        ErrorCode(codes::CONSENT_REQUIRED),
-        "consent required: destructive action; retry with consent_token",
-        Some(json!({
-            "kind": "ConsentRequired",
-            "consent_token": token,
-            "expires_in_ms": expires_in_ms,
-            "tool": tool,
-        })),
-    )
-}
-
-/// Whether `name`+`args` lands in the destructive consent class
-/// (docs/TOOLS.md §Destructive-Action Consent).
-fn is_destructive(name: &str, args: &Map<String, Value>) -> bool {
-    match name {
-        "system_command" | "clear_action_history" | "replay_action" => true,
-        // Clipboard writes destroy user state (and can plant hostile
-        // paste content) - same destructive class as the other mutating
-        // tools.
-        "clipboard_set" | "clipboard_clear" => true,
-        "window_control" => args.get("action").and_then(Value::as_str) == Some("close"),
-        _ => false,
-    }
-}
-
-/// Append one hash-chained audit record. On the [`SecRef::Shared`] path
-/// the <1 KiB write (+ day-rollover rotation/prune) runs on
-/// `spawn_blocking` like the encrypted-history append (EFF-1); a borrowed
-/// context records inline - identical bytes, only the executor placement
-/// differs. Errors are swallowed: an audit sink fault must never fail a
-/// tool call.
-async fn audit_record(
-    security: SecRef<'_>,
-    tool: &str,
-    args_hash: &str,
-    outcome: &'static str,
-    duration_ms: u64,
-    ctx: crate::security::audit::CallContext<'_>,
-    denial_reason: Option<&'static str>,
-) {
-    match security {
-        SecRef::Shared(sec) => {
-            let sec = Arc::clone(sec);
-            let tool = tool.to_string();
-            let args_hash = args_hash.to_string();
-            let denial_reason = denial_reason.map(str::to_string);
-            // CallContext borrows caller strings - own them for the move.
-            let key_id = ctx.key_id.map(str::to_string);
-            let caller = ctx.caller.map(str::to_string);
-            let consent = ctx.consent.map(str::to_string);
-            let res = tokio::task::spawn_blocking(move || {
-                sec.audit.record(
-                    &tool,
-                    &args_hash,
-                    outcome,
-                    duration_ms,
-                    crate::security::audit::CallContext {
-                        key_id: key_id.as_deref(),
-                        caller: caller.as_deref(),
-                        consent: consent.as_deref(),
-                    },
-                    denial_reason.as_deref(),
-                )
-            })
-            .await;
-            // Audit faults must not fail the tool call - but a dropped
-            // record must not be silent either.
-            match res {
-                Ok(Err(e)) => tracing::warn!(%e, "audit record failed"),
-                Err(e) => tracing::warn!(%e, "audit record task panicked"),
-                Ok(Ok(())) => {}
-            }
-        }
-        SecRef::Borrowed(sec) => {
-            if let Err(e) =
-                sec.audit
-                    .record(tool, args_hash, outcome, duration_ms, ctx, denial_reason)
-            {
-                tracing::warn!(%e, "audit record failed");
-            }
-        }
-    }
-}
-
-/// `tools/call` with the security pipeline applied: consent gate for the
-/// destructive class, real whitelist-constrained `system_command` exec,
-/// a hash-chained audit record for **every**call (accepted or rejected -
-/// SECURITY.md "Audit | Every invocation").
-///
-/// `security` accepts `&SecurityContext` or `&Arc<SecurityContext>` (see
-/// [`SecRef`]); the latter moves the audit append off the runtime worker.
-pub async fn call_tool_secured<'a>(
+/// `tools/call` with the runtime policy applied: the category gate
+/// (a filtered tool is `MethodNotFound`) and the per-caller policy check
+/// (`--readonly` / allow/deny lists deny with a policy-specific code).
+/// Every allowed call then dispatches through the normal provider chain.
+pub async fn call_tool_secured(
     name: &str,
     args: Map<String, Value>,
     providers: &Providers,
-    security: impl Into<SecRef<'a>>,
-    session_id: &str,
-    key_id: Option<&str>,
+    security: &SecurityContext,
 ) -> Result<CallToolResult, ErrorData> {
-    call_tool_secured_with_peer(name, args, providers, security, session_id, key_id, None).await
-}
-
-/// [`call_tool_secured`] with the request's MCP peer attached - see
-/// [`call_tool_with_peer`].
-#[allow(clippy::too_many_arguments)]
-pub async fn call_tool_secured_with_peer<'a>(
-    name: &str,
-    args: Map<String, Value>,
-    providers: &Providers,
-    security: impl Into<SecRef<'a>>,
-    session_id: &str,
-    key_id: Option<&str>,
-    peer: Option<Peer<RoleServer>>,
-) -> Result<CallToolResult, ErrorData> {
-    let security = security.into();
-    let t0 = std::time::Instant::now();
-    let mut args = args;
-    let argsv = Value::Object(args.clone());
-    let hash = crate::security::consent::args_hash(&argsv);
-    let destructive = is_destructive(name, &args);
-
     // Category gate (docs/API_VERSIONING.md "Category Filters"): a tool
-    // outside the enabled set is `MethodNotFound` - audited and metered
-    // like every other rejected call. Lives here (not in the server
-    // handler) so `replay_action`'s re-entry enforces it too.
+    // outside the enabled set is `MethodNotFound`. Lives here so the
+    // plugin-exposed-tool leg's own gate sits downstream in
+    // `plugin::dispatch` (those names are uncatalogued).
     if let Some(err) = category_gate(name, security.categories.as_deref()) {
-        let elapsed = t0.elapsed();
-        audit_record(
-            security,
-            name,
-            &hash,
-            "error",
-            elapsed.as_millis() as u64,
-            crate::security::audit::CallContext {
-                key_id,
-                caller: Some(key_id.unwrap_or(session_id)),
-                consent: None,
-            },
-            None,
-        )
-        .await;
         return Err(err);
     }
 
-    // Per-caller runtime policy: per-key scoping on HTTP, default role on
-    // stdio. Hidden tools are rejected with a policy-specific code and
-    // audited as denied.
-    let role = security.policy.resolve(key_id);
+    // Per-caller runtime policy: the default role on stdio. Hidden tools
+    // are rejected with a policy-specific code.
+    let role = security.policy.resolve();
     if !security.policy.is_tool_allowed(role, name) {
-        let elapsed = t0.elapsed();
         let reason =
             if role.readonly && !crate::security::policy::readonly_allowlist().contains(&name) {
                 "readonly_mode"
             } else {
                 "not_in_tool_list"
             };
-        audit_record(
-            security,
-            name,
-            &hash,
-            "denied",
-            elapsed.as_millis() as u64,
-            crate::security::audit::CallContext {
-                key_id,
-                caller: Some(key_id.unwrap_or(session_id)),
-                consent: None,
-            },
-            Some(reason),
-        )
-        .await;
         return Err(policy_denied(name, reason));
     }
 
-    // Resolve the execution-time target for target-scoped consent:
-    // window_control{close} binds the concrete window id at challenge
-    // time - the active window when `window` is absent, the unique
-    // selector match when present (docs/TOOLS.md - a target change
-    // between challenge and retry invalidates the token).
-    let resolved_target = if name == "window_control"
-        && args.get("action").and_then(Value::as_str) == Some("close")
-    {
-        match &providers.window {
-            Some(w) => {
-                resolve_close_target(w.as_ref(), args.get("window").and_then(Value::as_str)).await
-            }
-            None => None,
-        }
-    } else {
-        None
-    };
-
-    if destructive && !security.allow_destructive {
-        let supplied = args.get("consent_token").and_then(Value::as_str);
-        let ok = supplied.is_some_and(|t| {
-            security.consent.verify(
-                t,
-                key_id,
-                session_id,
-                name,
-                &argsv,
-                resolved_target.as_deref(),
-            )
-        });
-        if !ok {
-            audit_record(
-                security,
-                name,
-                &hash,
-                "consent_required",
-                t0.elapsed().as_millis() as u64,
-                crate::security::audit::CallContext {
-                    key_id,
-                    caller: Some(key_id.unwrap_or(session_id)),
-                    consent: None,
-                },
-                None,
-            )
-            .await;
-            let ch = match resolved_target.as_deref() {
-                Some(t) => security
-                    .consent
-                    .challenge_for_target(key_id, session_id, name, &argsv, t),
-                None => security.consent.challenge(key_id, session_id, name, &argsv),
-            };
-            return Err(consent_required(&ch.token, ch.expires_in_ms, name));
-        }
-    }
-
-    let consent_stamp = if destructive {
-        Some(if security.allow_destructive {
-            "bypassed"
-        } else {
-            "verified"
-        })
-    } else {
-        None
-    };
-
-    // Bind execution to the challenged identity (S-6): substituting the
-    // resolved window id for the (possibly absent) selector makes the
-    // admin leg take its exact-id path, so a selector that would now
-    // match a different window - or a focus change since the challenge -
-    // cannot redirect the close.
-    if let Some(id) = &resolved_target {
-        args.insert("window".into(), Value::String(id.clone()));
-    }
-
-    let result = if name == "system_command" {
-        exec_system_command(&args, &security).await
-    } else {
-        // `dispatch_secured`, not `call_tool`: the metric sample below is
-        // recorded with the full pipeline latency - routing through
-        // `call_tool` would double-count every secured call - and the
-        // admin leg must see the security context so `replay_action`
-        // re-enters this same gated+audited path for the recorded call.
-        dispatch_secured(
-            name,
-            &args,
-            providers,
-            security,
-            session_id,
-            key_id,
-            peer.as_ref(),
-        )
-        .await
-    };
-
-    // Every invocation - gated or not, ok or error - emits one metric
-    // sample and one hash-chained audit record (SECURITY.md "Audit | // Every invocation - accepted or rejected").
-    let elapsed = t0.elapsed();
-    let outcome = outcome_of(&result);
-    audit_record(
-        security,
-        name,
-        &hash,
-        outcome,
-        elapsed.as_millis() as u64,
-        crate::security::audit::CallContext {
-            key_id,
-            caller: Some(key_id.unwrap_or(session_id)),
-            consent: consent_stamp,
-        },
-        None,
-    )
-    .await;
-
-    // Encrypted action history: every replayable invocation appends to
-    // the context-scoped store (meta/history tools excluded - replaying
-    // them is meaningless and recording them is noise). The append does
-    // blocking file + crypto work, so it runs on `spawn_blocking`
-    // instead of a runtime worker (EFF-1).
-    if !admin::is_unrecorded(name, &argsv)
-        && let Ok(store) = security.history_arc()
-    {
-        // Strip the spent consent token - the store holds replayable
-        // args, and a recorded token is dead weight (replay re-challenges
-        // anyway).
-        let mut recorded = argsv.clone();
-        if let Some(obj) = recorded.as_object_mut() {
-            obj.remove("consent_token");
-        }
-        let rec = crate::security::history::NewActionRecord {
-            tool: name.to_string(),
-            args_json: recorded,
-            result_summary: result_summary(name, &result),
-            caller: key_id.unwrap_or(session_id).to_string(),
-            duration_ms: elapsed.as_millis() as u64,
-            outcome: outcome.to_string(),
-        };
-        let res = tokio::task::spawn_blocking(move || store.record(rec))
-        .await;
-        match res {
-            Ok(Err(e)) => tracing::warn!(%e, "history record failed"),
-            Err(e) => tracing::warn!(%e, "history record task panicked"),
-            Ok(Ok(_)) => {}
-        }
-    }
-    result
-}
-
-/// Concrete window id for a `window_control{close}` consent binding:
-/// `None` selector -> active window; `Some(sel)` -> exact id match, else
-/// unique case-insensitive title/class substring (mirrors the admin
-/// leg's selector rules). Unresolvable or ambiguous selectors yield
-/// `None` - dispatch then reports the real error unbound.
-async fn resolve_close_target(
-    window: &dyn WindowProvider,
-    selector: Option<&str>,
-) -> Option<String> {
-    // Focused-view-only backend (river): every close targets the focused
-    // view, which cannot be identified further - bind the token to the
-    // focused selector itself.
-    if let Some(fid) = window.focused_view_selector() {
-        return match selector {
-            None => Some(fid.to_string()),
-            Some(sel) => (sel == fid).then(|| fid.to_string()),
-        };
-    }
-    match selector {
-        None => window.active_window().await.ok().flatten().map(|w| w.id),
-        Some(sel) => {
-            let windows = window.list_windows().await.ok()?;
-            if let Some(w) = windows.iter().find(|w| w.id == sel) {
-                return Some(w.id.clone());
-            }
-            let needle = sel.to_lowercase();
-            let matches: Vec<&WindowInfo> = windows
-                .iter()
-                .filter(|w| {
-                    w.title.to_lowercase().contains(&needle)
-                        || w.class.to_lowercase().contains(&needle)
-                })
-                .collect();
-            (matches.len() == 1).then(|| matches[0].id.clone())
-        }
-    }
-}
-
-/// First text block of a tool result (or the error line) - the summary
-/// persisted beside each action-history record. `clipboard_get` is
-/// special-cased: clipboard contents are secrets-adjacent (password
-/// managers copy through the clipboard), so the summary keeps only the
-/// MIME type and payload length - never the payload itself, the same
-/// threat model as the `type_text`/`clipboard_set` arg redaction.
-/// `plugin_run` - and any plugin-exposed dynamic tool - is also
-/// special-cased: step payloads (which may come from secret-bearing
-/// tools like `clipboard_get`) are never persisted; only the plugin name
-/// and step count are recorded. The check is on the *result shape*
-/// (`{"plugin": ..., "steps_run": ...}`), not the dispatch name, so exposed
-/// tools are covered without a registry lookup on the record path.
-fn result_summary(tool: &str, result: &Result<CallToolResult, ErrorData>) -> String {
-    if let Ok(r) = result
-        && let Some(v) = r
-            .content
-            .first()
-            .and_then(ContentBlock::as_text)
-            .and_then(|t| serde_json::from_str::<Value>(&t.text).ok())
-        && v.get("plugin").and_then(Value::as_str).is_some()
-        && v.get("steps_run").and_then(Value::as_u64).is_some()
-    {
-        return format!(
-            "plugin={} steps={}",
-            v.get("plugin").and_then(Value::as_str).unwrap_or("?"),
-            v.get("steps_run").and_then(Value::as_u64).unwrap_or(0)
-        );
-    }
-    if tool == "clipboard_get"
-        && let Ok(r) = result
-    {
-        return r
-            .content
-            .first()
-            .and_then(ContentBlock::as_text)
-            .and_then(|t| serde_json::from_str::<Value>(&t.text).ok())
-            .map(|v| {
-                format!(
-                    "mime={} len={}",
-                    v.get("mime").and_then(Value::as_str).unwrap_or("?"),
-                    v.get("text").and_then(Value::as_str).map_or(0, str::len)
-                )
-            })
-            .unwrap_or_else(|| "<clipboard read>".into());
-    }
-    match result {
-        Ok(r) => r
-            .content
-            .first()
-            .and_then(ContentBlock::as_text)
-            .map(|t| t.text.clone())
-            .unwrap_or_else(|| "<non-text result>".into()),
-        Err(e) => format!("-{:05} {}", e.code.0, e.message),
-    }
-}
-
-/// Real `system_command` exec: whitelist validation -> pinned absolute
-/// binary -> spawn, 15 s timeout, 64 KiB stdout/stderr truncation
-/// (docs/TOOLS.md contract). Never reaches a shell.
-async fn exec_system_command(
-    args: &Map<String, Value>,
-    security: &crate::security::SecurityContext,
-) -> Result<CallToolResult, ErrorData> {
-    let command = args
-        .get("command")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid_params("system_command: missing `command`"))?;
-    let cmd_args: Vec<String> = args
-        .get("args")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // grim needs a server-supplied output path inside a fresh 0700 dir.
-    let capture_dir = if command == "grim" {
-        Some(crate::security::captures::fresh_capture_dir().map_err(|e| {
-            ErrorData::new(ErrorCode::INTERNAL_ERROR, format!("capture dir: {e}"), None)
-        })?)
-    } else {
-        None
-    };
-    let capture_out = capture_dir.as_ref().map(|d| d.join("capture.png"));
-
-    let inv = security
-        .pins
-        .validate_command(command, &cmd_args, capture_out.as_deref())
-        .map_err(|e| whitelist_error_data(&e))?;
-
-    // Pinned absolute path, scrubbed environment (S-10), kill-on-drop so
-    // a timed-out wait still reaps the child, 15 s budget, 4 MiB
-    // stdout/stderr capture via `spawn::output_within` (unbounded
-    // post-exit buffering removed in v1.2.0). The outer timeout
-    // preserves the `{"timed_out": true}` contract; the inner bound is
-    // a defensive backstop only.
-    let argv: Vec<&str> = inv.argv[1..].iter().map(String::as_str).collect();
-    let mut cmd = crate::security::spawn::command(&inv.abs_path, &argv);
-    let out = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        crate::security::spawn::output_within(&mut cmd, std::time::Duration::from_secs(30)),
-    )
-    .await;
-
-    // Unlink the server-supplied capture file after use (unlink-after-use).
-    if let Some(d) = &capture_dir {
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    match out {
-        Err(_) => Ok(json_result(&json!({"timed_out": true}))),
-        Ok(Err(e)) => Ok(tool_error(format!("spawn failed: {e}"))),
-        Ok(Ok(o)) => Ok(json_result(&json!({
-            "exit_code": o.status.code().unwrap_or(-1),
-            "stdout": truncate64k(&o.stdout),
-            "stderr": truncate64k(&o.stderr),
-        }))),
-    }
-}
-
-/// `WhitelistError` -> the documented JSON-RPC code + `data.kind`
-/// (docs/TOOLS.md error taxonomy): not-whitelisted and argument
-/// constraints -> `-32003`, path whitelist -> `-32004`, sanitization ->
-/// `-32006`.
-fn whitelist_error_data(e: &crate::security::whitelist::WhitelistError) -> ErrorData {
-    use crate::security::whitelist::WhitelistError as W;
-    let (code, kind) = match e {
-        W::Sanitize(_) => (codes::SANITIZATION_REJECTED, "SanitizationRejected"),
-        W::Path(_) => (codes::PATH_NOT_WHITELISTED, "PathNotWhitelisted"),
-        W::NotWhitelisted(_) => (codes::COMMAND_NOT_WHITELISTED, "CommandNotWhitelisted"),
-        W::ArgConstraint { .. } => (codes::ARG_CONSTRAINT_VIOLATION, "ArgConstraintViolation"),
-    };
-    let detail = e.to_string();
-    ErrorData::new(
-        ErrorCode(code),
-        detail.clone(),
-        Some(json!({"kind": kind, "detail": detail})),
-    )
-}
-
-fn truncate64k(bytes: &[u8]) -> String {
-    const MAX: usize = 64 * 1024;
-    let s = String::from_utf8_lossy(bytes);
-    if s.len() > MAX {
-        s[..MAX].to_string()
-    } else {
-        s.into_owned()
-    }
+    dispatch(name, &args, providers, Some(security)).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1144,7 +530,7 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        assert_eq!(kb_admin.len(), 11);
+        assert_eq!(kb_admin.len(), 5);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));
@@ -1258,27 +644,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn system_command_is_validated_stub() {
-        let r = call_tool(
-            "system_command",
-            args(json!({"command": "slurp", "args": ["-f", "%x %y %w %h"]})),
-            &Providers::all_mocks(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(r.is_error, Some(false));
-        // metacharacters are rejected
-        let err = call_tool(
-            "system_command",
-            args(json!({"command": "slurp", "args": ["a;rm -rf /"]})),
-            &Providers::all_mocks(),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code.0, -32006);
-    }
-
-    #[tokio::test]
     async fn window_control_validates_action_params() {
         // move requires x,y
         let err = call_tool(
@@ -1321,133 +686,12 @@ mod tests {
         assert_eq!(base64_encode(&[0xFF, 0xFE]), "//4=");
     }
 
-    // --- dispatch instrumentation: complete audit coverage ---
-
-    fn security_in(dir: &std::path::Path) -> crate::security::SecurityContext {
-        crate::security::SecurityContext::new(dir, false).expect("security context")
-    }
-
-    #[tokio::test]
-    async fn secured_dispatch_audits_every_tool_and_verifies_chain() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = security_in(tmp.path());
-        let providers = Providers::all_mocks();
-
-        // Non-destructive tools across categories - previously unaudited.
-        for (name, a) in [
-            ("mouse_click", json!({"x": 1, "y": 2})),
-            ("type_text", json!({"text": "hi", "delay_ms": 0})),
-            ("get_windows", json!({})),
-        ] {
-            call_tool_secured(name, args(a), &providers, &sec, "sess-t", None)
-                .await
-                .unwrap();
-        }
-        // Destructive call without a token: audited as consent_required.
-        let err = call_tool_secured(
-            "system_command",
-            args(json!({"command": "slurp"})),
-            &providers,
-            &sec,
-            "sess-t",
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code.0, codes::CONSENT_REQUIRED);
-
-        let log_path = tmp.path().join("logs").join("audit.jsonl");
-        let content = std::fs::read_to_string(&log_path).unwrap();
-        let lines: Vec<&str> = content.lines().collect();
-        assert_eq!(lines.len(), 4, "every call must produce one record");
-        let tools: Vec<String> = lines
-            .iter()
-            .map(|l| {
-                serde_json::from_str::<Value>(l).unwrap()["tool"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
-            .collect();
-        assert_eq!(
-            tools,
-            ["mouse_click", "type_text", "get_windows", "system_command"]
-        );
-        let last: Value = serde_json::from_str(lines[3]).unwrap();
-        assert_eq!(last["outcome"], "consent_required");
-        assert_eq!(last["caller"], "sess-t");
-        // The mixed-tool chain verifies end-to-end.
-        assert!(crate::security::audit::verify_chain_at(&log_path).unwrap());
-    }
-
-    #[tokio::test]
-    async fn audit_records_args_hash_never_raw_args() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = security_in(tmp.path());
-        let providers = Providers::all_mocks();
-
-        let secret_args = json!({"text": "s3cr3t-blob", "delay_ms": 0});
-        call_tool_secured(
-            "type_text",
-            args(secret_args.clone()),
-            &providers,
-            &sec,
-            "sess-h",
-            None,
-        )
-        .await
-        .unwrap();
-
-        let content = std::fs::read_to_string(tmp.path().join("logs").join("audit.jsonl")).unwrap();
-        assert!(
-            !content.contains("s3cr3t-blob"),
-            "raw argument text must never reach the audit log"
-        );
-        let line: Value = serde_json::from_str(content.trim()).unwrap();
-        assert_eq!(
-            line["args_hash"].as_str().unwrap(),
-            crate::security::consent::args_hash(&secret_args),
-            "args_hash must be the canonical consent-gate hash"
-        );
-        assert_eq!(line["caller"], "sess-h");
-    }
-
-    #[tokio::test]
-    async fn secured_dispatch_accepts_arc_context() {
-        // `&Arc<SecurityContext>` selects SecRef::Shared - the audit
-        // append runs on `spawn_blocking`, awaited before return.
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = std::sync::Arc::new(security_in(tmp.path()));
-        let providers = Providers::all_mocks();
-
-        call_tool_secured(
-            "mouse_click",
-            args(json!({"x": 1, "y": 2})),
-            &providers,
-            &sec,
-            "sess-arc",
-            None,
-        )
-        .await
-        .unwrap();
-
-        let content = std::fs::read_to_string(tmp.path().join("logs").join("audit.jsonl")).unwrap();
-        let line: Value = serde_json::from_str(content.trim()).unwrap();
-        assert_eq!(line["tool"], "mouse_click");
-        assert_eq!(line["caller"], "sess-arc");
-    }
-
     // --- runtime access-control policy (ADR 0010) ---
 
-    fn policy_sec(
-        dir: &std::path::Path,
-        f: impl FnOnce(&mut crate::security::policy::Policy),
-    ) -> crate::security::SecurityContext {
-        let mut sec = security_in(dir);
+    fn policy_sec(f: impl FnOnce(&mut crate::security::policy::Policy)) -> SecurityContext {
         let mut p = crate::security::policy::Policy::default();
         f(&mut p);
-        sec.set_policy(p);
-        sec
+        SecurityContext::new(p)
     }
 
     #[test]
@@ -1459,7 +703,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let names: Vec<String> = list_tools_for(None, Some(&p), None)
+        let names: Vec<String> = list_tools_for(None, Some(&p))
             .iter()
             .map(|t| t.name.to_string())
             .collect();
@@ -1469,15 +713,14 @@ mod tests {
         assert!(!names.contains(&"invoke_element".to_string()));
         assert!(!names.contains(&"clipboard_get".to_string()));
         assert!(!names.contains(&"screen_highlight".to_string()));
-        assert!(!names.contains(&"get_action_history".to_string()));
-        assert!(!names.contains(&"system_command".to_string()));
+        assert!(!names.contains(&"mouse_click".to_string()));
+        assert!(!names.contains(&"plugin_run".to_string()));
         assert_eq!(names.len(), 14);
     }
 
     #[tokio::test]
-    async fn readonly_call_is_denied_and_audited() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = policy_sec(tmp.path(), |p| {
+    async fn readonly_call_is_denied() {
+        let sec = policy_sec(|p| {
             p.default_role.readonly = true;
         });
         let providers = Providers::all_mocks();
@@ -1486,50 +729,36 @@ mod tests {
             args(json!({"text": "x"})),
             &providers,
             &sec,
-            "sess-readonly",
-            None,
         )
         .await
         .unwrap_err();
         assert_eq!(err.code.0, codes::READ_ONLY_MODE);
         assert_eq!(err.data.as_ref().unwrap()["denial_reason"], "readonly_mode");
         assert_eq!(err.data.as_ref().unwrap()["kind"], "ReadOnlyMode");
-
-        let content = std::fs::read_to_string(tmp.path().join("logs").join("audit.jsonl")).unwrap();
-        let line: Value = serde_json::from_str(content.trim()).unwrap();
-        assert_eq!(line["tool"], "type_text");
-        assert_eq!(line["outcome"], "denied");
-        assert_eq!(line["denial_reason"], "readonly_mode");
     }
 
     #[tokio::test]
     async fn allowlist_denies_unlisted_tool() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = policy_sec(tmp.path(), |p| {
-            p.default_role.allow_tools = Some(["screenshot".to_string()].into_iter().collect());
+        let sec = policy_sec(|p| {
+            p.default_role.allow_tools =
+                Some(["screenshot".to_string()].into_iter().collect());
         });
         let providers = Providers::all_mocks();
         let err = call_tool_secured(
-            "system_command",
-            args(json!({"command": "slurp", "args": []})),
+            "mouse_click",
+            args(json!({"x": 1, "y": 2})),
             &providers,
             &sec,
-            "sess-allow",
-            None,
         )
         .await
         .unwrap_err();
         assert_eq!(err.code.0, codes::NOT_IN_TOOL_LIST);
-
-        let content = std::fs::read_to_string(tmp.path().join("logs").join("audit.jsonl")).unwrap();
-        let line: Value = serde_json::from_str(content.trim()).unwrap();
-        assert_eq!(line["denial_reason"], "not_in_tool_list");
+        assert_eq!(err.data.as_ref().unwrap()["denial_reason"], "not_in_tool_list");
     }
 
     #[tokio::test]
     async fn denylist_overrides_category_and_allowlist() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = policy_sec(tmp.path(), |p| {
+        let sec = policy_sec(|p| {
             p.default_role.deny_tools.insert("screenshot".to_string());
         });
         let providers = Providers::all_mocks();
@@ -1538,8 +767,6 @@ mod tests {
             args(json!({})),
             &providers,
             &sec,
-            "sess-deny",
-            None,
         )
         .await
         .unwrap_err();
@@ -1547,56 +774,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn per_key_scope_applies_to_call_tool() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sec = policy_sec(tmp.path(), |p| {
-            p.roles.insert(
-                "analyst".to_string(),
-                crate::security::policy::Role {
-                    allow_tools: Some(
-                        ["screenshot".to_string(), "get_windows".to_string()]
-                            .into_iter()
-                            .collect(),
-                    ),
-                    ..Default::default()
-                },
-            );
-            p.keys.insert("key-1".to_string(), "analyst".to_string());
+    async fn category_gate_hides_tool_under_filter() {
+        let mut sec = policy_sec(|p| {
+            p.default_role.deny_tools.insert("nothing".to_string());
         });
+        sec.categories = Some(vec!["mouse".to_string()]);
         let providers = Providers::all_mocks();
-        // key-1 is scoped to the analyst role - type_text is denied.
+        // `screenshot` is `vision` - filtered out -> MethodNotFound.
         let err = call_tool_secured(
-            "type_text",
-            args(json!({"text": "x"})),
-            &providers,
-            &sec,
-            "sess-keyed",
-            Some("key-1"),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code.0, codes::NOT_IN_TOOL_LIST);
-        // The mapped role still permits its own tools.
-        call_tool_secured(
             "screenshot",
             args(json!({})),
             &providers,
             &sec,
-            "sess-keyed",
-            Some("key-1"),
         )
         .await
-        .unwrap();
-        // An unknown key falls back to the default role (all allowed).
-        call_tool_secured(
-            "type_text",
-            args(json!({"text": "x"})),
-            &providers,
-            &sec,
-            "sess-other",
-            Some("unknown-key"),
-        )
-        .await
-        .unwrap();
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::METHOD_NOT_FOUND);
+        assert_eq!(err.data.as_ref().unwrap()["kind"], "CategoryDisabled");
     }
 }

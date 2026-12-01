@@ -10,8 +10,8 @@
 //! of one integration binary on threads inside a single process, so a test
 //! rewriting `PATH` would race a sibling's `which()`/`find_on_path` probe.
 //! All of them therefore serialize on [`ENV_LOCK`] - the same env_guard
-//! precedent used by the in-process lib tests in `src/security/history.rs`
-//! and `src/state.rs`. `EnvGuard` snapshots each var it touches and restores
+//! precedent used by the in-process lib tests in `src/state.rs`.
+//! `EnvGuard` snapshots each var it touches and restores
 //! it on drop (panic included), and is always declared *after* the lock
 //! guard so the restore still happens under the lock (drops run in reverse
 //! declaration order).

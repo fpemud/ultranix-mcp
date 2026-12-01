@@ -6,8 +6,16 @@ window management, semantic UI inspection) built on Rust 2024 + the `rmcp`
 SDK, Wayland-native with a Hyprland-first backend ladder.
 
 **Position:**the Linux sibling of `ultramac-mcp` (macOS, TypeScript) and
-`UltraWin-MCP` (Windows, Rust) - completing a tri-OS, single-governance-model
-desktop-automation family.
+`UltraWin-MCP` (Windows, Rust) - completing a tri-OS desktop-automation
+family.
+
+> **Note (post-v1.4.1).**The enterprise governance surface referenced
+> throughout this analysis (audit JSONL, AES-256-GCM encrypted history,
+> consent gate, `--allow-destructive`, `--policy` config) was **removed**
+> from ultranix-mcp in this release. The remaining security surface is the
+> CLI-driven `--readonly`/`--allow-tools`/`--deny-tools` access-control
+> policy plus input sanitization. Historical claims below that describe the
+> removed governance features no longer describe the shipped product.
 
 > **Confidence note.**Sibling-project facts come from direct codebase review
 > of ultramac/ultrawin. Ecosystem figures reuse the mid-2026 MCP landscape
@@ -37,13 +45,12 @@ desktop-automation family.
   **That fragmentation is still the moat**: whoever solves the backend
   ladder correctly owns the category.
 - ultranix-mcp's positioning: **the first Linux desktop MCP combining a
-  cross-compositor capability-probed fallback ladder, a full governance
-  surface (auth/audit/encryption/consent), and a tri-OS sibling tool
+  cross-compositor capability-probed fallback ladder, a runtime
+  access-control policy, and a tri-OS sibling tool
   contract**- compositor protocols where they exist (Hyprland needs *zero*
   privilege), `grim`/`slurp` capture on other wlroots sessions, AT-SPI2 for
   deterministic semantic targeting (`invoke_element` ships at v1.0.0), and
-  the Ultra\*-family governance surface (audit JSONL, consent gate,
-  AES-256-GCM history).
+  input sanitization plus CLI-driven tool access control.
 
 ---
 
@@ -57,7 +64,7 @@ observability**(SIEM-able logs), **AT-SPI semantic UI**
 
 | Server / approach | Wayland-native | Hyprland IPC | Security layers | Observability | AT-SPI semantic UI | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | --- |
-| **ultranix-mcp**(this) | wlr protocols + grim/slurp | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 38 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
+| **ultranix-mcp**(this) | wlr protocols + grim/slurp | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/runtime access-control policy | | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 32 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
 | **ultramac-mcp**(macOS sibling) | n/a | n/a | `umcp_*`, rate limit, sanitize, AES-256-GCM, audit | Prometheus, Winston logs | macOS AX tree + OCR/icon-find | Proves the governance model; TypeScript/Bun |
 | **UltraWin-MCP**(Windows sibling) | n/a | n/a | `uwcp_*` keys, audit, encrypted history | metrics | UIA3 cached tree | Proves the Rust trait-provider architecture ultranix-mcp adopts |
 | **hypruse**(IlyasKhallouki/hypruse) | `zwlr_virtual_pointer` + `wtype` + `grim` | `hyprctl` IPC window ops | none - no auth, audit, rate limit, encryption | | AT-SPI via `busctl`, incl. `click_ui` element actions | **Direct incumbent on the Hyprland wedge**- PyPI-listed; already ships AT-SPI actions and cursor-position workarounds; Hyprland-only, no governance |
@@ -109,7 +116,7 @@ ladder architecture.
    workflows). Hyprland-first is still the right wedge - but it is *held*,
    not open: hypruse already ships `hyprctl` IPC depth, wlr input, and
    AT-SPI actions there. The differentiation must therefore be the ladder
-   plus governance, not Hyprland support alone.
+   plus access control, not Hyprland support alone.
 
 ---
 
@@ -121,7 +128,7 @@ ladder architecture.
   `ProviderUnavailable` elsewhere), closing the Phase-2 gap - but
   hypruse's cursor-position workarounds and element-action depth remain
   the reference to beat. The counters that differentiate are the
-  governance surface and the cross-compositor ladder.
+  runtime access-control policy and the cross-compositor ladder.
 - **Pure-vision commoditization.**If "computer use" models get good enough
   to click screenshots blind, semantic-UI advantage shrinks. Counter:
   ultranix-mcp keeps both - ONNX `ort` vision *and* AT-SPI2 - and
@@ -142,20 +149,20 @@ ladder architecture.
   documented. All value is currently latent.
 - **Copycat risk is low but real**- a compositor vendor (e.g. a KDE/GNOME
   project) could ship an official MCP; the defense is the cross-compositor
-  ladder + governance surface, which a single-DE tool won't replicate.
+  ladder + runtime access control, which a single-DE tool won't replicate.
 
 ---
 
 ## 5. Positioning statement
 
 > **ultranix-mcp is the first Linux desktop MCP combining a
-> cross-compositor capability-probed fallback ladder, a full governance
-> surface (audit, encryption, consent), and a tri-OS sibling tool
+> cross-compositor capability-probed fallback ladder, a runtime
+> access-control policy, and a tri-OS sibling tool
 > contract.**It gives MCP clients real control of a Linux session -
 > compositor-grade input injection and capture on Hyprland with zero
 > privilege, native window IPC on GNOME/KDE, AT-SPI2 semantic
-> targeting plus ONNX vision - wrapped in the enterprise governance surface
-> (sanitization, AES-256-GCM history, JSONL audit)
+> targeting plus ONNX vision - wrapped in the security surface
+> (input sanitization, CLI-driven tool access control)
 > proven by its macOS and Windows siblings. Individual
 > competitors beat single axes - hypruse on Hyprland depth, kde-mcp /
 > gnome-ui-mcp on their DEs - but no single one offers the bundle.
@@ -175,16 +182,17 @@ registry traffic), and **the tiling-WM community**(Hyprland alone sustains
 a large, vocal, Arch-centric user base that drives early adoption and
 content). This is a **contested-but-differentiated**market, not a
 greenfield: installs are earned against hypruse and the single-DE servers on
-capability coverage, and against the whole field on governance - the
+capability coverage, and on the security posture of the runtime
+access-control policy - the
 audience above is the pool, not a captured base. Realistic near-term TAM:
 **tens of thousands of individual installs**on the OSS tier; the
 enterprise tier targets the smaller set of
 organizations standardizing Linux workstations/VDI for AI-augmented dev
-teams - where governance, not tool count, is the buying criterion. Pricing
+teams - where security posture, not tool count, is the buying criterion. Pricing
 bands follow the family analysis: free OSS core; **$19-49/mo enterprise**
-(priority support, policy knobs, audit-export, SIEM integration) once the
-post-v1 policy surface lands - the v1.0.0 governance core (consent,
-sanitization, audit, encrypted history) is already shipped.
+(priority support, access-control knobs) once the
+post-v1 policy surface lands - the runtime access-control policy
+(input sanitization + CLI-driven tool access control) is already shipped.
 
 ---
 
@@ -199,16 +207,16 @@ sanitization, audit, encrypted history) is already shipped.
 3. **Hyprland community seeding.**Presence where the users are: Hyprland
    Discord/forums, r/hyprland, CachyOS community channels, dotfiles repos.
    Demo asset: a screen recording of an agent driving a real Hyprland
-   session with zero privilege and a live `audit.jsonl` tail.
+   session with zero privilege and a live access-control denial.
 4. **Family cross-promotion.**Link the tri-OS story in all three READMEs -
-   "one governance model across macOS/Windows/Linux" is a differentiator
+   "one security model across macOS/Windows/Linux" is a differentiator
    none of the single-OS competitors can claim.
 5. **Docs-as-marketing.**The runtime permission matrix
    (`docs/PACKAGING.md` §5), the provider fallback chains, and the honest
    Wayland-portability story are the content that earns trust in this
    audience.
-6. **Enterprise lane.**The governance docs + SIEM snippets are shipped
-   (`docs/ENTERPRISE_PLAN.md` §5); the SOC2-posture language differentiates
+6. **Enterprise lane.**The security docs are shipped
+   (`docs/ENTERPRISE_PLAN.md`); the security-posture language differentiates
    against every Linux alternative even before the paid tier exists.
 
 ---
@@ -219,11 +227,12 @@ sanitization, audit, encrypted history) is already shipped.
 - Registry listings count + referral traffic; `awesome-mcp` merge.
 - Community: Hyprland/Arch channel mentions, stars, third-party dotfiles
   adopting the service unit.
-- Enterprise: policy-knob feature requests (leading indicator of post-v1
-  pull), SIEM-config questions, read-only-mode deployments.
+- Enterprise: access-control feature requests (leading indicator of post-v1
+  pull), read-only-mode deployments.
 
 ---
 
 *Companion to `docs/PACKAGING.md` (distribution) and
-`docs/ENTERPRISE_PLAN.md` (governance). Ecosystem figures inherited from
+`docs/ENTERPRISE_PLAN.md` (superseded governance plan). Ecosystem figures
+inherited from
 `ultramac/docs/MARKET_ANALYSIS.md` - verify before external citation.*

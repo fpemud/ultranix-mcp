@@ -71,7 +71,7 @@ FROM debian:trixie-slim
 # whitelisted helper binaries the providers shell out to at RUNTIME (they
 # are resolved on PATH / pinned at startup - missing ones simply drop that
 # backend rung):
-#   grim, slurp           - wlroots capture/region (system_command whitelist)
+#   grim, slurp           - wlroots capture/region (pinned capture helper)
 #   wl-clipboard          - wl-copy/wl-paste (Wayland clipboard)
 #   dbus                  - session bus for zbus (AT-SPI2 / GNOME Shell IPC)
 #                           when the host bus socket is not mounted

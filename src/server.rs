@@ -20,11 +20,9 @@ pub struct UltraNixServer {
     providers: Arc<Providers>,
     /// Enabled categories (`None` = all).
     categories: Option<Arc<Vec<String>>>,
-    /// Security pipeline (consent gate, audit, pinned binaries).
-    /// `None` = Phase-0 unsecured mode (tests).
+    /// Security pipeline (runtime access-control policy + category gate).
+    /// `None` = unsecured mode (tests).
     security: Option<Arc<crate::security::SecurityContext>>,
-    /// CSPRNG session id binding consent tokens on stdio.
-    session_id: Arc<str>,
     /// Live registry of plugin-exposed tools (manifest `tool`
     /// sections). Rescanned per request - `plugin_reload` needs no
     /// cache flush, and no `tools/list_changed` notification is
@@ -42,7 +40,6 @@ impl UltraNixServer {
                 Some(Arc::new(categories))
             },
             security: None,
-            session_id: Arc::from("stdio-unbound"),
             plugin_tools: crate::plugins::ToolRegistry::ambient(),
         }
     }
@@ -60,13 +57,9 @@ impl UltraNixServer {
     /// enabled, the caller's role allows `plugin_run`, and the tool's
     /// own name passes the role's allow/deny - mirroring the
     /// dispatch-time conjuncts in `tools::plugin::run_exposed_tool`.
-    async fn advertised_tools(
-        &self,
-        policy: Option<&crate::security::policy::Policy>,
-        key_id: Option<&str>,
-    ) -> Vec<Tool> {
+    async fn advertised_tools(&self, policy: Option<&crate::security::policy::Policy>) -> Vec<Tool> {
         let cats = self.categories.as_deref().map(|v| v.as_slice());
-        let mut list = tools::list_tools_for(cats, policy, key_id);
+        let mut list = tools::list_tools_for(cats, policy);
         // Plugin tools are uncatalogued - they inherit plugin_run's
         // category, so a filter that removes `admin` removes them too.
         if tools::category_gate("plugin_run", cats).is_some() {
@@ -74,7 +67,7 @@ impl UltraNixServer {
         }
         // A role that may not run plugins sees none of their tools.
         let role_allows_plugins = policy
-            .map(|p| p.is_tool_allowed(p.resolve(key_id), "plugin_run"))
+            .map(|p| p.is_tool_allowed(p.resolve(), "plugin_run"))
             .unwrap_or(true);
         if !role_allows_plugins {
             return list;
@@ -94,7 +87,7 @@ impl UltraNixServer {
             // An allowlist role hides plugin tools it does not name -
             // `Role::allows` semantics, same as dispatch.
             Some(p) => {
-                let role = p.resolve(key_id);
+                let role = p.resolve();
                 list.extend(
                     dynamic
                         .into_iter()
@@ -106,28 +99,13 @@ impl UltraNixServer {
         list
     }
 
-    /// Whether `name` is a registered plugin-exposed tool - a live
-    /// scan on the blocking pool.
-    async fn is_plugin_tool(&self, name: &str) -> bool {
-        let registry = self.plugin_tools.clone();
-        let name = name.to_string();
-        tokio::task::spawn_blocking(move || registry.resolve(&name).is_some())
-            .await
-            .unwrap_or(false)
-    }
-
-    /// Attach the security context and caller-identity session id.
-    /// The configured category set is mirrored onto the context so the
-    /// secured dispatch path - including `replay_action` re-entry -
-    /// enforces the same filter `tools/list` advertises.
-    pub fn with_security(
-        mut self,
-        mut security: crate::security::SecurityContext,
-        session_id: String,
-    ) -> Self {
+    /// Attach the security context. The configured category set is
+    /// mirrored onto the context so the dispatch path - including
+    /// plugin-exposed tools - enforces the same filter `tools/list`
+    /// advertises.
+    pub fn with_security(mut self, mut security: crate::security::SecurityContext) -> Self {
         security.categories = self.categories.as_deref().map(|v| v.to_vec());
         self.security = Some(Arc::new(security));
-        self.session_id = Arc::from(session_id.as_str());
         self
     }
 
@@ -153,7 +131,7 @@ impl ServerHandler for UltraNixServer {
             "providers": self.providers.backend_names,
             "features": {
                 "spatialFocus": true,
-                "actionHistory": true,
+                "actionHistory": false,
                 "imageContent": true,
             }
         });
@@ -178,7 +156,7 @@ impl ServerHandler for UltraNixServer {
         // decides the advertised surface.
         let policy = self.security.as_ref().map(|sec| &sec.policy);
         Ok(ListToolsResult {
-            tools: self.advertised_tools(policy, None).await,
+            tools: self.advertised_tools(policy).await,
             ..Default::default()
         })
     }
@@ -191,49 +169,10 @@ impl ServerHandler for UltraNixServer {
         let args = params.arguments.unwrap_or_default();
         let result = match &self.security {
             Some(sec) => {
-                tools::call_tool_secured_with_peer(
-                    &params.name,
-                    args,
-                    &self.providers,
-                    sec,
-                    &self.session_id,
-                    None,
-                    Some(context.peer.clone()),
-                )
-                .await
+                tools::call_tool_secured(&params.name, args, &self.providers, sec).await
             }
-            // Unsecured path still honours the category filter - a
-            // filtered tool is MethodNotFound, not merely unlisted.
-            None => match tools::category_gate(
-                &params.name,
-                self.categories.as_deref().map(|v| v.as_slice()),
-            ) {
-                Some(err) => Err(err),
-                None => {
-                    // A non-catalog name may be a plugin-exposed tool;
-                    // those inherit `plugin_run`'s category, so a
-                    // filter that excludes `admin` must gate them here
-                    // (the secured path applies the same conjunct in
-                    // `tools::plugin::run_exposed_tool`).
-                    if tools::category_of(&params.name).is_none()
-                        && self.is_plugin_tool(&params.name).await
-                        && let Some(err) = tools::category_gate(
-                            "plugin_run",
-                            self.categories.as_deref().map(|v| v.as_slice()),
-                        )
-                    {
-                        Err(err)
-                    } else {
-                        tools::call_tool_with_peer(
-                            &params.name,
-                            args,
-                            &self.providers,
-                            Some(context.peer.clone()),
-                        )
-                        .await
-                    }
-                }
-            },
+            // Unsecured path (tests) - no policy or category filter.
+            None => tools::call_tool(&params.name, args, &self.providers).await,
         };
         // API_VERSIONING §Version Metadata - every tools/call result
         // carries server identity in `_meta`.
@@ -304,7 +243,7 @@ mod tests {
         let dir = tmp.path().join("plugins");
         write_plugin(&dir, "d.json", DEPLOY);
         let s = server_with(&dir, vec![]);
-        let list = s.advertised_tools(None, None).await;
+        let list = s.advertised_tools(None).await;
         // The static catalog is intact and the plugin tool is appended.
         assert!(names(&list).contains(&"plugin_run".to_string()));
         let t = list
@@ -330,7 +269,7 @@ mod tests {
         let dir = tmp.path().join("plugins");
         write_plugin(&dir, "d.json", DEPLOY);
         let s = server_with(&dir, vec![]);
-        assert!(names(&s.advertised_tools(None, None).await).contains(&"deploy_notes".to_string()));
+        assert!(names(&s.advertised_tools(None).await).contains(&"deploy_notes".to_string()));
         write_plugin(
             &dir,
             "o.json",
@@ -341,14 +280,14 @@ mod tests {
                 "steps": [{"tool": "sleep"}]
             }"#,
         );
-        let list = s.advertised_tools(None, None).await;
+        let list = s.advertised_tools(None).await;
         let found = names(&list);
         assert!(found.contains(&"deploy_notes".to_string()));
         assert!(found.contains(&"other_tool".to_string()));
         // Removing the file unregisters it - no explicit reload needed.
         std::fs::remove_file(dir.join("d.json")).unwrap();
         assert!(
-            !names(&s.advertised_tools(None, None).await).contains(&"deploy_notes".to_string())
+            !names(&s.advertised_tools(None).await).contains(&"deploy_notes".to_string())
         );
     }
 
@@ -360,12 +299,12 @@ mod tests {
         let dir = tmp.path().join("plugins");
         write_plugin(&dir, "d.json", DEPLOY);
         let s = server_with(&dir, vec!["mouse".to_string()]);
-        let list = s.advertised_tools(None, None).await;
+        let list = s.advertised_tools(None).await;
         assert!(!names(&list).contains(&"deploy_notes".to_string()));
         assert!(!names(&list).contains(&"plugin_run".to_string()));
         // With `admin` enabled the plugin surface is back.
         let s = server_with(&dir, vec!["admin".to_string()]);
-        assert!(names(&s.advertised_tools(None, None).await).contains(&"deploy_notes".to_string()));
+        assert!(names(&s.advertised_tools(None).await).contains(&"deploy_notes".to_string()));
     }
 
     #[tokio::test]
@@ -383,7 +322,7 @@ mod tests {
             );
         });
         assert!(
-            !names(&s.advertised_tools(Some(&p), None).await).contains(&"deploy_notes".to_string())
+            !names(&s.advertised_tools(Some(&p)).await).contains(&"deploy_notes".to_string())
         );
         // Listing the tool name advertises it.
         let p = policy(|r| {
@@ -398,7 +337,7 @@ mod tests {
             );
         });
         assert!(
-            names(&s.advertised_tools(Some(&p), None).await).contains(&"deploy_notes".to_string())
+            names(&s.advertised_tools(Some(&p)).await).contains(&"deploy_notes".to_string())
         );
     }
 
@@ -412,7 +351,7 @@ mod tests {
             r.deny_tools.insert("plugin_run".to_string());
         });
         assert!(
-            !names(&s.advertised_tools(Some(&p), None).await).contains(&"deploy_notes".to_string())
+            !names(&s.advertised_tools(Some(&p)).await).contains(&"deploy_notes".to_string())
         );
     }
 
@@ -426,7 +365,7 @@ mod tests {
             r.deny_tools.insert("deploy_notes".to_string());
         });
         assert!(
-            !names(&s.advertised_tools(Some(&p), None).await).contains(&"deploy_notes".to_string())
+            !names(&s.advertised_tools(Some(&p)).await).contains(&"deploy_notes".to_string())
         );
     }
 }

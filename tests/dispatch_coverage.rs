@@ -1,14 +1,12 @@
 //! Secured-dispatch coverage: every tool is driven through
-//! `call_tool_secured` (consent gate -> dispatch -> audit + history)
-//! against deterministic providers - happy paths, per-tool
-//! param-validation branches, provider-absent `-32010`s, the consent
-//! challenge/verify/bypass arms, and the backend-error arms that only a
-//! failing or non-empty mock can reach.
+//! `call_tool_secured` (runtime access-control policy + category gate ->
+//! dispatch) against deterministic providers - happy paths, per-tool
+//! param-validation branches, provider-absent `-32010`s, and the
+//! backend-error arms that only a failing or non-empty mock can reach.
 //!
 //! Complements `dispatch_mock.rs` (which exercises the unsecured
-//! `call_tool` shim) - a few `call_tool` calls remain here only where the
-//! secured path deliberately bypasses the code under test (the Phase-0
-//! `system_command` validation stub in `automation.rs`).
+//! `call_tool` shim) - a few `call_tool` calls remain here for the
+//! unsecured-dispatch category legs.
 
 mod common;
 
@@ -22,7 +20,6 @@ use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 use ultranix_mcp::providers::mock::{MockCapture, MockInput, MockWindow};
 use ultranix_mcp::security::SecurityContext;
-use ultranix_mcp::security::history::NewActionRecord;
 use ultranix_mcp::tools::{call_tool, call_tool_secured};
 use ultranix_mcp::traits::{
     CaptureProvider, Detection, Frame, InputProvider, Rect, UIAutomationProvider, VisionProvider,
@@ -34,20 +31,13 @@ const METHOD_NOT_FOUND: i32 = -32601;
 const PROVIDER_UNAVAILABLE: i32 = -32010;
 const SANITIZATION_REJECTED: i32 = -32006;
 const ELEMENT_NOT_FOUND: i32 = -32016;
-const CONSENT_REQUIRED: i32 = -32015;
-/// `-32003` covers both not-whitelisted commands and argument
-/// constraint violations (docs/TOOLS.md error table).
-const COMMAND_NOT_WHITELISTED: i32 = -32003;
-const ARG_CONSTRAINT: i32 = -32003;
-
-const SESSION: &str = "coverage-session";
 
 // ---------------------------------------------------------------------------
 // Test context + call helpers
 // ---------------------------------------------------------------------------
 
-/// Hermetric context: fresh tmpdir state root (audit log + history store),
-/// a `SecurityContext`, and the provider registry under test.
+/// Hermetic context: fresh tmpdir state root, a `SecurityContext` built on
+/// the default (allow-all) policy, and the provider registry under test.
 struct Ctx {
     _tmp: tempfile::TempDir,
     sec: SecurityContext,
@@ -55,29 +45,16 @@ struct Ctx {
 }
 
 fn ctx(providers: Providers) -> Ctx {
-    let tmp = tempfile::tempdir().unwrap();
-    let sec = SecurityContext::new(tmp.path(), false).unwrap();
+    let sec = SecurityContext::new(ultranix_mcp::security::policy::Policy::default());
     Ctx {
-        _tmp: tmp,
-        sec,
-        providers,
-    }
-}
-
-/// Same, with `--allow-destructive` - the consent gate is bypassed so
-/// validation/dispatch branches of gated tools are reachable.
-fn ctx_destructive(providers: Providers) -> Ctx {
-    let tmp = tempfile::tempdir().unwrap();
-    let sec = SecurityContext::new(tmp.path(), true).unwrap();
-    Ctx {
-        _tmp: tmp,
+        _tmp: tempfile::tempdir().unwrap(),
         sec,
         providers,
     }
 }
 
 async fn secured(c: &Ctx, name: &str, a: Map<String, Value>) -> Result<CallToolResult, ErrorData> {
-    call_tool_secured(name, a, &c.providers, &c.sec, SESSION, None).await
+    call_tool_secured(name, a, &c.providers, &c.sec).await
 }
 
 fn text_of(r: &CallToolResult) -> String {
@@ -91,32 +68,10 @@ fn json_of(r: &CallToolResult) -> Value {
     serde_json::from_str(&text_of(r)).expect("tool result text must be JSON")
 }
 
-fn consent_token(err: &ErrorData) -> String {
-    err.data.as_ref().expect("consent error carries data")["consent_token"]
-        .as_str()
-        .unwrap()
-        .to_string()
-}
-
 fn providers_with(f: impl FnOnce(&mut Providers)) -> Providers {
     let mut p = Providers::empty();
     f(&mut p);
     p
-}
-
-fn record(c: &Ctx, tool: &str, args_json: Value) -> ultranix_mcp::security::history::ActionRecord {
-    c.sec
-        .history()
-        .unwrap()
-        .record(NewActionRecord {
-            tool: tool.to_string(),
-            args_json,
-            result_summary: format!("{tool} summary"),
-            caller: SESSION.to_string(),
-            duration_ms: 1,
-            outcome: "ok".to_string(),
-        })
-        .unwrap()
 }
 
 // ---------------------------------------------------------------------------
@@ -587,7 +542,6 @@ async fn happy_path_every_ungated_tool() {
         "window_control",
         "get_windows",
         "get_active_window",
-        "get_action_history",
     ] {
         let res = secured(&c, name, valid_args(name)).await;
         assert_success(&res, name);
@@ -598,18 +552,16 @@ async fn happy_path_every_ungated_tool() {
 }
 
 #[tokio::test]
-async fn happy_path_with_key_id_binds_caller() {
+async fn secured_mouse_click_basic() {
     let c = ctx(Providers::all_mocks());
     let res = call_tool_secured(
         "mouse_click",
         args(json!({"x": 1, "y": 2})),
         &c.providers,
         &c.sec,
-        SESSION,
-        Some("key-abc"),
     )
     .await;
-    assert_success(&res, "mouse_click with key_id");
+    assert_success(&res, "mouse_click");
 }
 
 // --- mouse ---
@@ -1677,12 +1629,8 @@ async fn window_control_focused_view_backend() {
         args(json!({"action": "close", "window": "focused"})),
     )
     .await;
-    // `close` is consent-gated upstream; accept either the challenge or
-    // the dispatched result - what must NOT happen is a resolution error.
-    match res {
-        Ok(r) => assert_ne!(r.is_error, Some(true), "focused close: {r:?}"),
-        Err(e) => assert_eq!(e.code.0, CONSENT_REQUIRED, "focused close: {e:?}"),
-    }
+    // `close` dispatches through the normal path on a focused-view backend.
+    assert_success(&res, "focused close");
 
     // Omitted selector also means the focused view on such a backend.
     let res = secured(
@@ -1787,12 +1735,11 @@ async fn get_windows_and_active_window() {
 
 // ---------------------------------------------------------------------------
 // 2. Param-validation branches - -32602 through the secured gate.
-//    (allow_destructive so consent never pre-empts validation.)
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn invalid_params_matrix_through_secured_gate() {
-    let c = ctx_destructive(Providers::all_mocks());
+    let c = ctx(Providers::all_mocks());
     let points: Vec<Value> = (0..257).map(|i| json!({"x": i, "y": 0})).collect();
     let cases: &[(&str, Value)] = &[
         ("mouse_click", json!({"y": 1})),
@@ -1870,7 +1817,6 @@ async fn invalid_params_matrix_through_secured_gate() {
             "mouse_move_path",
             json!({"points": [{"x":0,"y":0},{"x":1,"y":1}], "duration_ms": 30001}),
         ),
-        ("system_command", json!({})),
         ("window_control", json!({"action": "explode"})),
         ("window_control", json!({"action": "move"})),
         ("window_control", json!({"action": "move", "x": 1})),
@@ -1881,16 +1827,6 @@ async fn invalid_params_matrix_through_secured_gate() {
         ),
         ("get_windows", json!({"bogus": 1})),
         ("get_active_window", json!({"bogus": 1})),
-        ("get_action_history", json!({"limit": 0})),
-        ("get_action_history", json!({"limit": 1001})),
-        ("replay_action", json!({})),
-        (
-            "replay_action",
-            json!({"index": 0, "id": "01J9XKQV0R6T4H2Y8ZQ3N0AB12"}),
-        ),
-        ("replay_action", json!({"id": "tooshort"})),
-        ("replay_action", json!({"index": 9999})),
-        ("clear_action_history", json!({"bogus": 1})),
     ];
     for (name, a) in cases {
         let res = secured(&c, name, args(a.clone())).await;
@@ -2009,336 +1945,7 @@ async fn find_text_and_icon_capture_absent() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Consent branches.
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn destructive_tools_challenge_without_token() {
-    let c = ctx(Providers::all_mocks());
-    for (name, a) in [
-        ("system_command", json!({"command": "slurp"})),
-        ("replay_action", json!({"index": 0})),
-        ("clear_action_history", json!({})),
-        (
-            "window_control",
-            json!({"action": "close", "window": "0x0"}),
-        ),
-    ] {
-        let err = secured(&c, name, args(a)).await.unwrap_err();
-        assert_eq!(err.code.0, CONSENT_REQUIRED, "{name} must challenge");
-        let data = err.data.unwrap();
-        assert_eq!(data["kind"], "ConsentRequired");
-        assert!(data["consent_token"].as_str().unwrap().len() > 8);
-        assert!(data["expires_in_ms"].as_u64().unwrap() > 0);
-    }
-}
-
-/// `window_control{close}` without `window` resolves the active window at
-/// challenge time (target-scoped token) - both the Some and None arms.
-#[tokio::test]
-async fn window_close_target_scoped_challenge() {
-    // Active window resolvable -> challenge_for_target arm.
-    let c = ctx(Providers::all_mocks());
-    let err = secured(&c, "window_control", args(json!({"action": "close"})))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code.0, CONSENT_REQUIRED);
-    let token = consent_token(&err);
-
-    // Retry with the token: verified against the resolved target ("0x0").
-    let res = secured(
-        &c,
-        "window_control",
-        args(json!({"action": "close", "consent_token": token})),
-    )
-    .await;
-    assert_success(&res, "window_control close with valid token");
-
-    // No window provider -> target unresolvable -> plain challenge arm.
-    let c = ctx(Providers::empty());
-    let err = secured(&c, "window_control", args(json!({"action": "close"})))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code.0, CONSENT_REQUIRED);
-}
-
-/// A wrong / foreign token does not satisfy the gate.
-#[tokio::test]
-async fn wrong_consent_token_still_challenges() {
-    let c = ctx(Providers::all_mocks());
-    let err = secured(
-        &c,
-        "clear_action_history",
-        args(json!({"consent_token": "forged-token"})),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(err.code.0, CONSENT_REQUIRED);
-}
-
-/// Challenge -> retry roundtrip: the verified path executes the tool.
-#[tokio::test]
-async fn consent_token_retry_executes() {
-    let c = ctx(Providers::all_mocks());
-    let err = secured(&c, "clear_action_history", args(json!({})))
-        .await
-        .unwrap_err();
-    let token = consent_token(&err);
-    let res = secured(
-        &c,
-        "clear_action_history",
-        args(json!({"consent_token": token.clone()})),
-    )
-    .await
-    .unwrap();
-    assert!(text_of(&res).contains("Action history cleared"));
-
-    // Single-use: a second call with the consumed token is challenged again.
-    let err = secured(
-        &c,
-        "clear_action_history",
-        args(json!({"consent_token": token})),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(err.code.0, CONSENT_REQUIRED);
-}
-
-/// `--allow-destructive` bypasses the gate entirely: gated tools dispatch.
-#[tokio::test]
-async fn allow_destructive_bypasses_consent() {
-    let c = ctx_destructive(Providers::all_mocks());
-
-    let res = secured(&c, "clear_action_history", args(json!({})))
-        .await
-        .unwrap();
-    assert!(text_of(&res).contains("Action history cleared"));
-
-    let res = secured(
-        &c,
-        "window_control",
-        args(json!({"action": "close", "window": "0x0"})),
-    )
-    .await
-    .unwrap();
-    assert_eq!(text_of(&res), "close applied to 0x0 (\"mock-window\")");
-
-    // replay_action clears the gate, then fails selector resolution
-    // against an empty store - a fresh context, since the calls above
-    // already recorded history entries into `c`.
-    let c2 = ctx_destructive(Providers::all_mocks());
-    let res = secured(&c2, "replay_action", args(json!({"index": 0}))).await;
-    assert_error_code(&res, &[INVALID_PARAMS], "replay_action past gate");
-
-    // system_command reaches the real exec path (not the Phase-0 stub).
-    let res = secured(&c, "system_command", args(json!({"command": "nope"}))).await;
-    assert_error_code(&res, &[COMMAND_NOT_WHITELISTED], "unpinned command");
-}
-
-// ---------------------------------------------------------------------------
-// 5. system_command - secured exec path + unsecured Phase-0 stub.
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn system_command_secured_exec_paths() {
-    let c = ctx_destructive(Providers::empty());
-
-    // Missing `command` -> -32602 from exec_system_command itself.
-    let res = secured(&c, "system_command", args(json!({}))).await;
-    assert_error_code(&res, &[INVALID_PARAMS], "missing command");
-
-    // Non-string args are filtered out of argv (filter_map arm) - the
-    // surviving "monitors" read subcommand still validates and executes.
-    // (Deliberately `hyprctl`, not `slurp`: slurp blocks on interactive
-    // region selection under a live session.)
-    let res = secured(
-        &c,
-        "system_command",
-        args(json!({"command": "hyprctl", "args": ["monitors", 5]})),
-    )
-    .await;
-    match res {
-        Ok(r) => assert!(r.is_error != Some(true)),
-        Err(e) => assert_eq!(e.code.0, ARG_CONSTRAINT, "hyprctl exec: {e:?}"),
-    }
-
-    // `grim` exercises the server-supplied capture-dir arm (created then
-    // unlinked after use). If grim is absent the pin rejects it - both
-    // are deterministic, typed outcomes.
-    let res = secured(&c, "system_command", args(json!({"command": "grim"}))).await;
-    match res {
-        Ok(r) => {
-            let v = json_of(&r);
-            assert!(v.get("exit_code").is_some() || v.get("timed_out").is_some());
-        }
-        Err(e) => assert_eq!(e.code.0, ARG_CONSTRAINT, "grim exec: {e:?}"),
-    }
-
-    // `hyprctl` read subcommand: spawn path when pinned.
-    let res = secured(
-        &c,
-        "system_command",
-        args(json!({"command": "hyprctl", "args": ["monitors"]})),
-    )
-    .await;
-    match res {
-        Ok(r) => {
-            let v = json_of(&r);
-            assert!(v.get("exit_code").is_some(), "hyprctl result: {v}");
-        }
-        Err(e) => assert_eq!(e.code.0, ARG_CONSTRAINT, "hyprctl exec: {e:?}"),
-    }
-
-    // Whitelist rejections map per failure class (docs/TOOLS.md):
-    // constraint violations -> -32003, metacharacters -> -32006.
-    for (a, code) in [
-        (
-            json!({"command": "hyprctl", "args": ["keyword", "gaps_in", "0"]}),
-            ARG_CONSTRAINT,
-        ),
-        (json!({"command": "slurp", "args": ["-o"]}), ARG_CONSTRAINT),
-        (
-            json!({"command": "grim", "args": ["-t", "png"]}),
-            ARG_CONSTRAINT,
-        ),
-        (
-            json!({"command": "slurp", "args": ["a;rm"]}),
-            SANITIZATION_REJECTED,
-        ),
-    ] {
-        let res = secured(&c, "system_command", args(a.clone())).await;
-        assert_error_code(&res, &[code], &format!("system_command {a}"));
-    }
-}
-
-/// The Phase-0 validation stub in `automation.rs` is unreachable through
-/// `call_tool_secured` (which routes `system_command` to real exec) - it
-/// is only reachable via the unsecured `call_tool` shim.
-#[tokio::test]
-async fn system_command_phase0_stub_via_unsecured() {
-    let p = Providers::all_mocks();
-    let res = call_tool(
-        "system_command",
-        args(json!({"command": "slurp", "args": ["-f", "%x"]})),
-        &p,
-    )
-    .await
-    .unwrap();
-    let v = json_of(&res);
-    assert_eq!(v["phase0_stub"], true);
-    assert_eq!(v["executed"], false);
-
-    for (a, code) in [
-        (
-            json!({"command": "slurp", "args": (0..17).map(|i| i.to_string()).collect::<Vec<_>>()}),
-            INVALID_PARAMS,
-        ),
-        (
-            json!({"command": "slurp", "args": ["x".repeat(513)]}),
-            INVALID_PARAMS,
-        ),
-        (
-            json!({"command": "slurp", "args": ["a;b"]}),
-            SANITIZATION_REJECTED,
-        ),
-        (
-            json!({"command": "slurp", "args": ["$(id)"]}),
-            SANITIZATION_REJECTED,
-        ),
-        (json!({}), INVALID_PARAMS),
-    ] {
-        let res = call_tool("system_command", args(a.clone()), &p).await;
-        assert_error_code(&res, &[code], &format!("stub {a}"));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 6. History / replay through the secured store.
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn action_history_roundtrip_through_secured_store() {
-    let c = ctx(Providers::all_mocks());
-    // Every secured call records into the context-scoped store.
-    secured(&c, "sleep", args(json!({"ms": 0}))).await.unwrap();
-    secured(&c, "mouse_move", args(json!({"x": 1, "y": 1})))
-        .await
-        .unwrap();
-
-    let res = secured(&c, "get_action_history", args(json!({})))
-        .await
-        .unwrap();
-    let v = json_of(&res);
-    assert_eq!(v["count"], 2);
-    // Newest first.
-    assert_eq!(v["actions"][0]["tool"], "mouse_move");
-    assert_eq!(v["actions"][1]["tool"], "sleep");
-    assert_eq!(v["actions"][0]["args"], json!({"x":1,"y":1}));
-
-    // limit window.
-    let res = secured(&c, "get_action_history", args(json!({"limit": 1})))
-        .await
-        .unwrap();
-    assert_eq!(json_of(&res)["count"], 1);
-}
-
-#[tokio::test]
-async fn replay_action_secured_replays_and_audits() {
-    let c = ctx_destructive(Providers::all_mocks());
-    let rec = record(&c, "sleep", json!({"ms": 0}));
-
-    // By id - the recorded call re-enters call_tool_secured.
-    let res = secured(&c, "replay_action", args(json!({"id": rec.id})))
-        .await
-        .unwrap();
-    let v = json_of(&res);
-    assert_eq!(v["replayed"], "sleep");
-    assert_eq!(v["id"], rec.id);
-
-    // By index.
-    let res = secured(&c, "replay_action", args(json!({"index": rec.index})))
-        .await
-        .unwrap();
-    assert_eq!(json_of(&res)["replayed"], "sleep");
-
-    // Inner isError propagates onto the envelope.
-    let fail = providers_with(|p| p.input = Some(Arc::new(FailInput)));
-    let c2 = ctx_destructive(fail);
-    record(&c2, "mouse_click", json!({"x": 1, "y": 2}));
-    let res = secured(&c2, "replay_action", args(json!({"index": 0})))
-        .await
-        .unwrap();
-    assert_eq!(res.is_error, Some(true));
-
-    // Recorded destructive call re-challenges consent (inner Err arm):
-    // replay_action itself bypasses, the replayed system_command does not.
-    let c3 = ctx(Providers::all_mocks());
-    record(&c3, "system_command", json!({"command": "slurp"}));
-    let err = secured(&c3, "replay_action", args(json!({"index": 0})))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code.0, CONSENT_REQUIRED);
-
-    // Non-replayable recorded tool -> -32602.
-    let c4 = ctx_destructive(Providers::all_mocks());
-    let rec = record(&c4, "plugin_list", json!({}));
-    let res = secured(&c4, "replay_action", args(json!({"id": rec.id}))).await;
-    assert_error_code(&res, &[INVALID_PARAMS], "replay non-replayable");
-}
-
-#[tokio::test]
-async fn clear_action_history_secured_wipes() {
-    let c = ctx_destructive(Providers::all_mocks());
-    record(&c, "sleep", json!({"ms": 0}));
-    let res = secured(&c, "clear_action_history", args(json!({})))
-        .await
-        .unwrap();
-    assert!(text_of(&res).contains("records removed"));
-    assert!(c.sec.history().unwrap().is_empty());
-}
-
-// ---------------------------------------------------------------------------
-// 7. Fallback / misc dispatch arms.
+// 4. Fallback / misc dispatch arms.
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -2348,8 +1955,7 @@ async fn unknown_tool_through_secured_gate() {
     assert_error_code(&res, &[METHOD_NOT_FOUND], "unknown tool");
 }
 
-/// `window_control` non-close actions skip the destructive class even
-/// though the tool name appears in the consent table.
+/// `window_control` non-close actions dispatch through the normal path.
 #[tokio::test]
 async fn window_control_non_close_not_gated() {
     let c = ctx(Providers::all_mocks());
@@ -2369,7 +1975,7 @@ async fn window_control_non_close_not_gated() {
 #[test]
 fn tool_registration_and_category_filter() {
     let all = ultranix_mcp::tools::list_tools(None);
-    assert_eq!(all.len(), 38);
+    assert_eq!(all.len(), 32);
     assert!(
         all.iter()
             .all(|t| t.input_schema.get("type").and_then(Value::as_str) == Some("object"))

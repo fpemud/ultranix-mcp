@@ -1,8 +1,8 @@
 //! Input sanitization - the first defense layer of the request pipeline.
 //!
 //! Canonical spec: SECURITY.md "Request pipeline" and docs/TOOLS.md
-//! `system_command` error table (`-32006 SanitizationRejected`). Every argument
-//! that reaches a spawned process must pass [`sanitize_arg`]; identifiers
+//! error taxonomy (`-32006 SanitizationRejected`). Every argument that
+//! reaches a spawned process must pass [`sanitize_arg`]; identifiers
 //! (window addresses, output names, workspace selectors) additionally pass
 //! [`validate_identifier`]. All functions here are pure.
 
@@ -112,7 +112,7 @@ mod tests {
             "héllo wörld - ünïcode ok",
             "50%",
             "name@instance",
-            "/usr/bin/grim", // paths are fine as *strings*; path policy is paths.rs
+            "/usr/bin/grim", // paths are fine as *strings*; no separate path policy
         ] {
             assert_eq!(sanitize_arg(arg).unwrap(), arg, "should accept {arg:?}");
         }

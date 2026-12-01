@@ -15,24 +15,23 @@ screenshots, OCR, icon finding, window management, and accessibility-tree
 inspection.
 
 ultranix-mcp is **Wayland-native by design**: compositor protocols first,
-behind the same governance-and-trust surface as its siblings (ultramac on
-macOS, ultrawin on Windows): audit logging, input sanitization, and
-AES-256-GCM-encrypted action history. It is the first Linux desktop MCP to
-combine a cross-compositor fallback ladder, a full governance surface, and a
+behind the same trust surface as its siblings (ultramac on
+macOS, ultrawin on Windows): input sanitization and a runtime
+access-control policy. It is the first Linux desktop MCP to
+combine a cross-compositor fallback ladder, a full access-control surface, and a
 tri-OS sibling contract - organisations can let agents control a Linux
 desktop without giving up control themselves.
 
 > **Status:**v1.4.0 implemented. Phases 0-5 of
 > [ROADMAP.md](ROADMAP.md) have shipped, plus the v1.1.0 wave (layer-shell
-> overlay, damage-driven capture sessions, OCR cache),
+> overlay, OCR cache),
 > the v1.2.0 breadth wave (clipboard
-> tools, plugin tool-macros, `screen_record`, sway/Wayfire/river/KDE/GNOME
-> session detection, per-backend cargo features, framed history v2), the
-> v1.3.0 policy wave (runtime access-control policy with per-key
-> roles, `--readonly`/`--allow-tools`/`--deny-tools`, optional
-> HMAC-signed audit lines), and the v1.4.0
-> reach wave (Wayfire/river/GNOME window rungs, live `screen_stream`
-> capture, plugin-exposed dynamic tools, OCI image + `-bin` package) - see
+> tools, plugin tool-macros, sway/Wayfire/river/KDE/GNOME
+> session detection, per-backend cargo features), the
+> v1.3.0 policy wave (runtime access-control policy,
+> `--readonly`/`--allow-tools`/`--deny-tools`), and the v1.4.0
+> reach wave (Wayfire/river/GNOME window rungs,
+> plugin-exposed dynamic tools, OCI image + `-bin` package) - see
 > [CHANGELOG.md](CHANGELOG.md) for per-release notes. The verified target
 > environment is **CachyOS (Arch) + Hyprland on Wayland** with a live
 > AT-SPI2 bus, on Rust 1.98.1.
@@ -69,7 +68,7 @@ desktop without giving up control themselves.
   (`atspi` crate): UI-tree dumps, focused-element queries, element search,
   and wait-for-element synchronization.
 - **Clipboard & Plugins**- `clipboard_get`/`clipboard_set`/
-  `clipboard_clear` over `wl-clipboard` (Wayland), writes consent-gated;
+  `clipboard_clear` over `wl-clipboard` (Wayland);
   and declarative plugin tool-macros -
   `~/.ultranix-mcp/plugins/*.json` manifests of catalog-tool steps run via
   `plugin_list`/`plugin_run`/`plugin_reload`, each step re-entering the
@@ -77,17 +76,8 @@ desktop without giving up control themselves.
   plugin as a first-class `tools/list` entry with a generated
   `inputSchema`, dispatched through the same secured `plugin_run`
   pipeline.
-- **Screen Recording & Live Capture**- `screen_record` captures a frame
-  every `interval_ms` for up to `duration_ms` into a fresh `rec-<ulid>`
-  dir plus a `manifest.json` (hard caps: 600 frames, 512 MiB);
-  `screen_stream` (v1.4.0) runs a continuous `start`/`status`/`latest`/
-  `stop` rolling-window capture under `stream-<ulid>` (≤1800 frames,
-  ≤512 MiB, oldest evicted) with `latest` returning the newest frame in
-  `screenshot`'s image shape - `since`/`wait_ms` turn it into a
-  long-poll (park up to 30 s for a frame newer than the watermark)
-  instead of busy-polling.
-- **Enterprise Security**- input sanitization, command/path whitelists,
-  AES-256-GCM-encrypted action history, and JSONL audit logging. See
+- **Runtime Access Control**- input sanitization and a runtime
+  access-control policy (`--readonly`/`--allow-tools`/`--deny-tools`). See
   [SECURITY.md](SECURITY.md).
 
 ---
@@ -120,7 +110,7 @@ GNOME, or Other - then binds each provider to the best available backend:
 
 1. **wlroots-native**- in-process Wayland protocols (Hyprland, sway,
    Wayfire, river, and most unknown wlroots compositors; no root)
-2. **`grim`/`slurp` (capture)**- whitelisted helper binaries for
+2. **`grim`/`slurp` (capture)**- pinned helper binaries for
    wlroots-family sessions
 
 KDE/GNOME Wayland sessions keep their native window IPC rungs but implement
@@ -153,12 +143,12 @@ graph TB
     end
 
     subgraph "Security Layer"
-        SAN[Input Sanitization<br/>command + path whitelists]
+        SAN[Input Sanitization<br/>runtime access-control policy]
     end
 
     subgraph "Core (rmcp + tokio)"
         SERVER[ultranix-mcp server]
-        TOOLS[40 tools - 6 categories]
+        TOOLS[32 tools - 6 categories]
     end
 
     subgraph "Providers - Option&lt;Arc&lt;dyn Trait&gt;&gt;"
@@ -215,8 +205,8 @@ supports `--category=` filtering so you expose only the tools you need:
 ultranix-mcp --category=mouse,keyboard
 ```
 
-Categories: `mouse`, `keyboard`, `vision` (capture/OCR/UI-tree/recording),
-`automation` (misc), `admin` (window/history/plugins), `clipboard`.
+Categories: `mouse`, `keyboard`, `vision` (capture/OCR/UI-tree),
+`automation` (misc), `admin` (window/plugins), `clipboard`.
 Default: all.
 
 ---
@@ -231,16 +221,14 @@ Default: all.
 | **Window management via compositor IPC**| `hyprctl` - sway IPC - Wayfire IPC - `riverctl` - GNOME Window Calls - `kdotool` | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
 | **Accessibility tree**| AT-SPI2 | AT-SPI via `busctl` (incl. `click_ui`) | macOS AX | - | partial |
 | **OCR + vision / icon finding**(local ONNX) | | partial | partial | - | - |
-| **Audit logging (JSONL)**| | - | - | - | - |
-| **Input sanitization / path whitelist**| | - | - | - | - |
-| **AES-256-GCM-encrypted action history**| | - | - | - | - |
+| **Input sanitization**| | - | - | - | - |
 | **Single static binary**| | - (Python/`uvx`) | - | - | - |
 | **Open source**| (ISC) | | | varies | varies | **The takeaway:**ultranix-mcp is the first Linux desktop MCP combining a
-*cross-compositor fallback ladder, a full governance surface, and a tri-OS
+*cross-compositor fallback ladder, a full access-control surface, and a tri-OS
 sibling contract*. **hypruse**is the closest incumbent - Wayland-native
 Hyprland control via the same compositor protocols - but ships no
-governance surface, no fallback ladder, and no sibling contract. Choose
-ultranix-mcp when governance, trust, and session portability matter.
+access-control surface, no fallback ladder, and no sibling contract. Choose
+ultranix-mcp when access control, trust, and session portability matter.
 
 ---
 
@@ -374,16 +362,15 @@ supported:
 
 | Variable | Purpose | Default | Required |
 | :--- | :--- | :--- | :--- |
-| `ULTRANIX_MCP_HISTORY_SECRET` | Secret key for AES-256-GCM encryption of `history.json`. | _Generated per install under `~/.ultranix-mcp/` (mode `0700`)_ | No |
-| `ULTRANIX_MCP_AUDIT_SECRET` | Optional HMAC-SHA256 signing secret for audit records. | _Unset_ | No |
 | `ULTRANIX_MCP_LOG_LEVEL` | `tracing` verbosity (`error`, `warn`, `info`, `debug`, `trace`). | `info` | No |
 
 **Data directory.**Runtime state lives under `~/.ultranix-mcp/`:
 
 | Path | Contents |
 | :--- | :--- |
-| `~/.ultranix-mcp/logs/` | JSONL audit log - every tool invocation (`key_id`, `args_hash` - never raw args - duration, outcome), `prev_hash`-chained, 30-day rotation |
-| `~/.ultranix-mcp/history.json` | Action history, AES-256-GCM encrypted at rest | ---
+| `~/.ultranix-mcp/models/` | ONNX vision models downloaded at build/first run |
+| `~/.ultranix-mcp/captures/` | Screenshot/grim scratch frames (single-shot dirs, unlinked after use) |
+| `~/.ultranix-mcp/plugins/` | Declarative plugin tool-macros (`*.json`) |
 
 ## Session Requirements & Security
 
@@ -392,29 +379,23 @@ capabilities. ultranix-mcp selects the least-privileged backend that works:
 
 1.  **wlroots-native (Hyprland)**- `zwlr_virtual_pointer_v1`,
     `virtual-keyboard-unstable-v1`, and `wlr-screencopy-unstable-v1` are
-    exposed to regular clients. **No root, no udev rules, no consent
-    dialogs.**
+    exposed to regular clients. **No root, no udev rules.**
 
 KDE/GNOME Wayland sessions keep their native window IPC rungs but expose no
 capture/input backend here - those tools answer `ProviderUnavailable` rather
 than escalating privileges.
 
 > **Security Note:**ultranix-mcp ships with built-in safeguards against
-> injection attacks - an arg-constrained, absolute-path-pinned command
-> whitelist (`grim`, `slurp`, `hyprctl` without `dispatch
-> exec`/`exec-once`), a path
-> whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`), strict input
-> validation, a consent
-> gate on destructive tools (`-32015 ConsentRequired` -> retry with
-> `consent_token`; `--allow-destructive` bypass), and encrypted action
-> history. Read the full [SECURITY.md](SECURITY.md) and threat model.
+> injection attacks - strict input sanitization and a runtime
+> access-control policy (`--readonly`/`--allow-tools`/`--deny-tools`).
+> Read the full [SECURITY.md](SECURITY.md) and threat model.
 
 ---
 
 ## Tool Reference
 
 *Summary mirror - [docs/TOOLS.md](docs/TOOLS.md) is the canonical tool
-catalog (full schemas, per-tool errors, and consent semantics).*
+catalog (full schemas, per-tool errors).*
 
 ### Mouse (`--category=mouse`)
 
@@ -429,17 +410,15 @@ catalog (full schemas, per-tool errors, and consent semantics).*
 
 `screenshot`, `screen_info`, `screen_highlight`, `color_at`,
 `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`,
-`find_text_on_screen`, `find_icon`, `wait_for_ui_element`, `invoke_element`,
-`screen_record`, `screen_stream`
+`find_text_on_screen`, `find_icon`, `wait_for_ui_element`, `invoke_element`
 
 ### Automation (`--category=automation`)
 
-`sleep`, `mouse_move_path`, `system_command`
+`sleep`, `mouse_move_path`
 
 ### Admin (`--category=admin`)
 
 `window_control`, `get_windows`, `get_active_window`,
-`get_action_history`, `replay_action`, `clear_action_history`,
 `plugin_list`, `plugin_run`, `plugin_reload`
 
 ### Clipboard (`--category=clipboard`)
@@ -451,26 +430,26 @@ catalog (full schemas, per-tool errors, and consent semantics).*
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md) for the delivery plan - all of Phases 0-5
-(scaffold -> Hyprland I/O -> AT-SPI2 -> vision -> enterprise ->
+(scaffold -> Hyprland I/O -> AT-SPI2 -> vision ->
 portability/packaging) shipped as of v1.0.0, the v1.1.0 wave added the
-layer-shell `screen_highlight` overlay, damage-driven capture sessions,
-and the OCR result cache, and the v1.2.0 wave added
+layer-shell `screen_highlight` overlay and the OCR result cache, and the
+v1.2.0 wave added
 clipboard tools, plugin
-tool-macros, bounded `screen_record`, sway/Wayfire/river/KDE/GNOME session
+tool-macros, sway/Wayfire/river/KDE/GNOME session
 detection with a sway window provider, per-backend cargo features, and the
-framed v2 action-history format, and the v1.3.0 wave added the runtime
-policy layer (TOML roles, per-key scoping, `--readonly` and tool
-allow/deny flags), and optional HMAC-signed audit records, and the
+v1.3.0 wave added the runtime
+policy layer (`--readonly` and tool
+allow/deny flags), and the
 v1.4.0 wave closed the window-provider
 coverage (Wayfire IPC, river `riverctl`, GNOME Window Calls), shipped
-live `screen_stream` rolling capture and plugin-exposed dynamic tools,
+plugin-exposed dynamic tools,
 and added the OCI image and `ultranix-mcp-bin` distribution artifacts -
 see [CHANGELOG.md](CHANGELOG.md) for release
 notes.
 
 ## Documentation
 
-Design and governance documents live in [`docs/`](docs/), including
+Design and security documents live in [`docs/`](docs/), including
 architecture decision records under [`docs/adr/`](docs/adr/). Start with
 [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow.
 

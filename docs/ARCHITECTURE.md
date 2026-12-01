@@ -3,24 +3,19 @@
 > **Status:**Implemented (v1.4.0) - all six phases of the plan in
 > [Implementation Phases](#implementation-phases) have shipped, the
 > v1.1.0 wave landed the layer-shell `OverlayProvider`/`screen_highlight`,
-> damage-driven capture sessions, the OCR result
+> the OCR result
 > cache - and the v1.2.0 breadth wave added the `ClipboardProvider` +
 > clipboard
 > tool category, plugin tool-macros (`plugin_list`/`plugin_run`/
-> `plugin_reload`), bounded `screen_record`, compositor-breadth session
+> `plugin_reload`), compositor-breadth session
 > detection (sway/Wayfire/river/KDE/GNOME) with the `sway-ipc` window
-> provider, the per-backend cargo-feature split, the framed v2 action-
-> history format, and the AT-SPI element-scan cache. The v1.3.0
-> policy-and-governance wave then added the fail-closed TOML runtime
-> access-control policy (`--policy`, default
-> `~/.config/ultranix-mcp/policy.toml`; `default_role`/`roles`),
-> the `--readonly`/`--allow-tools`/
-> `--deny-tools` CLI overrides scoped to `default_role`, the `-32018
-> ReadOnlyMode`/`-32019 NotInToolList` policy-denial codes, `denied` in
-> the tool-call outcome vocabulary, the `ultranix_mcp_backend_calls_total`
-> and `ultranix_mcp_build_info` series (10 shipped in §7), and optional
-> per-line HMAC-SHA256 signing of `audit.jsonl` via
-> `ULTRANIX_MCP_AUDIT_SECRET` (ADR 0010). The v1.4.0 reach wave (ADR 0011)
+> provider, the per-backend cargo-feature split, and the AT-SPI
+> element-scan cache. The v1.3.0
+> policy wave then added the runtime
+> access-control policy (`--readonly`/`--allow-tools`/
+> `--deny-tools` CLI overrides applied to a single default role), the `-32018
+> ReadOnlyMode`/`-32019 NotInToolList` policy-denial codes, and `denied` in
+> the tool-call outcome vocabulary (ADR 0010). The v1.4.0 reach wave (ADR 0011)
 > closed the remaining compositor window rungs - `wayfire-ipc`
 > (`$WAYFIRE_SOCKET`, `ipc`/`ipc-rules` plugins), `riverctl` (river,
 > focused-view-only rung: no window-list IPC exists, so
@@ -28,8 +23,7 @@
 > `window_control` drives the focused view), and
 > `gnome-shell`
 > (the Window Calls Shell extension on session D-Bus) - shipped
-> `screen_stream` (rolling-window live capture under `stream-<ulid>`,
-> 40 tools total), added dynamic plugin tool registration (manifest
+> the 32-tool catalog, added dynamic plugin tool registration (manifest
 > `tool` sections -> first-class `tools/list` entries routed through
 > secured `plugin_run` dispatch), and landed the distribution artifacts
 > (root `Dockerfile` + `oci.yml` publishing `ghcr.io/jxoesneon/
@@ -65,22 +59,19 @@ graph TB
 
     subgraph "Security Layer"
         SANITIZE[Input Sanitization]
-        ARGC[Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
-        PATHS[Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
-        CONSENT[Consent Gate<br/>destructive tools - -32015<br/>token bound to session + args_hash]
     end
 
     subgraph "Core Server (rmcp)"
         RMCP[rmcp ServerHandler]
-        TOOLS[40 Automation Tools<br/>6 categories - --category filter<br/>+ plugin-exposed dynamic tools]
+        TOOLS[32 Automation Tools<br/>6 categories - --category filter<br/>+ plugin-exposed dynamic tools]
     end
 
     subgraph "Tool Categories"
         MOUSE[mouse - 7 tools]
         KB[keyboard - 2 tools]
-        VISION[vision - 14 tools]
-        AUTO[automation - 4 tools]
-        ADMIN[admin - 10 tools]
+        VISION[vision - 12 tools]
+        AUTO[automation - 2 tools]
+        ADMIN[admin - 6 tools]
         CLIP[clipboard - 3 tools]
     end
 
@@ -109,18 +100,10 @@ graph TB
         DBUS[Session D-Bus<br/>AT-SPI2 - GNOME Shell IPC]
     end
 
-    subgraph "Observability"
-        AUDIT[JSONL Audit Log]
-        HISTORY[AES-256-GCM<br/>Action History]
-    end
-
     AI --> MCP
     MCP --> STDIO
     STDIO --> SANITIZE
-    SANITIZE --> ARGC
-    ARGC --> PATHS
-    PATHS --> CONSENT
-    CONSENT --> RMCP
+    SANITIZE --> RMCP
     RMCP --> TOOLS
     TOOLS --> MOUSE
     TOOLS --> KB
@@ -134,7 +117,6 @@ graph TB
     VISION --> PUIA
     VISION --> PVIS
     AUTO --> PIN
-    AUTO --> PBRW
     ADMIN --> PWIN
     CLIP --> PCLIP
     PCAP --> WLR
@@ -152,8 +134,6 @@ graph TB
     SWAY --> COMPOSITOR
     WAYLAND --> COMPOSITOR
     WLC --> WAYLAND
-    RMCP --> AUDIT
-    RMCP --> HISTORY
 ```
 
 ## Component Architecture
@@ -177,55 +157,29 @@ client spawns the binary and drives it over stdin/stdout.
 ```mermaid
 graph LR
     REQ[stdio Request] --> SAN[Input Sanitization]
-    SAN --> WL{Arg constraints /<br/>Path whitelist}
-    WL -->|Rejected| DENY[JSON-RPC error<br/>-32003/-32004 + audit event]
-    WL -->|Allowed| CONS{Destructive tool?<br/>consent token valid?}
-    CONS -->|No token| CHAL[-32015 ConsentRequired<br/>challenge token]
-    CONS -->|Allowed / not gated| EXEC[Execute Tool]
-    EXEC --> AUDIT[JSONL audit +<br/>AES-256-GCM history]
+    SAN --> POL{Policy<br/>readonly - allow_tools - deny_tools}
+    POL -->|Denied| DENY[JSON-RPC error<br/>-32018/-32019 + denial_reason]
+    POL -->|Allowed| EXEC[Execute Tool]
 ```
 
 **Components (all under `src/security/`):**
 
 - **Input sanitization**- shell-metacharacter stripping, control-character removal,
   length caps on all string arguments before they reach a tool handler.
-- **Arg-constrained exec**- `system_command` may only invoke
-  `grim`, `slurp`, `hyprctl`, each restricted to
-  a per-binary set of sanctioned subcommands/flags (e.g. `hyprctl` is limited
-  to `clients`, `activewindow`, `monitors`, `workspaces`, and
-  `dispatch focuswindow|movewindow|resizewindow|workspace|movetoworkspace`;
-  `dispatch exec`/`exec-once` are denied). `wl-copy`, `wl-paste`, `kdotool`,
-  and `riverctl` sit in the startup pin set as provider-internal helpers
-  (clipboard providers + the shipped `KdotoolWindow` KDE rung + the river
-  window rung) but have **no**`validate_command` arm - `system_command`
-  cannot invoke them.
-  Binaries are pinned to absolute paths
-  resolved once at startup. `busctl`/`gdbus` are not permitted - D-Bus work
+- **Runtime access-control policy**- a single default `Role` resolved from
+  the `--readonly` / `--allow-tools=` / `--deny-tools=` CLI flags applies to
+  every stdio caller; denied calls return `-32018`/`-32019` with a
+  `denial_reason`. There is no policy file and no per-key scoping.
+- **Pinned-binary spawn**- provider-internal helpers (`wl-copy`, `wl-paste`,
+  `kdotool`, `riverctl`, `grim`, `slurp`, `hyprctl`) are resolved to absolute
+  paths once at startup and pinned; only provider code spawns them, with a
+  scrubbed environment and bounded execution. There is no caller-visible
+  command-execution surface. `busctl`/`gdbus` are never used - D-Bus work
   is in-process via `zbus`.
-- **Path whitelist**- file paths must resolve beneath `$XDG_RUNTIME_DIR`,
-  `/tmp`, or `~/.ultranix-mcp/**` after symlink/canonicalization checks.
-  `$HOME` at large is *not* an allowed root.
-- **Consent gate**- destructive tools (`system_command`, `replay_action`,
-  `clear_action_history`, `window_control{action:"close"}`,
-  `clipboard_set`, `clipboard_clear`) return `-32015
-  ConsentRequired` with a single-use, 60-second, CSPRNG-generated challenge
-  token bound to the caller (stdio session id), the tool
-  name, and `args_hash`; the retried call must carry `consent_token`, and a
-  `replay_action` never inherits the original call's consent. Plugin steps
-  re-enter the gate - consent for `plugin_run` itself does not authorize a
-  destructive step.
-  `--allow-destructive` bypasses the gate (operator opt-out; still audited).
-- **Audit & history**- every tool call emits a JSONL audit record to
-  `~/.ultranix-mcp/logs/audit.jsonl` (fields: timestamp, caller, tool,
-  `args_hash` - never raw arguments - `prev_hash` chain for tamper evidence,
-  outcome, duration; 30-day rotation by default) and an AES-256-GCM-encrypted
-  entry to `~/.ultranix-mcp/history.json` (key material from
-  `ULTRANIX_MCP_HISTORY_SECRET` or a generated per-install secret; the dev
-  fallback warns loudly).
 
 ### 3. Tool Execution Layer
 
-**40 snake_case tools in 6 categories**(plus plugin-exposed dynamic tools
+**32 snake_case tools in 6 categories**(plus plugin-exposed dynamic tools
 advertised at runtime), gated by `--category=` at startup to
 control token cost of `tools/list` for context-sensitive agents
 ([TOOLS.md](TOOLS.md) is the canonical tool catalog):
@@ -234,11 +188,11 @@ control token cost of `tools/list` for context-sensitive agents
 | -------- | ----- | ----------------- |
 | **mouse**(7) | `mouse_click`, `mouse_double_click`, `mouse_move`, `mouse_get_position`, `mouse_scroll`, `mouse_drag`, `mouse_button_control` | `InputProvider` |
 | **keyboard**(2) | `type_text`, `key_control` | `InputProvider` |
-| **vision**(14) | `screenshot`, `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element`, `screen_record`, `screen_stream` | `CaptureProvider`, `UIAutomationProvider`, `VisionProvider` |
-| **automation**(3) | `sleep`, `mouse_move_path`, `system_command` | `InputProvider`, security layer |
-| **admin**(9) | `window_control`, `get_windows`, `get_active_window`, `get_action_history`, `replay_action`, `clear_action_history`, `plugin_list`, `plugin_run`, `plugin_reload` | `WindowProvider`, plugin manifest store |
+| **vision**(12) | `screenshot`, `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element` | `CaptureProvider`, `UIAutomationProvider`, `VisionProvider` |
+| **automation**(2) | `sleep`, `mouse_move_path` | `InputProvider` |
+| **admin**(6) | `window_control`, `get_windows`, `get_active_window`, `plugin_list`, `plugin_run`, `plugin_reload` | `WindowProvider`, plugin manifest store |
 | **clipboard**(3) | `clipboard_get`, `clipboard_set`, `clipboard_clear` | `ClipboardProvider` | Every tool handler follows the same pipeline: schema validation -> sanitization ->
-provider dispatch -> structured `CallToolResult` -> audit/history emission.
+provider dispatch -> structured `CallToolResult`.
 A tool whose required provider is `None` returns a structured *capability
 unavailable* error - never a panic and never an opaque transport failure.
 
@@ -246,8 +200,8 @@ Since v1.4.0 the catalog is not the whole listing: plugin manifests with a
 `tool` section register **plugin-exposed dynamic tools**- first-class
 `tools/list` entries with generated `inputSchema`s that dispatch through
 `plugin_run`'s secured pipeline (dual policy: the tool's own name *and*
-`plugin_run` must be allowed; `admin` category; per-step consent/audit/
-history). The registry rescans the manifest dir per request, so no
+`plugin_run` must be allowed; `admin` category; per-step policy).
+The registry rescans the manifest dir per request, so no
 `tools/list_changed` notification exists - clients re-list after
 `plugin_reload` (see TOOLS.md §Plugin-exposed tools).
 
@@ -258,7 +212,7 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 
 | Trait | Responsibility | Implementations (priority order - summary; the canonical fallback-chain table is in §5) |
 | ----- | -------------- | -------------------------------- |
-| `CaptureProvider` | Frame capture, region capture, output geometry, bounded frame sequences (`screen_record`) | `WlrCapture` -> `GrimCapture` -> `None` |
+| `CaptureProvider` | Frame capture, region capture, output geometry | `WlrCapture` -> `GrimCapture` -> `None` |
 | `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `None` |
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
 | `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
@@ -334,9 +288,8 @@ than restating it:
 
 **hyprctl IPC:**`WindowProvider` speaks JSON over the Unix socket at
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` (the same wire
-protocol as `hyprctl -j`), avoiding process spawn on the hot path; the
-arg-constrained `hyprctl` binary remains the fallback for
-`system_command`-driven window ops.
+protocol as `hyprctl -j`), avoiding process spawn on the hot path; the pinned
+`hyprctl` binary remains the fallback for provider-internal window ops.
 
 **sway IPC (shipped at v1.2.0):**`SwayWindow` speaks sway's i3-flavoured
 binary wire protocol over `$SWAYSOCK` - `GET_TREE` for
@@ -374,8 +327,7 @@ an omitted selector (`RiverWindow::focused_view_selector()`), indexed
 windows through their `wlr-toplevel-N` id - with the expected
 title/app-id re-checked against a fresh enumeration before dispatch so
 index drift cannot retarget - and `move`/`resize` accept relative
-`dx,dy`/`dw,dh` params. `riverctl` is a provider-internal pin with no
-`validate_command` arm - `system_command` cannot invoke it. Backend name
+`dx,dy`/`dw,dh` params. `riverctl` is a provider-internal pin - only provider code spawns it. Backend name
 `"riverctl"`.
 
 **GNOME Window Calls (shipped at v1.4.0):**`GnomeShellWindow` talks to
@@ -394,16 +346,13 @@ Backend name `"gnome-shell"`.
 execution, scrubbed environment). Reads are text-first - binary MIME
 payloads never cross the provider boundary.
 
-### 6. Caching & History
+### 6. Caching
 
 ```mermaid
 graph LR
     TOOL[Tool Execution] --> CACHE{Cacheable?}
     CACHE -->|OCR/icon results| OCRCACHE[OCR Cache<br/>10s TTL, in-memory]
-    CACHE -->|All calls| HISTORY[Action History]
     OCRCACHE --> MEM[DashMap<br/>blake3-keyed: ocr/frame - icon/frame/desc]
-    HISTORY --> ENC[AES-256-GCM UNXHIST2 frames<br/>~/.ultranix-mcp/history.json]
-    HISTORY --> AUDITL[JSONL audit<br/>~/.ultranix-mcp/logs/audit.jsonl]
     MODELS[ONNX models<br/>~/.ultranix-mcp/models/] -.->|lazy load<br/>once per session| PVIS2[VisionProvider]
 ```
 
@@ -414,19 +363,6 @@ graph LR
   `find_text_on_screen` (the region is folded into the captured frame bytes)
   and `icon:{frame_hash}:{description}` for `find_icon`. Entries live 10 s,
   the map is capped at 64 entries with oldest-first eviction.
-- **Action history**- every tool call appended to
-  `~/.ultranix-mcp/history.json`, AES-256-GCM encrypted at rest (key material from
-  `ULTRANIX_MCP_HISTORY_SECRET` or a generated per-install secret under
-  `~/.ultranix-mcp/`, mode 0700); powers `get_action_history` and `replay_action`.
-  v1.2.0 replaced the whole-file format with the **v2 framed append log**:
-  an 8-byte `UNXHIST2` magic header plus one AES-256-GCM-sealed frame per
-  record, so `record()` appends in O(1) instead of re-encrypting and
-  rewriting the entire blob. Full rewrites now happen only for FIFO-cap
-  eviction and the automatic v1->v2 migration (a v1 file is detected by the
-  absent magic, read normally, and rewritten on the next append).
-  Encryption, redaction, and cap semantics are unchanged.
-  Blocking store work (history appends/`clear()` and audit appends) runs on
-  `spawn_blocking`, off the async executor.
 - **AT-SPI element-scan cache**- shipped at v1.2.0 (`atspi.rs`):
   `find_element`/`find_elements`/`invoke_element`/`wait_for_ui_element`
   evaluate their query against a cached whole-desktop `TreeScan` with a
@@ -445,17 +381,10 @@ graph LR
 
 ### 7. Observability
 
-```mermaid
-graph TB
-    EXEC[Tool Execution] --> LOG[Audit Logger]
-    EXEC --> HISTORY[Action History]
-    EXEC --> ERR[Error Pipeline]
-
-    LOG --> TRACING[tracing +<br/>tracing-subscriber]
-    HISTORY --> JSON[~/.ultranix-mcp/<br/>history.json - AES-256-GCM]
-
-    TRACING --> DISK[~/.ultranix-mcp/logs/*.jsonl]
-```
+Tool diagnostics go through `tracing` + `tracing-subscriber` (verbosity via
+`ULTRANIX_MCP_LOG_LEVEL`). There is **no audit log and no persisted action
+history**; runtime state under `~/.ultranix-mcp/` is limited to `models/`,
+`captures/`, and `plugins/`.
 
 ## Data Flow
 
@@ -473,14 +402,14 @@ sequenceDiagram
 
     AI->>MCP: "Click the Save button"
     MCP->>T: tools/call find_element {query: "Save"}
-    T->>SEC: sanitize -> arg/path whitelist -> consent
+    T->>SEC: sanitize -> policy
     SEC-->>T:  admitted
     T->>RM: CallToolRequest
     RM->>P: UIAutomationProvider::find_element("Save")
     P->>OS: AT-SPI2 tree query (D-Bus)
     OS-->>P: matches {name, role, states, bounds}
     P-->>RM: Vec<ElementMatch>
-    RM->>SEC: audit + AES-256-GCM history
+    RM->>SEC: policy check
     RM-->>T: CallToolResult {found, count, matches[]}
     T-->>MCP: MCP response
     MCP-->>AI: coordinates
@@ -491,7 +420,7 @@ sequenceDiagram
     P->>OS: zwlr_virtual_pointer_v1 button event
     OS-->>P: dispatched (<10ms)
     P-->>RM: Ok(())
-    RM->>SEC: audit + history
+    RM->>SEC: policy check
     RM-->>MCP: CallToolResult -> AI
 ```
 
@@ -513,9 +442,8 @@ On KDE/GNOME Wayland there is no capture/input backend: those tools answer
 | **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
 | **Clipboard helpers**| `wl-copy`/`wl-paste` (wl-clipboard) | pinned at startup; stdin payload, scrubbed env, bounded exec |
 | **ML inference**| `ort` (ONNX Runtime) | EPs: CPU -> OpenVINO -> CUDA -> ROCm; OCR + OWL-ViT |
-| **Crypto**| `aes-gcm` | AES-256-GCM history encryption |
-| **Serialization**| `serde` / `serde_json` | schemas, history, audit |
-| **Logging**| `tracing` + `tracing-subscriber` | JSONL to `~/.ultranix-mcp/logs/` |
+| **Serialization**| `serde` / `serde_json` | schemas, manifests |
+| **Logging**| `tracing` + `tracing-subscriber` | verbosity via `ULTRANIX_MCP_LOG_LEVEL` |
 | **Errors**| `anyhow` + `thiserror` | provider internals / tool surfaces |
 | **Testing**| `cargo test` + `tokio::test` + golden MCP fixtures | see TESTING_STRATEGY.md | ## Security Architecture
 
@@ -524,44 +452,29 @@ On KDE/GNOME Wayland there is no capture/input backend: those tools answer
 ```mermaid
 graph TD
     INPUT[stdio Request] --> L1[Layer 1: Input Sanitization]
-    L1 --> L2[Layer 2: Arg-Constrained Exec<br/>grim - slurp - hyprctl*]
-    L2 --> L3[Layer 3: Path Whitelist<br/>$XDG_RUNTIME_DIR - /tmp - ~/.ultranix-mcp/**]
-    L3 --> L4[Layer 4: Consent Gate<br/>destructive tools - -32015 challenge<br/>session-bound token]
-    L4 --> EXEC[Safe Execution<br/>via provider traits]
-    EXEC --> L5[Layer 5: AES-256-GCM<br/>History Encryption]
-    L5 --> L6[Layer 6: JSONL Audit Log<br/>caller - args_hash - prev_hash]
+    L1 --> L2[Layer 2: Runtime Access-Control Policy<br/>readonly - allow_tools - deny_tools]
+    L2 --> EXEC[Safe Execution<br/>via provider traits]
 ```
 
 **Layer notes:**
 
-1. **Sanitization**- applied to every tool call because arguments still reach
-   `system_command` and filesystem paths.
-2. **Arg-constrained exec**- six binaries, each restricted to a per-binary set
-   of sanctioned subcommands/flags; exec-capable `hyprctl` dispatchers
-   (`exec`, `exec-once`) denied; absolute binary paths pinned at startup; no
-   shell interpolation (`Command::new` + arg vector, never `sh -c`).
-3. **Path whitelist**- canonicalization before comparison; symlink escapes
-   rejected; roots limited to `$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`.
-4. **Consent gate**- destructive tools require a single-use, 60-second,
-   CSPRNG-generated `consent_token` bound to `{session id, tool, args_hash}`;
-   `--allow-destructive` is the operator bypass.
-5. **History encryption**- AES-256-GCM; key material derived per-install under
-   `~/.ultranix-mcp/` (mode 0700).
-6. **Audit**- append-only JSONL with timestamp, caller, tool, `args_hash`
-   (never raw arguments), `prev_hash` chain, outcome, duration; 30-day
-   rotation by default.
+1. **Sanitization**- applied to every tool call to strip shell
+   metacharacters, control bytes, and oversized strings before a handler.
+2. **Runtime access-control policy**- a single default `Role` from
+   `--readonly`/`--allow-tools`/`--deny-tools` applies to every stdio
+   caller; denied calls return `-32018`/`-32019`.
+3. **Pinned-binary spawn**- provider-internal helpers resolved to absolute
+   paths at startup; only provider code spawns them.
 
 ### Threat Model
 
 | Threat | Mitigation |
 | ------ | ---------- |
-| Command injection via `system_command` | 6-binary arg-constrained set (exec-capable subcommands denied), arg-vector exec (no shell), absolute-path pinning, sanitization, consent gate |
-| Directory traversal | Path whitelist (`$XDG_RUNTIME_DIR`, `/tmp`, `~/.ultranix-mcp/**`) + canonicalize-then-compare + symlink rejection |
-| Destructive-action abuse | Consent gate (`-32015` challenge, single-use 60s CSPRNG tokens bound to session + `args_hash`; replay never inherits consent) + tamper-evident audit (`prev_hash` chain) |
-| Plugin macro abuse | Manifests are declarative JSON (no code exec); strict name/version/param/step validation; steps limited to real catalog tools with `plugin_*` rejected (no recursion); every step re-enters the secured dispatch - per-step consent challenge, audit, history |
-| Clipboard data abuse | Text-first contract (binary MIME never crosses the provider); 1 MiB write cap; payload over stdin not argv; `clipboard_set`/`clipboard_clear` consent-gated; helpers pinned + env-scrubbed |
-| History disclosure at rest | AES-256-GCM on `history.json` (UNXHIST2 framed records), dir mode 0700 |
-| Data exfiltration | JSONL audit trail of every call |
+| Command injection | No caller-visible command execution; provider-internal helpers pinned to absolute paths and spawned only by provider code with scrubbed env + sanitization |
+| Policy-bypass / unauthorized tool | Runtime access-control policy (`--readonly`/`--allow-tools`/`--deny-tools`) filters `tools/list` and rejects denied calls with `-32018`/`-32019` |
+| Plugin macro abuse | Manifests are declarative JSON (no code exec); strict name/version/param/step validation; steps limited to real catalog tools with `plugin_*` rejected (no recursion); every step re-enters the secured dispatch - per-step policy |
+| Clipboard data abuse | Text-first contract (binary MIME never crosses the provider); 1 MiB write cap; payload over stdin not argv; helpers pinned + env-scrubbed |
+| Data exfiltration | No durable per-call record; control is at TB-1 (the trusted client) |
 | Resource exhaustion (OCR/vision) | Spatial-focus caps + model load once |
 | Backend escalation | No privileged input/capture helpers: unavailable compositor protocols degrade to `None`, never escalate privileges |
 | Malicious schema payloads | rmcp-generated schema validation; fuzzing of `tools/call` params (see TESTING_STRATEGY.md) | ## Deployment Architecture
@@ -572,10 +485,9 @@ Desktop automation requires a **seat**- a live Wayland session, a D-Bus session
 bus, `$XDG_RUNTIME_DIR`, and access to the compositor socket. There is no
 daemon: the MCP client spawns `ultranix-mcp` and inherits that session
 environment. Configure the client with the binary path (and optional
-`--category` flags); diagnostics go to stderr, JSON-RPC to stdout.
-
-Secrets are supplied through the client's environment, e.g.
-`ULTRANIX_MCP_HISTORY_SECRET` and `ULTRANIX_MCP_AUDIT_SECRET`.
+`--category` flags); diagnostics go to stderr, JSON-RPC to stdout. Runtime
+access-control flags (`--readonly`/`--allow-tools`/`--deny-tools`) are
+likewise supplied through the client's environment or launcher.
 
 ### Container deployment (limited, documented)
 
@@ -610,7 +522,7 @@ headless compositor (cage/weston) where the full ladders resolve.
 
 - **Single GUI session.**The server automates one compositor session; there is no
   horizontal scaling dimension. One process = one seat = one set of providers.
-- **Stateful.**Action history, the process-global spatial-focus rect, and
+- **Stateful.**The process-global spatial-focus rect and
   the OCR result cache are per-instance.
 - **Vision throughput.**ONNX inference is CPU-bound by default; concurrent
   `find_icon` calls are serialized on the `ort` session.
@@ -637,8 +549,6 @@ Rust 1.98.1):
 | `get_focused_element` | <100ms | AT-SPI2 | per-app active-window scan, parallel across apps (`join_all`) |
 | `find_element` | <500ms | AT-SPI2 | cached `TreeScan` (300 ms TTL) + match; returns up to 10 matches (`find_elements`) |
 | `wait_for_ui_element` | poll-bounded | AT-SPI2 | 250 ms polls share the cached scan per TTL window - no per-poll tree walk |
-| `screen_record` | duration-bounded | active `CaptureProvider` | ≤600 frames / ≤512 MiB; `rec-<ulid>` dir + `manifest.json` |
-| `screen_stream` | rolling-window | active `CaptureProvider` | `fps` 1-10; ≤1800 frames / ≤512 MiB rolling (oldest evicted); `stream-<ulid>` dir + `manifest.json`; one active stream server-wide |
 | `find_text_on_screen` (cached) | <1ms | OCR cache (10s TTL, blake3-keyed) | memoized `Detection`s; hit requires identical frame bytes |
 | `find_text_on_screen` (uncached) | **<2s**| ort CPU EP | OpenVINO/CUDA reduce further |
 | `find_icon` (OWL-ViT) | <2s | ort, EP-dependent | zero-shot, no retraining |
@@ -649,13 +559,12 @@ Rust 1.98.1):
 ### Adding a new tool
 
 ```rust
-// In the rmcp tool router - schema, dispatch, and audit are automatic.
+// In the rmcp tool router - schema, dispatch, and policy are automatic.
 #[tool(description = "Describe for the AI agent")]
 async fn my_custom_tool(&self, args: MyCustomArgs) -> Result<CallToolResult, ErrorData> {
     // 1. args arrive schema-validated (serde + rmcp macro)
     // 2. sanitize string fields via security::sanitize
     // 3. dispatch to a provider: self.providers.input.mouse_move(..)
-    // 4. history + audit emitted by the shared post-dispatch hook
 }
 ```
 
@@ -685,11 +594,11 @@ impl WindowProvider for MyWindowBackend {
 
 | Phase | Scope | Exit criteria |
 | ----- | ----- | ------------- |
-| **0 - Scaffold + mocks**| Cargo workspace, rmcp stdio server skeleton, provider traits + mock providers (7 traits since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.0.0; 39 at v1.2.0; 38 since v1.4.0); CI green |
-| **1 - Hyprland I/O + security scaffolding**| wlr-screencopy capture, virtual-pointer/keyboard input, hyprctl WindowProvider; input sanitization, arg-constrained exec, path whitelist, audit skeleton, consent gate | Screenshot <50ms, click <10ms on real Hyprland; consent challenge on `system_command` |
+| **0 - Scaffold + mocks**| Cargo workspace, rmcp stdio server skeleton, provider traits + mock providers (7 traits since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.4.0); CI green |
+| **1 - Hyprland I/O + security scaffolding**| wlr-screencopy capture, virtual-pointer/keyboard input, hyprctl WindowProvider; input sanitization | Screenshot <50ms, click <10ms on real Hyprland |
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
 | **3 - Vision**| ort OCR + OWL-ViT, model cache, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s |
-| **4 - Enterprise**| AES-256-GCM history, JSONL audit rotation, fail-closed TOML policy | Threat-model table fully enforced |
+| **4 - Runtime access control**| `--readonly`/`--allow-tools`/`--deny-tools` default-role policy (ADR 0010) | Denied calls return `-32018`/`-32019` |
 | **5 - Portability + packaging**| session-agnostic detection, `grim`/`slurp` subprocess fallback, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
 
 - [Model Context Protocol spec](https://modelcontextprotocol.io)
