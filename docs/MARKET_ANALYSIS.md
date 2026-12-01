@@ -33,14 +33,14 @@ desktop-automation family.
   frame - the win condition is the bundle, not being first to the platform.
 - Wayland broke the old automation stack (`xdotool`/`scrot` do not work
   under Wayland compositors), and the fragmentation (per-compositor
-  protocols, portals, a11y variance) kept what did ship single-compositor.
+  protocols, a11y variance) kept what did ship single-compositor.
   **That fragmentation is still the moat**: whoever solves the backend
   ladder correctly owns the category.
 - ultranix-mcp's positioning: **the first Linux desktop MCP combining a
   cross-compositor capability-probed fallback ladder, a full governance
   surface (auth/audit/encryption/consent), and a tri-OS sibling tool
   contract**- compositor protocols where they exist (Hyprland needs *zero*
-  privilege), portal fallbacks everywhere else, AT-SPI2 for
+  privilege), `grim`/`slurp` capture on other wlroots sessions, AT-SPI2 for
   deterministic semantic targeting (`invoke_element` ships at v1.0.0), and
   the Ultra\*-family governance surface (audit JSONL, consent gate,
   AES-256-GCM history).
@@ -57,12 +57,12 @@ observability**(SIEM-able logs), **AT-SPI semantic UI**
 
 | Server / approach | Wayland-native | Hyprland IPC | Security layers | Observability | AT-SPI semantic UI | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | --- |
-| **ultranix-mcp**(this) | wlr protocols + portal | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 38 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
+| **ultranix-mcp**(this) | wlr protocols + grim/slurp | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/arg-constrained whitelists/AES-256-GCM/audit/consent gate | audit JSONL | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 38 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
 | **ultramac-mcp**(macOS sibling) | n/a | n/a | `umcp_*`, rate limit, sanitize, AES-256-GCM, audit | Prometheus, Winston logs | macOS AX tree + OCR/icon-find | Proves the governance model; TypeScript/Bun |
 | **UltraWin-MCP**(Windows sibling) | n/a | n/a | `uwcp_*` keys, audit, encrypted history | metrics | UIA3 cached tree | Proves the Rust trait-provider architecture ultranix-mcp adopts |
 | **hypruse**(IlyasKhallouki/hypruse) | `zwlr_virtual_pointer` + `wtype` + `grim` | `hyprctl` IPC window ops | none - no auth, audit, rate limit, encryption | | AT-SPI via `busctl`, incl. `click_ui` element actions | **Direct incumbent on the Hyprland wedge**- PyPI-listed; already ships AT-SPI actions and cursor-position workarounds; Hyprland-only, no governance |
 | **kde-mcp**(atassis) | Plasma Wayland | KDE-scoped | | | AT-SPI-first | Rust; KDE/Plasma only, no fallback ladder or governance |
-| **screen-mcp**(88plug) | GNOME portal RemoteDesktop + PipeWire | | | | ONNX/OmniParser visual grounding (not AT-SPI) | GNOME-oriented portal path; no governance |
+| **screen-mcp**(88plug) | GNOME RemoteDesktop stream | | | | ONNX/OmniParser visual grounding (not AT-SPI) | GNOME-oriented stream path; no governance |
 | **gnome-ui-mcp**(asattelmaier) | Mutter RemoteDesktop | | | | AT-SPI discovery + activation | GNOME-only; no governance |
 | **linux-desktop-mcp**(BeckhamLabsLLC) | X11 + Wayland | | | | AT-SPI2 element refs | Cross-session coverage without the probed ladder or governance |
 | **linux-control-mcp**| partial | | | | | Community desktop-control server |
@@ -93,7 +93,7 @@ ladder architecture.
    "Linux desktop automation" repos are quietly X11-fossils; their MCP
    wrappers inherit the limitation.
 2. **Fragmentation tax.**Correct Linux coverage needs a *ladder*:
-   wlr protocols -> portal - plus per-compositor
+   wlr protocols -> grim/slurp - plus per-compositor
    IPC. That is
    real engineering (a trait-provider architecture like UltraWin's), not a
    weekend wrapper - which is why the servers that *did* ship
@@ -126,11 +126,6 @@ ladder architecture.
   to click screenshots blind, semantic-UI advantage shrinks. Counter:
   ultranix-mcp keeps both - ONNX `ort` vision *and* AT-SPI2 - and
   deterministic targeting + auditability matter to enterprises regardless.
-- **Portal consent UX.**On GNOME/KDE the `Screenshot`/`RemoteDesktop`
-  portals prompt on first use (per portal token lifetime); a poor first-run
-  experience could sour users vs the zero-prompt Hyprland path. Mitigate
-  with clear startup probe logging, `tools/list` provider reporting, and token
-  persistence (see `docs/PACKAGING.md` §5).
 - **Compositor coverage reality.**"Linux" is N compositors; the session
   detector resolves Hyprland/sway/Wayfire/river/KDE/GNOME with the wlroots
   `wlr-*` rungs shared across the family, and every compositor now has its
@@ -139,7 +134,7 @@ ladder architecture.
   `get_windows`/`get_active_window` return `isError` results while
   `window_control` drives the focused view), `gnome-shell` (Window Calls
   extension required), `kdotool` on KDE -
-  portal-routed capture/input still covers KDE/GNOME Wayland. Still do
+  capture/input are unavailable on KDE/GNOME Wayland. Still do
   not overclaim in launch messaging - non-Hyprland
   paths are implemented + hermetically tested; only Hyprland/wlr has live
   smoke evidence.
@@ -158,7 +153,7 @@ ladder architecture.
 > surface (audit, encryption, consent), and a tri-OS sibling tool
 > contract.**It gives MCP clients real control of a Linux session -
 > compositor-grade input injection and capture on Hyprland with zero
-> privilege, portal fallbacks on GNOME/KDE, AT-SPI2 semantic
+> privilege, native window IPC on GNOME/KDE, AT-SPI2 semantic
 > targeting plus ONNX vision - wrapped in the enterprise governance surface
 > (sanitization, AES-256-GCM history, JSONL audit)
 > proven by its macOS and Windows siblings. Individual

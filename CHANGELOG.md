@@ -57,10 +57,8 @@ window enumeration and per-window control through
 `zwlr_foreign_toplevel_manager_v1` (with stable
 `ext_foreign_toplevel_list_v1` identifiers where advertised), and
 `screen_stream` becomes damage-driven - wlroots sessions capture through
-a persistent `ext-image-copy-capture`/`copy_with_damage` session,
-portal-backed sessions hold one RemoteDesktop PipeWire stream per
-stream, and `latest` learns to long-poll so agents stop busy-polling
-for frames.
+a persistent `ext-image-copy-capture`/`copy_with_damage` session, and
+`latest` learns to long-poll so agents stop busy-polling for frames.
 
 ### Removed
 
@@ -75,8 +73,8 @@ for frames.
   fallback (`uinput_input.rs`), its `uinput` cargo feature and `uinput`
   crate dependency, the opt-in udev rule, and the evdev key table's
   uinput arm are gone. Input now falls back from wlroots virtual-input
-  directly to the XDG portal `RemoteDesktop` path; the kernel-input
-  privilege edge (physical-keyboard equivalence) no longer exists.
+  directly to `None`; the kernel-input privilege edge (physical-keyboard
+  equivalence) no longer exists.
 - **Browser CDP bridge removed** - the `BrowserProvider` trait, the
   `CdpBrowser` backend (`src/providers/cdp_browser.rs`), the `browser`
   cargo feature and `tokio-tungstenite` dependency, and the `web_query`
@@ -132,14 +130,6 @@ for frames.
   a `ready` with no damage events means "unchanged" and idle polling
   costs one roundtrip per ~50 ms. Both reuse one persistent `wl_shm`
   buffer so only damaged regions are rewritten.
-- **Held portal PipeWire session** (`src/providers/portal_stream.rs`) -
-  on RemoteDesktop-capable portals, `screen_stream` opens one
-  RemoteDesktop session per stream: a single `Start` consent dialog at
-  start, then pushed frames for the session's lifetime (versus the
-  ephemeral path which would re-consent per frame). Nothing is
-  persisted - no `persist_mode`/`restore_token`, same policy as
-  `portal_input`; `stop` closes the session and the next `start`
-  re-consents.
 - **Shared wlroots fallback rung** - `WlrToplevel` now sits behind the
   compositor-specific window rungs on every wlroots session: Hyprland
   `Hyprctl -> WlrToplevel`, sway `SwayIpc -> WlrToplevel`, Wayfire
@@ -503,21 +493,21 @@ schema or response shape changed).
   `WAYFIRE_SOCKET`/`Wayfire` -> `river` -> `KDE_SESSION_VERSION`/`KDE`/
   `Plasma` -> `GNOME`. The wlroots family (Hyprland/sway/Wayfire/river)
   keeps the `wlr-*` capture/input/overlay rungs; KDE and GNOME Wayland
-  route to the portal backends they actually implement (wlr probing can
-  never succeed there). Window ladders: `Hyprctl` (Hyprland), `SwayIpc`
+  keep empty capture/input ladders (wlr probing can never succeed there).
+  Window ladders: `Hyprctl` (Hyprland), `SwayIpc`
   (sway), `Kdotool` (KDE - `KdotoolWindow`, driving KWin on Wayland;
   falls through when the session marker or pinned binary is absent).
   Wayfire, river, and GNOME-Wayland honestly get an empty window ladder.
-- **Per-backend Cargo features**- `default = ["wayland", "a11y",
-  "pipewire", "vision"]`; each feature gates
+- **Per-backend Cargo features**- `default = ["wayland", "a11y", "vision"]`;
+  each feature gates
   its provider modules, so `--no-default-features` builds a lean core
   (mock + subprocess providers) that compiles clean with the gated
   backends honestly unregistered (`ProviderUnavailable`, not build
   failure). `vision-rocm` joins `vision-cuda`/`vision-openvino` on the EP
   ladder (all imply `ort/load-dynamic`; `ORT_DYLIB_PATH` required).
 - **Nix flake**- `flake.nix` at the repo root: `packages.default` via
-  `rustPlatform.buildRustPackage` (pkg-config + clang native inputs,
-  pipewire/wayland/libxkbcommon build inputs, `LIBCLANG_PATH` +
+  `  rustPlatform.buildRustPackage` (pkg-config + clang native inputs,
+  wayland/libxkbcommon build inputs, `LIBCLANG_PATH` +
   `ORT_LIB_LOCATION` pinned for the sandboxed build), `devShells.default`
   with the Rust toolchain + session helpers, `apps.default`.
   **Unverified**- nix is not in the maintainer toolchain; the flake was
@@ -542,10 +532,6 @@ schema or response shape changed).
   `validate_command` arm, so `system_command` still cannot invoke them.
 
 ### Changed
-
-- Portal capture probes honour the `pipewire` feature: a RemoteDesktop-
-  only portal no longer counts as a capture source when the feature is
-  compiled out.
 
 ### Notes on verification
 
@@ -594,21 +580,14 @@ post-v1" that had a real implementation path has now landed.
   (`name`/`role`/`states`/`bounds`/`center` each) via
   `UIAutomationProvider::find_elements`. `wait_for_ui_element` emits the
   same match-entry shape.
-- PipeWire stream consumption in `PortalCapture`: when a portal backend
-  advertises `RemoteDesktop` but not `Screenshot`, capture runs
-  `CreateSession -> SelectSources -> Start -> OpenPipeWireRemote` and pulls
-  one video buffer over the granted fd (BGRx/BGRA/RGBx/RGBA, 5 s bounded
-  grab, session always closed). `Screenshot` remains preferred when
-  advertised.
 - OCR/icon result cache in `onnx_vision.rs`: `DashMap`, blake3-keyed
   (`ocr:{frame_hash}` / `icon:{frame_hash}:{desc}`), 10 s TTL, 64-entry
   cap with oldest-first eviction - `find_text_on_screen`'s cached path is
   real.
 - `server.json` registry manifest at repo root (schema 2025-09-29,
   camelCase fields; passes `mcp-publisher validate`).
-- `providers/common.rs` - shared hyprctl degraded-read helpers, the
-  evdev key/button table (used by the portal input rung), and `wl_output`
-  geometry records deduplicated out of the individual backends.
+- `providers/common.rs` - shared hyprctl degraded-read helpers and
+  `wl_output` geometry records deduplicated out of the individual backends.
 
 ### Changed
 
@@ -668,8 +647,6 @@ remaining drift before tagging.
   `window_control{close}` to the resolved window id (TOCTOU-safe).
 - HTTP gate audits `auth_rejected`/`rate_limited` into the hash-chained
   log; 429 carries `Retry-After`; `/health` returns `{status, version}`.
-- Portal `RemoteDesktop` no longer requests persisted tokens (per-session
-  re-consent, matching THREAT_MODEL §4.2).
 - History recording runs on `spawn_blocking` without the double clone;
   all D-Bus calls are wrapped in 5s timeouts; ONNX model downloads are
   bounded by a 300s total timeout.
@@ -683,11 +660,10 @@ remaining drift before tagging.
 - `screen_highlight` validates arguments then returns `-32010
   ProviderUnavailable` (`OverlayProvider` absent); the layer-shell
   overlay is post-v1.
-- Portal `RemoteDesktop` is input-only - the granted PipeWire stream is
-  deliberately not consumed.
-- portal input/capture and the `system_command` whitelist are the
-  non-wlroots paths; they ship in the v1.1.0 wave
-  sessions only.
+- Capture/input are wlroots-native (`grim`/`slurp` for capture only);
+  KDE/GNOME Wayland sessions answer `ProviderUnavailable`.
+- The `system_command` whitelist is the only non-wlroots path; it ships
+  in the v1.1.0 wave sessions only.
 - The unsecured `call_tool` path retains a labelled `phase0_stub`
   `system_command` response - production always attaches a
   `SecurityContext`, so real exec is the production path.
@@ -761,7 +737,7 @@ remaining drift before tagging.
   `HyprctlWindow` (IPC socket / `hyprctl -j` window control)
 - `backend::detect` - session probing (`XDG_SESSION_TYPE`,
   `XDG_CURRENT_DESKTOP`, `HYPRLAND_INSTANCE_SIGNATURE`) with the
-  wlroots-native -> portal fallback ladder
+  wlroots-native -> `None` fallback ladder
 - `security/` scaffolding: input sanitization, arg-constrained +
   startup-pinned command whitelist (`grim`/`slurp`/`hyprctl`),
   canonicalized path whitelist, CSPRNG consent gate
@@ -809,13 +785,13 @@ remaining drift before tagging.
   `screen_record`, sway/Wayfire/river/KDE/GNOME detection + sway window
   provider, per-backend cargo features (incl. `vision-rocm`), Nix flake
   (unverified), history v2 framed appends, AT-SPI scan cache. 39 tools.
-- **1.1.0**: Post-v1 wave - layer-shell overlay, PipeWire portal
-  capture, OCR cache.
+- **1.1.0**: Post-v1 wave - layer-shell overlay, damage-driven capture
+  sessions, OCR cache.
 - **1.0.0**: First stable release - all six delivery phases
   landed across 0.1.0-0.5.0.
 - **0.1.0-0.5.0**(2026-09-15): Phase-by-phase delivery on the verified
-  target environment - CachyOS (Arch) + Hyprland on Wayland, PipeWire,
-  `xdg-desktop-portal-hyprland`, live AT-SPI2 bus, Rust 1.98.1.
+  target environment - CachyOS (Arch) + Hyprland on Wayland, live AT-SPI2
+  bus, Rust 1.98.1.
 
 ---
 

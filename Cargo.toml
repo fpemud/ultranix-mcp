@@ -50,7 +50,7 @@ image = { version = "0.25.9", default-features = false, features = ["png"] }
 # [dev-dependencies].
 tempfile = { version = "3.27.0", optional = true }
 atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio", "zbus"], optional = true }
-# SinkExt/StreamExt for stream adapters in the a11y/portal providers, and
+# SinkExt/StreamExt for stream adapters in the a11y providers, and
 # `join_all` in the ungated kdotool_window provider - stays unconditional.
 futures-util = { version = "0.3", features = ["sink"] }
 # Phase 3 vision backend (ADR 0005): ONNX Runtime via `ort`. The
@@ -70,10 +70,6 @@ tokenizers = { version = "0.22", default-features = false, features = ["fancy-re
 aes-gcm = "0.10"
 # ULID record ids - 26-char Crockford Base32, lexically time-sortable.
 ulid = "1"
-# PipeWire stream consumer for the portal capture path: when the
-# Screenshot portal is absent but RemoteDesktop is present, frames are
-# pulled from the granted PipeWire fd (src/providers/portal_capture.rs).
-pipewire = { version = "0.10", optional = true }
 blake3 = "1.8.7"
 dashmap = { version = "6.2.1", optional = true }
 # Runtime access-control policy: TOML config file for per-key scoping,
@@ -90,7 +86,7 @@ dirs = "6"
 # (mock + subprocess providers: grim/slurp/hyprctl). Detected
 # backends whose feature is off simply don't register - tools then answer
 # ProviderUnavailable honestly.
-default = ["wayland", "a11y", "pipewire", "vision"]
+default = ["wayland", "a11y", "vision"]
 # Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard
 # input, layer-shell overlay.
 wayland = [
@@ -101,11 +97,8 @@ wayland = [
     "dep:xkbcommon",
     "dep:tempfile",
 ]
-# AT-SPI2 UI automation + the D-Bus portal providers (atspi re-exports zbus).
+# AT-SPI2 UI automation (atspi re-exports zbus).
 a11y = ["dep:atspi"]
-# PipeWire stream consumption inside the portal capture path (needs zbus
-# from `a11y`).
-pipewire = ["dep:pipewire", "a11y"]
 # ONNX vision backend (ort + model fetch + tokenizer + result cache).
 vision = ["dep:ort", "dep:tokenizers", "dep:reqwest", "dep:dashmap"]
 # ADR 0005 EP ladder: the prebuilt ONNX Runtime is CPU-only. These features

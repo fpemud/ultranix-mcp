@@ -5,8 +5,8 @@ under `packaging/` plus `flake.nix` at the repo root; registry/AUR/crates.io
 submissions are pending (see
 [REGISTRY_SUBMISSION.md](REGISTRY_SUBMISSION.md)).
 **Applies to:**ultranix-mcp ≥ 1.0.0 (Rust 2024, `rmcp` SDK)
-**Primary target:**CachyOS / Arch Linux + Hyprland (wlroots), with XDG-portal
-and portal fallbacks covering GNOME / KDE / other desktops. v1.2.0 added
+**Primary target:**CachyOS / Arch Linux + Hyprland (wlroots), with native
+wlr protocols and `grim`/`slurp` covering other wlroots compositors. v1.2.0 added
 the clipboard helper providers (`wl-copy`/`wl-paste`), the `sway-ipc`
 window provider, the per-backend cargo-feature split, and the Nix flake
 (**unverified** - see §4).
@@ -32,7 +32,7 @@ MCP client wiring.
 desktop automation is inherently single-seat - the server must share the
 user's live Wayland session, seat, and session D-Bus. The image requires
 bind-mounting `$XDG_RUNTIME_DIR` and the session bus, and
-yields portal/`None` providers with reduced tool coverage - see
+yields `None` capture/input providers with reduced tool coverage - see
 `docs/ARCHITECTURE.md` (Deployment Architecture) and
 `docs/HEADLESS.md`. That is a documented
 limitation, not a supported production topology: the **native install is
@@ -67,23 +67,19 @@ Publish requirements (enforced in `Cargo.toml` before `cargo publish`):
   reproducibility is part of the security story.
 - Native dependencies must remain pure-Rust or `pkg-config`-detectable at
   install time: `wayland-client`/`wayland-protocols` (system `libwayland`),
-  `zbus` (pure Rust D-Bus), `pipewire` (`pipewire-sys`/`libspa-sys` resolve
-  `libpipewire-0.3` via pkg-config at build time - unconditional since
-  v1.1.0; Debian/Ubuntu `libpipewire-0.3-dev`, Fedora `pipewire-devel`,
-  Arch `libpipewire`), `ort` (downloads the ONNX Runtime prebuilt shared
+  `zbus` (pure Rust D-Bus), `xkbcommon-sys` (system `libxkbcommon`; the
+  bindgen step needs libclang), `ort` (downloads the ONNX Runtime prebuilt shared
   library at build time - document that `cargo install` performs a network
   fetch of `libonnxruntime`; packagers may set
   `ORT_STRATEGY=system` to link a distro `onnxruntime` package instead).
 
 Build-time feature flags - **as shipped at v1.2.0**the crate has a
-per-backend feature split (`default = ["wayland", "a11y",
-"pipewire", "vision"]`):
+per-backend feature split (`default = ["wayland", "a11y", "vision"]`):
 
 | Flag | Default | Effect |
 | --- | --- | --- |
 | `wayland` | on | native Wayland providers - wlr-screencopy capture, virtual-pointer/keyboard input, layer-shell overlay |
-| `a11y` | on | AT-SPI2 `UIAutomationProvider` + portal providers |
-| `pipewire` | on | PipeWire portal-stream consumption (implies `a11y`) |
+| `a11y` | on | AT-SPI2 `UIAutomationProvider` (plus GNOME Shell window IPC via `zbus`) |
 | `vision` | on | ONNX `VisionProvider` (`ort` + model deps) |
 | `vision-cuda` | off | CUDA execution provider for `ort` (implies `vision` + `ort/cuda` + `ort/load-dynamic` - a matching ONNX Runtime build must be provided via `ORT_DYLIB_PATH`) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
@@ -117,15 +113,10 @@ url="https://github.com/jxoesneon/ultranix-mcp"
 license=('ISC')
 depends=(
   'libxkbcommon'      # virtual-keyboard keymap handling
-  'dbus'              # zbus / portals / AT-SPI2 session bus
-  'libpipewire'       # pipewire-sys links libpipewire-0.3 (portal RemoteDesktop stream consumer)
+  'dbus'              # zbus session bus (AT-SPI2 / GNOME Shell IPC)
 )
 makedepends=('cargo' 'pkgconf' 'wayland' 'wayland-protocols')
 optdepends=(
-  'xdg-desktop-portal-hyprland: screen-capture consent path on Hyprland'
-  'xdg-desktop-portal-wlr: portal backend for other wlroots compositors'
-  'xdg-desktop-portal-gnome: portal backend under GNOME'
-  'pipewire: PipeWire daemon for the portal RemoteDesktop capture stream (v1.1.0+ consumes the video fd when Screenshot is not advertised)'
   'wl-clipboard: clipboard tools on Wayland (wl-copy/wl-paste) - v1.2.0+'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
@@ -197,7 +188,7 @@ setup steps inside `.install`; prompt the user.
 
 - `packages.<system>.default` - `rustPlatform.buildRustPackage` with
   `cargoLock.lockFile = ./Cargo.lock`, `pkg-config` + `clang` native
-  inputs, `pipewire`/`wayland`/`libxkbcommon` build inputs, and
+  inputs, `wayland`/`libxkbcommon` build inputs, and
   `LIBCLANG_PATH` / `ORT_STRATEGY=system` / `ORT_LIB_LOCATION` pinned so
   `bindgen` finds libclang and `ort-sys` links the nixpkgs `onnxruntime`
   instead of downloading a prebuilt lib inside the offline sandbox
@@ -229,8 +220,7 @@ order; the permission requirements below are per-backend.
 | Backend | Capability used | Privilege required | Setup |
 | --- | --- | --- | --- |
 | **wlroots-native**(wlr-screencopy-unstable-v1) | screen capture | **None.**Compositor-granted to any client on the socket. | Hyprland/wlroots session; `WAYLAND_DISPLAY` set. |
-| **wlroots-native**(wlr-virtual-pointer-unstable-v1, virtual-keyboard-unstable-v1) | mouse + keyboard injection | **None.**No root, no group, no portal prompt on Hyprland. | Same as above. |
-| **XDG portal**(`org.freedesktop.portal.Screenshot` + `RemoteDesktop` via `zbus`) | capture + input fallback | **None**, but the user must accept the compositor/portal **consent dialog**on first use. Portal session tokens are persisted to avoid repeated prompts; failures degrade to `None`, never escalate. | `xdg-desktop-portal` + a backend (`-hyprland`, `-wlr`, `-gnome`, `-kde`) installed; PipeWire for the `RemoteDesktop` stream. |
+| **wlroots-native**(wlr-virtual-pointer-unstable-v1, virtual-keyboard-unstable-v1) | mouse + keyboard injection | **None.**No root, no group, no consent prompt on Hyprland. | Same as above. |
 | **AT-SPI2**| semantic UI tree, accessible-name targeting | Accessibility bus must be enabled; no extra privileges. | `at-spi2-core` installed; `org.a11y.Bus` reachable on the session bus (usually via `at-spi-bus-launcher` autostart or D-Bus activation). Under GNOME also: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`. Under Hyprland ensure `exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` so the a11y bus inherits the session. |
 | **hyprctl IPC**| window list/focus/move/resize | **None**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` is user-owned. | Hyprland session. |
 | **sway IPC**(v1.2.0+) | window list/focus/move/resize on sway | **None**- `$SWAYSOCK` is user-owned; `GET_TREE`/`RUN_COMMAND` over the i3-flavoured protocol. | sway session (`$SWAYSOCK` set). |
@@ -240,7 +230,6 @@ order; the permission requirements below are per-backend.
 | Package | Needed for | Required? |
 | --- | --- | --- |
 | `wl-clipboard` (`wl-copy`/`wl-paste`) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland (v1.2.0+) | No - clipboard tools return `ProviderUnavailable` without it |
-| `xdg-desktop-portal-*` + `pipewire` (daemon; the `libpipewire` client lib is a hard `depends`, not optional) | portal `Screenshot`/`RemoteDesktop` fallback + consent UX | Recommended |
 | `grim` / `slurp` | whitelisted `system_command` helpers on wlroots | Recommended |
 | `at-spi2-core` | AT-SPI2 backend | Recommended |
 | `onnxruntime` | system ONNX lib instead of bundled download | No |
@@ -398,10 +387,10 @@ Run in order on a live Hyprland session:
 - [ ] Startup probe logs (`RUST_LOG=info`) show provider resolution -
       `CaptureProvider=WlrCapture`, `InputProvider=WlrInput`,
       `WindowProvider=HyprctlWindow` on Hyprland (`sway-ipc` on sway);
-      degraded sessions log the portal/`None` substitutions per the
+      degraded sessions log the `None` substitutions per the
       fallback chain.
-- [ ] A `screenshot` tool call returns a frame with no portal prompt
-      (wlroots path) - or a prompt appears once and is remembered (portal path).
+- [ ] A `screenshot` tool call returns a frame on the wlroots path, or a
+      structured `ProviderUnavailable` where no capture backend resolved.
 - [ ] `mouse_move` + `type_text` round-trip into a test window; `get_windows`
       returns live clients via the hyprctl socket.
 - [ ] AT-SPI: `busctl --user introspect org.a11y.Bus /org/a11y/bus` responds.
@@ -443,14 +432,10 @@ No `.rpm`/`.deb` artifacts ship yet - use `cargo install` or the GitHub
 release tarball, then:
 
 - **Build deps**(needed by `cargo install` too - crates.io builds from
-  source): Debian/Ubuntu `pkg-config libwayland-dev libxkbcommon-dev
-  libpipewire-0.3-dev`; Fedora `pkgconf-pkg-config wayland-devel
-  libxkbcommon-devel pipewire-devel`.
+  source): Debian/Ubuntu `pkg-config libwayland-dev libxkbcommon-dev`;
+  Fedora `pkgconf-pkg-config wayland-devel libxkbcommon-devel`.
 - **udev**: no dedicated rule ships - the providers need no elevated
-  device access (wlroots and portal paths are session-privileged).
-- **Portal backend**: `xdg-desktop-portal` plus the backend matching the
-  session (`-hyprland`/`-wlr`/`-gnome`/`-kde`) and `pipewire` for the
-  `RemoteDesktop` stream - package names vary by distro.
+  device access (wlroots paths are session-privileged).
 
 ---
 

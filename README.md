@@ -15,9 +15,8 @@ screenshots, OCR, icon finding, window management, and accessibility-tree
 inspection.
 
 ultranix-mcp is **Wayland-native by design**: compositor protocols first,
-XDG Desktop Portals last - behind the same
-governance-and-trust surface as its siblings (ultramac on macOS, ultrawin on
-Windows): audit logging, input sanitization, and
+behind the same governance-and-trust surface as its siblings (ultramac on
+macOS, ultrawin on Windows): audit logging, input sanitization, and
 AES-256-GCM-encrypted action history. It is the first Linux desktop MCP to
 combine a cross-compositor fallback ladder, a full governance surface, and a
 tri-OS sibling contract - organisations can let agents control a Linux
@@ -25,7 +24,7 @@ desktop without giving up control themselves.
 
 > **Status:**v1.4.0 implemented. Phases 0-5 of
 > [ROADMAP.md](ROADMAP.md) have shipped, plus the v1.1.0 wave (layer-shell
-> overlay, PipeWire portal capture, OCR cache),
+> overlay, damage-driven capture sessions, OCR cache),
 > the v1.2.0 breadth wave (clipboard
 > tools, plugin tool-macros, `screen_record`, sway/Wayfire/river/KDE/GNOME
 > session detection, per-backend cargo features, framed history v2), the
@@ -35,8 +34,8 @@ desktop without giving up control themselves.
 > reach wave (Wayfire/river/GNOME window rungs, live `screen_stream`
 > capture, plugin-exposed dynamic tools, OCI image + `-bin` package) - see
 > [CHANGELOG.md](CHANGELOG.md) for per-release notes. The verified target
-> environment is **CachyOS (Arch) + Hyprland on Wayland**, PipeWire,
-> `xdg-desktop-portal-hyprland`, and a live AT-SPI2 bus, on Rust 1.98.1.
+> environment is **CachyOS (Arch) + Hyprland on Wayland** with a live
+> AT-SPI2 bus, on Rust 1.98.1.
 
 ---
 
@@ -102,8 +101,7 @@ Model Context Protocol Rust SDK - with a native **stdio** transport.
 The desktop-automation layer is organised as **provider traits behind
 dependency injection**(the pattern proven in ultrawin's `src/traits.rs`):
 every capability is an `Option<Arc<dyn Trait>>`, so missing compositor
-features, absent portals, or headless CI degrade gracefully instead of
-failing hard. Mock providers implement the same traits, which keeps the full
+features or headless CI degrade gracefully instead of failing hard. Mock providers implement the same traits, which keeps the full
 tool surface testable without a Wayland session.
 
 | Provider trait | Responsibility | Primary backend |
@@ -123,11 +121,11 @@ GNOME, or Other - then binds each provider to the best available backend:
 1. **wlroots-native**- in-process Wayland protocols (Hyprland, sway,
    Wayfire, river, and most unknown wlroots compositors; no root)
 2. **`grim`/`slurp` (capture)**- whitelisted helper binaries for
-   non-wlroots wlroots-family sessions
-3. **XDG Desktop Portal**- `Screenshot` and `RemoteDesktop` over `zbus`
-   (universal fallback, subject to portal consent; the *only* route on
-   KDE/GNOME Wayland, which implement neither wlr-screencopy nor the
-   wlr virtual-input protocols)
+   wlroots-family sessions
+
+KDE/GNOME Wayland sessions keep their native window IPC rungs but implement
+neither wlr-screencopy nor the wlr virtual-input protocols, so their capture
+and input slots stay empty (`ProviderUnavailable`).
 
 Window management rides compositor IPC where it exists: `hyprctl` on
 Hyprland, sway's i3-flavoured IPC (`$SWAYSOCK`, shipped at v1.2.0) on
@@ -174,7 +172,6 @@ graph TB
 
     subgraph "Backends - priority order"
         WLR[wlroots-native<br/>screencopy - virtual-pointer - virtual-keyboard]
-        PORTAL[XDG Desktop Portal<br/>zbus]
         HYPR[hyprctl IPC]
         SWAY[sway IPC - SWAYSOCK]
         WF[Wayfire IPC - WAYFIRE_SOCKET]
@@ -198,7 +195,7 @@ graph TB
     TOOLS --> VIS
     TOOLS --> CLIP
     CAP --> WLR
-    INP --> WLR --> UIN --> PORTAL
+    INP --> WLR
     WIN --> HYPR
     WIN --> SWAY
     WIN --> WF
@@ -229,8 +226,8 @@ Default: all.
 | Capability | **ultranix-mcp**| hypruse | Peekaboo | xdotool-based MCP servers | DE-specific approaches (GNOME/KDE) |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **Linux-native automation**(mouse/keyboard/windows) | Wayland-only | (Hyprland only) | - (macOS only) | X11 only | single-DE |
-| **Compositor-protocol input**(no root) | wlr virtual-pointer + virtual-keyboard | wlr protocols | n/a | - | partial (portal RemoteDesktop) |
-| **Graceful backend fallback**(native -> portal) | | - (Hyprland-only, no portal rungs) | - | - | - |
+| **Compositor-protocol input**(no root) | wlr virtual-pointer + virtual-keyboard | wlr protocols | n/a | - | - |
+| **Graceful backend fallback**(wlr -> grim) | | - (Hyprland-only) | - | - | - |
 | **Window management via compositor IPC**| `hyprctl` - sway IPC - Wayfire IPC - `riverctl` - GNOME Window Calls - `kdotool` | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
 | **Accessibility tree**| AT-SPI2 | AT-SPI via `busctl` (incl. `click_ui`) | macOS AX | - | partial |
 | **OCR + vision / icon finding**(local ONNX) | | partial | partial | - | - |
@@ -273,8 +270,7 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 - Linux with a Wayland session - verified on **CachyOS (Arch) + Hyprland**
 - [Rust](https://rustup.rs/) 1.98+ (2024 edition; verified on 1.98.1)
 - Session tools used at runtime: `hyprctl`, `grim`, `slurp`
-- Optional: `xdg-desktop-portal-hyprland` (portal fallback path), an
-  AT-SPI2 accessibility bus (UI inspection), `wl-clipboard`
+- Optional: an AT-SPI2 accessibility bus (UI inspection), `wl-clipboard`
   (`wl-copy`/`wl-paste` - clipboard tools on Wayland), `kdotool` (window
   tools on KDE),
   `riverctl` (river focused-view geometry; enumeration and per-window
@@ -318,8 +314,7 @@ default so `cargo install` is unchanged:
 | Feature | Default | Gates |
 | --- | --- | --- |
 | `wayland` | on | Native Wayland providers: wlr-screencopy capture, virtual-pointer/keyboard input, layer-shell overlay |
-| `a11y` | on | AT-SPI2 UI automation + the D-Bus portal providers |
-| `pipewire` | on | PipeWire stream consumption inside the portal capture path (requires `a11y`) |
+| `a11y` | on | AT-SPI2 UI automation and GNOME Shell window IPC |
 | `vision` | on | ONNX vision backend (`ort` + model fetch + tokenizer + result cache) |
 | `vision-cuda` | off | CUDA execution provider (implies `ort/load-dynamic`; point `ORT_DYLIB_PATH` at a matching ONNX Runtime build) |
 | `vision-openvino` | off | OpenVINO execution provider (same `load-dynamic` caveat) |
@@ -334,7 +329,7 @@ compile or lying. Full flag semantics live in
 
 A `flake.nix` ships at the repo root: `nix build` produces the package,
 `nix develop` enters a devShell with the Rust toolchain and native deps
-(pipewire, libxkbcommon, libclang for bindgen, session helper binaries),
+(libxkbcommon, libclang for bindgen, session helper binaries),
 and `nix run` launches the server. **Note:**the flake was written by
 review and has not been evaluated in our toolchain - treat it as
 unverified; fixes and confirmations welcome.
@@ -399,9 +394,10 @@ capabilities. ultranix-mcp selects the least-privileged backend that works:
     `virtual-keyboard-unstable-v1`, and `wlr-screencopy-unstable-v1` are
     exposed to regular clients. **No root, no udev rules, no consent
     dialogs.**
-2.  **XDG Desktop Portal**- `Screenshot`/`RemoteDesktop` via `zbus`; the
-    portal mediates a per-app consent dialog through
-    `xdg-desktop-portal-hyprland`.
+
+KDE/GNOME Wayland sessions keep their native window IPC rungs but expose no
+capture/input backend here - those tools answer `ProviderUnavailable` rather
+than escalating privileges.
 
 > **Security Note:**ultranix-mcp ships with built-in safeguards against
 > injection attacks - an arg-constrained, absolute-path-pinned command
@@ -457,8 +453,8 @@ catalog (full schemas, per-tool errors, and consent semantics).*
 See [ROADMAP.md](ROADMAP.md) for the delivery plan - all of Phases 0-5
 (scaffold -> Hyprland I/O -> AT-SPI2 -> vision -> enterprise ->
 portability/packaging) shipped as of v1.0.0, the v1.1.0 wave added the
-layer-shell `screen_highlight` overlay, PipeWire
-portal capture, and the OCR result cache, and the v1.2.0 wave added
+layer-shell `screen_highlight` overlay, damage-driven capture sessions,
+and the OCR result cache, and the v1.2.0 wave added
 clipboard tools, plugin
 tool-macros, bounded `screen_record`, sway/Wayfire/river/KDE/GNOME session
 detection with a sway window provider, per-backend cargo features, and the

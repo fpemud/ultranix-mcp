@@ -9,8 +9,8 @@
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  # Linux-only outputs: pipewire/wayland/libxkbcommon/hyprland cannot
-  # build on darwin, so eachDefaultSystem would publish broken attrs
+  # Linux-only outputs: wayland/libxkbcommon/hyprland cannot build on
+  # darwin, so eachDefaultSystem would publish broken attrs
   # (meta.platforms is already linux). Matches the AUR arch list.
   outputs = { self, nixpkgs, flake-utils }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
@@ -18,8 +18,8 @@
         pkgs = nixpkgs.legacyPackages.${system};
 
         # Native build requirements (mirrors docs/PACKAGING.md):
-        #   pkg-config + pipewire - pipewire-sys resolves libpipewire-0.3
-        #   clang/libclang - pipewire-sys binds via bindgen
+        #   pkg-config - wayland/xkbcommon sys crates probe native libs
+        #   clang/libclang - xkbcommon-sys binds via bindgen
         #   wayland / libxkbcommon - wayland-client + xkbcommon crates
         #   onnxruntime - ort's `download-binaries` fetch is unusable in the
         #     sandbox; ORT_STRATEGY=system + ORT_LIB_LOCATION point ort-sys
@@ -48,7 +48,6 @@
           ];
 
           buildInputs = with pkgs; [
-            pipewire
             wayland
             libxkbcommon
           ];

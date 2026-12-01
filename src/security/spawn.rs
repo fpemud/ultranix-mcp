@@ -68,7 +68,7 @@ const PASS_ENV: &[&str] = &[
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",
-    // Portal helpers may need to reach the session bus.
+    // Session-bus clients (AT-SPI2, GNOME Shell IPC) need this.
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 

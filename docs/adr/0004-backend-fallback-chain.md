@@ -9,7 +9,7 @@
 
 Linux desktop automation has no single API surface: capability depends on the
 compositor family (wlroots vs. KWin/Mutter), session type, device-node
-permissions, and whether portal backends and the AT-SPI2 bus are running. Two
+permissions, and whether the wlr protocols and the AT-SPI2 bus are running. Two
 extremes were considered:
 
 1. **Single-backend assumption**- target Hyprland only, fail hard elsewhere.
@@ -30,8 +30,8 @@ Requirements:
   KDE/GNOME Wayland - and serve `tools/list` plus every tool whose providers
   resolved.
 - Backend choice must be **capability-based**, not just env-name-based: a
-  wlroots session missing `wlr-screencopy` globals must fall through to portal,
-  not crash.
+  wlroots session missing `wlr-screencopy` globals must fall through to
+  `grim`/`slurp` or `None`, not crash.
 - Degradation must be **visible and structured**: startup logs report which
   providers are `Some`, and tools on `None` providers return a typed
   capability-unavailable MCP error.
@@ -44,7 +44,7 @@ Requirements:
   availability decides.
 - **Per-provider fallback chains:**
 
-  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> portal `Screenshot` (zbus) -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> portal `RemoteDesktop` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-copy`/`wl-paste` (Wayland) -> `None` *(v1.2.0 - ADR 0007)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
+  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-copy`/`wl-paste` (Wayland) -> `None` *(v1.2.0 - ADR 0007)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
   Detection & Fallback) - this ADR is the decision record; the architecture
   doc carries the live table.*
 
@@ -59,8 +59,8 @@ Requirements:
 
 **Positive:**
 
-- **Maximum reach:**one binary serves Hyprland fast paths and generic Wayland
-  via the portal fallback.
+- **Maximum reach:**one binary serves Hyprland fast paths and generic wlroots
+  sessions via the `grim`/`slurp` fallback.
 - **Honest failure modes:** `None` surfaces as a structured MCP error plus a
   startup log line, so agents and operators can see exactly which capabilities a
   session offers - no half-working tools.
@@ -73,10 +73,10 @@ Requirements:
 **Negative / accepted trade-offs:**
 
 - **Chain maintenance:**each provider carries N implementations; a compositor
-  or portal behavioral change is caught per-element, and matrix CI must cover
-  the realistic permutations.
-- **Probe latency at startup:**portal D-Bus checks can block; probes run
-  concurrently with per-backend timeouts (~2s each) so startup stays <5s.
+  protocol change is caught per-element, and matrix CI must cover the realistic
+  permutations.
+- **Probe latency at startup:**protocol and IPC probes run concurrently with
+  per-backend timeouts (~2s each) so startup stays <5s.
 - **Capability skew between sessions:**the same tool behaves differently across
   environments (e.g., `get_windows` is rich on Hyprland, coarser under the
   `wlr-toplevel` shared rung); the tool contract documents per-backend

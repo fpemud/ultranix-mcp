@@ -66,10 +66,10 @@ pub struct WindowInfo {
 }
 
 /// Damage-driven frame source for `screen_stream`. Implementations own a
-/// persistent capture session (wlr-screencopy `copy_with_damage`,
-/// ext-image-copy-capture, a held portal PipeWire stream) and live on a
-/// dedicated blocking thread - `next_frame` performs synchronous
-/// roundtrips, so it must never run on the async executor.
+/// persistent capture session (wlr-screencopy `copy_with_damage` or
+/// ext-image-copy-capture) and live on a dedicated blocking thread -
+/// `next_frame` performs synchronous roundtrips, so it must never run on
+/// the async executor.
 pub trait StreamCapture: Send {
     /// Block up to `wait` for the next *changed* frame. `Ok(None)` means
     /// the deadline passed with no screen damage - the stream task must
@@ -77,7 +77,7 @@ pub trait StreamCapture: Send {
     fn next_frame(&mut self, wait: std::time::Duration) -> Result<Option<Frame>>;
 }
 
-/// Screen capture (wlr-screencopy / portal).
+/// Screen capture (wlr-screencopy / grim).
 #[async_trait]
 pub trait CaptureProvider: Send + Sync {
     /// Capture the full compositor output, or `region` when given.
@@ -127,7 +127,7 @@ pub trait CaptureProvider: Send + Sync {
     }
 }
 
-/// Input injection (wlr virtual pointer/keyboard, portal).
+/// Input injection (wlr virtual pointer/keyboard).
 #[async_trait]
 pub trait InputProvider: Send + Sync {
     async fn mouse_move(&self, x: i32, y: i32) -> Result<()>;

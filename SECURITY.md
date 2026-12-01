@@ -108,7 +108,7 @@ arguments are constrained at the validator layer:
   **`dispatch exec` / `exec-once` are denied**- they are arbitrary command
   execution wearing a whitelisted binary's name.
 - **`busctl`, `gdbus`**- **removed from the whitelist.**D-Bus access
-  (portals, AT-SPI2) happens in-process via `zbus`; the CLI helpers can
+  (AT-SPI2, GNOME Shell IPC) happens in-process via `zbus`; the CLI helpers can
   reach methods like `StartTransientUnit` that amount to arbitrary exec.
 - Every whitelisted binary is resolved to its **absolute path at startup
   and pinned**- a hijacked `PATH` cannot redirect execution. Provider-internal
@@ -147,17 +147,12 @@ preference order:
 
 1. **Wayland-native virtual input**(`zwlr_virtual_pointer_v1` + virtual
    keyboard protocol) - compositor-sandboxed, runs as the session user,
-   **no root, no extra group membership**.
-2. **XDG portal `RemoteDesktop` fallback**- consent-mediated; the portal
-   shows a per-app dialog and the compositor mediates injection. The
-   service user never gains kernel-level input access. See
+   **no root, no extra group membership**. It is the only input backend:
+   sessions without these protocols get `ProviderUnavailable`. See
    [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#4-linux-specific-attack-surfaces-detailed).
-3. **XDG portals**(`org.freedesktop.portal.RemoteDesktop` / `Screenshot`) -
-   last resort; surfaces a native consent dialog. Highest user friction,
-   strongest per-action consent.
 
 Screen capture uses **wlr-screencopy**where the compositor supports it, falling
-back to the Screenshot portal (with its consent UX). Compositor control goes
+back to the whitelisted `grim`/`slurp` helpers. Compositor control goes
 through the **hyprctl IPC socket**(or **sway's `$SWAYSOCK`**on sway
 sessions, v1.2.0+; **Wayfire's `$WAYFIRE_SOCKET`**`ipc`/`ipc-rules`
 plugins, the pinned **`riverctl`**subprocess on river - a
@@ -212,10 +207,9 @@ for the accessibility tree.
 - [ ] systemd hardening recommended: `NoNewPrivileges=yes`,
   `ProtectSystem=strict`, `ProtectHome=read-only` (with `ReadWritePaths=` for
   the data dir), `PrivateTmp=yes`
-- [ ] Portal fallback requires the desktop portal's `RemoteDesktop`
-  permission - the consent dialog is the gate; no udev rule, no extra
-  group, no kernel-level input path. Prefer the Wayland virtual-input
-  backend where the compositor supports it.
+- [ ] Wayland virtual input needs no udev rule, extra group, or kernel-level
+  input path; sessions without the wlr protocols answer
+  `ProviderUnavailable`.
 
 **Exposure surface**
 
@@ -244,9 +238,9 @@ for the accessibility tree.
 - **stdio is deliberately unauthenticated.**This is correct for the local
   threat model but means any process running as the user that can launch or
   ptrace the server can use it.
-- **Portal input is consent-mediated, not silent.**The `RemoteDesktop`
-  fallback surfaces a per-app dialog; it cannot inject without the human
-  approving - unlike the removed uinput path, which was kernel-trusted.
+- **Input is compositor-scoped, not kernel-trusted.**The wlr virtual input
+  backend injects only into the Wayland session; there is no uinput path and
+  no fallback that bypasses the compositor.
 - **AT-SPI2 exposes the a11y tree to the session bus.**Any local application
   on the same bus can read window contents; ultranix-mcp does not add a
   boundary there, it inherits the existing one.

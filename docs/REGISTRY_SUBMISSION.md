@@ -3,7 +3,7 @@
 Ready-to-paste listings for the major MCP registries and package channels.
 Copy each section to the corresponding registry's "Add server / Submit" form.
 All six phases shipped at **v1.0.0**, the post-v1 backlog wave
-(PipeWire capture, OCR cache) landed at
+(damage-driven capture, OCR cache) landed at
 **v1.1.0**, and the breadth wave (clipboard tools, plugin tool-macros,
 bounded `screen_record`, sway/Wayfire/river/KDE/GNOME detection + the
 `sway-ipc` window provider, per-backend cargo features, history v2) landed
@@ -72,12 +72,12 @@ ultranix-mcp
 
 ## Runtime requirements (must appear in listings)
 
-- Linux, Wayland session; **Hyprland**for full functionality (portal
-  fallbacks cover other Wayland sessions - sway gets `sway-ipc`,
-  Wayfire `wayfire-ipc` (v1.4.0), river the focused-view-only `riverctl`
-  rung (v1.4.0), KDE `kdotool`, GNOME the Window Calls Shell extension
-  (`gnome-shell`, v1.4.0 - extension install required); capture/input
-  fall back to portals where the session allows)
+- Linux, Wayland session; **Hyprland**for full functionality (other wlroots
+  sessions get sway `sway-ipc`, Wayfire `wayfire-ipc` (v1.4.0), river the
+  focused-view-only `riverctl` rung (v1.4.0), shared `wlr-toplevel`, and
+  `grim`/`slurp` capture; KDE `kdotool`, GNOME the Window Calls Shell
+  extension (`gnome-shell`, v1.4.0 - extension install required); KDE/GNOME
+  Wayland have no capture/input backend)
 - Optional: AT-SPI2 enabled for `get_ui_tree`/`find_element`;
   `wl-clipboard` (`wl-copy`/`wl-paste`) for the
   clipboard tools; `riverctl` (ships with river) for the river window
@@ -136,7 +136,7 @@ Notes for the submission PR:
 - The OCI/`docker` `runtimeHint` is the **documented degraded container
   mode**(`docs/ARCHITECTURE.md` Deployment Architecture, PACKAGING.md §1):
   it requires bind-mounting `$XDG_RUNTIME_DIR` and the session bus, and
-  yields portal/`None` providers. The **native install is
+  yields `None` capture/input providers. The **native install is
   primary** (crates.io/AUR); the image exists for headless tooling and CI
   smoke tests only - do not present it as a production topology in any
   listing.

@@ -19,7 +19,7 @@ Legend: `[x]` done - `[ ]` planned - phases are strictly ordered; a phase's
 exit criteria gate the next.
 
 **Verified target environment:**CachyOS (Arch), Hyprland on Wayland,
-PipeWire, `xdg-desktop-portal-hyprland`, live AT-SPI2 bus, Rust 1.98.1.
+live AT-SPI2 bus, Rust 1.98.1.
 Installed session tools: `hyprctl`, `grim`, `slurp`. Optional:
 `wl-clipboard` (`wl-copy`/`wl-paste` - clipboard tools on Wayland),
 `kdotool` (KDE window rung), `riverctl` (river window rung) - all
@@ -81,7 +81,7 @@ surface and zero real backends.
 ## Phase 1 - Hyprland I/O
 
 Real capture, input, and window control on the primary compositor - no
-root, no portals.
+root, no privileged helpers.
 
 ### Deliverables
 
@@ -97,7 +97,7 @@ root, no portals.
       JSON (`clients`, `activewindow`, `dispatch`, `workspaces`) for
       `get_windows`, `get_active_window`, `window_control`
 - [x] Backend-selection logic implementing the wlroots-native ->
-      portal priority ladder
+      `grim`/`slurp` -> `None` priority ladder
 - [x] Security scaffolding - the server ships protected from day one:
       input sanitization (shell-metacharacter stripping, identifier
       length/charset validation); arg-constrained, absolute-path-pinned
@@ -261,14 +261,9 @@ Off-Hyprland fallback paths and real distribution.
 
 ### Deliverables
 
-- [x] XDG Desktop Portal backend over `zbus`: `Screenshot` and
-      `RemoteDesktop` portals (universal last resort). `RemoteDesktop`
-      drives portal input; as of v1.1.0 the capture path also consumes the
-      granted PipeWire stream when `Screenshot` is not advertised
-- [x] PipeWire stream consumption for portal `RemoteDesktop` sessions -
-      **shipped at v1.1.0**(`CreateSession -> SelectSources -> Start ->
-      OpenPipeWireRemote` -> one video buffer, BGRx/BGRA/RGBx/RGBA, 5 s
-      bounded grab, session always closed)
+- [x] Compositor-breadth detection: wlroots family shares the wlr rungs;
+      KDE/GNOME Wayland keep native window IPC only, with empty
+      capture/input ladders
 - [x] Nested-Hyprland integration test rig for real-Wayland CI
       (`tests/nested.rs` + `scripts/nested-test.sh`, gated behind
       `ULTRANIX_MCP_LIVE_TESTS=1`)
@@ -282,28 +277,20 @@ Off-Hyprland fallback paths and real distribution.
 
 ### Exit criteria
 
-- Server runs end-to-end on a non-Hyprland wlroots compositor via the portal
-  path
+- Server runs end-to-end on a non-Hyprland wlroots compositor via the
+  wlr/`grim` path
 - AUR package builds in a clean chroot; `cargo install ultranix-mcp` works
 - Integration tests pass in a nested compositor on CI
 
 ### Dependencies
 
-`zbus`, `xdg-desktop-portal-hyprland` (or the session's portal impl),
-`pkgbuild` tooling
+`zbus`, `pkgbuild` tooling
 
 ### Risks
 
-- **portal consent UX**: portal-based capture/input surfaces a compositor
-  consent dialog on first use - a UX cost, not a privilege grant
-  instructions; never auto-installed.
-- **Portal consent UX**: portal backends trigger per-app consent dialogs
-  that block unattended automation; restore tokens are persisted where the
-  portal version allows, and the docs steer primary installs toward the
-  native wlroots path.
-- **Portal implementation variance**: behavior differs across
-  `xdg-desktop-portal-*` backends; the verified target pins
-  `xdg-desktop-portal-hyprland`.
+- **Compositor protocol variance**: wlroots builds advertise different
+  protocol sets; the probe ladder degrades to `None` rather than assuming a
+  capture/input path.
 
 ---
 
@@ -317,8 +304,6 @@ path - all delivered:
       per-output placement); `ProviderUnavailable` off-Wayland
 - [x] **Multi-match `find_element`**- `find_elements` returns up to 10
       matches with name/role/states/bounds/center
-- [x] **PipeWire stream consumption**- portal `RemoteDesktop` capture path
-      consumes the granted PipeWire fd when `Screenshot` is absent
 - [x] **OCR result cache**- blake3-keyed `DashMap`, 10 s TTL, 64-entry cap
 - [x] **Parallel AT-SPI traversal**- `join_all` child-proxy builds and
       per-app scans (budgets/ordering unchanged)
@@ -350,12 +335,12 @@ surface grew from 32 to **39 tools in 6 categories**:
       `rec-<ulid>` output dir + `manifest.json`; not consent-gated
 - [x] **Compositor breadth**- `SessionKind` detects Hyprland, sway,
       Wayfire, river, KDE, GNOME, Other; wlroots family shares the
-      `wlr-*` rungs, KDE/GNOME route to portal backends; `SwayWindow`
+      `wlr-*` rungs, KDE/GNOME keep only their window IPC rungs; `SwayWindow`
       (`sway-ipc` over `$SWAYSOCK`) is the sway window provider; a
       `KdotoolWindow` (`kdotool` subprocess) is the KDE window provider -
       it drives KWin on Wayland
-- [x] **Per-backend cargo features**- `wayland`/`a11y`/
-      `pipewire`/`vision` (all default-on);
+- [x] **Per-backend cargo features**- `wayland`/`a11y`/`vision`
+      (all default-on);
       `--no-default-features` builds a lean core that reports
       `ProviderUnavailable` honestly; `vision-rocm` joins the EP ladder
 - [x] **Nix flake**- `flake.nix` (package + devShell + app).
@@ -485,9 +470,8 @@ share ([ADR 0012](docs/adr/0012-shared-wlroots-toplevel-rung.md)):
       `StreamCapture` sessions push only changed frames: wlroots uses
       `ext-image-copy-capture` (compositor-held capture until change;
       Hyprland >= 0.54 / wlroots >= 0.20) with a `copy_with_damage`
-      fallback; RemoteDesktop portals hold one PipeWire stream per
-      `start` (single consent dialog, nothing persisted). `fps` becomes
-      a write-rate ceiling; polled providers are unchanged.
+      fallback. `fps` becomes a write-rate ceiling; polled providers
+      are unchanged.
 - [x] **`ext-workspace-v1` assessed for `WindowInfo.workspace`**- no
       toplevel-to-workspace association exists in the protocol, so the
       field honestly stays `-1` on this backend (recorded in ADR 0013).

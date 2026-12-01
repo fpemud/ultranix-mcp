@@ -255,7 +255,7 @@ where
 
 /// `true` when the extension object exists and advertises
 /// [`WINDOWS_IFACE`]. Runs on a private thread + throwaway runtime -
-/// like `portal_name_owned`, a `zbus::Connection` made here would bind
+/// a `zbus::Connection` made here would bind
 /// to a dead runtime and could not be reused anyway. One `Introspect`
 /// call covers every absence shape: no session bus, `org.gnome.Shell`
 /// unowned (non-GNOME session), or object not exported (extension not
@@ -348,7 +348,7 @@ fn entry_to_info(w: &Value) -> Option<WindowInfo> {
 /// A fully-planned extension call - the unit-testable output of
 /// [`action_plan`]. Tuple bodies serialize as a top-level D-Bus
 /// structure (`(u,i,i)`), which GIO receivers treat identically to
-/// bare multi-arg bodies - the same convention `portal_input` uses.
+/// bare multi-arg bodies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     /// `(u)` methods: `Activate`, `Close`, `Minimize`, `Unminimize`,

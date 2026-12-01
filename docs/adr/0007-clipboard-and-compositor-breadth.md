@@ -17,11 +17,11 @@ registry and backend ladders:
    boundary, and clipboard reads can carry secrets, so payloads must be
    bounded.
 2. **Compositor breadth.**v1.1 detection ordered Hyprland -> generic wlroots
-   -> portal, but Sway, Wayfire, river, KDE, and GNOME sessions each
+   -> `None`, but Sway, Wayfire, river, KDE, and GNOME sessions each
    have distinct IPC surfaces (`SWAYSOCK`, `WAYFIRE_SOCKET`, `kdotool`,
    `gdbus`) that the flat `Other` bucket ignored.
 3. **Lean builds.**Every backend dep (`wayland-client`, `atspi`,
-   `pipewire`, `ort`) compiled
+   `ort`) compiled
    unconditionally - headless/CI/embedded consumers paid for a full GUI
    stack to get the core MCP server.
 
@@ -42,10 +42,10 @@ registry and backend ladders:
   `KdotoolWindow` (src/providers/kdotool_window.rs) drives KWin on
   Wayland, gated on the KDE session marker + pinned binary;
   wlroots-family compositors share the wlr capture/input/overlay rungs;
-  KDE/GNOME route through portal providers where wlroots protocols are
+  KDE/GNOME keep their window IPC rungs only where wlroots protocols are
   absent.
-- **Per-backend Cargo features:**`wayland`, `a11y`, `pipewire`,
-  `vision` - all default-on, so `cargo install` is
+- **Per-backend Cargo features:**`wayland`, `a11y`, `vision`
+  - all default-on, so `cargo install` is
   unchanged. `--no-default-features` yields a lean core (mock +
   subprocess providers). Provider construction arms are `#[cfg]`-gated;
   detection still plans candidates, but unavailable features simply skip

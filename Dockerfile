@@ -7,7 +7,7 @@
 # "RUNNING" comment block at the bottom for the required mounts.
 #
 # Verified runtime linkage (readelf -d on the v1.4.0 release binary):
-#   NEEDED: libxkbcommon.so.0, libpipewire-0.3.so.0, libstdc++.so.6,
+#   NEEDED: libxkbcommon.so.0, libstdc++.so.6,
 #           libgcc_s.so.1, libm, libc
 #   * wayland-client uses the pure-Rust `rs` backend of wayland-backend -
 #     no libwayland-client NEEDED entry (no dlopen either).
@@ -27,8 +27,8 @@
 FROM rust:1-trixie AS builder
 
 # Native build inputs (mirrors .github/workflows/release.yml):
-#   pkg-config + libpipewire-0.3-dev - pipewire-sys resolves the lib via
-#     pkg-config and binds it with bindgen (hence clang/libclang-dev).
+#   pkg-config - wayland/xkbcommon sys crates probe native libs.
+#   clang/libclang-dev - xkbcommon-sys generates bindings via bindgen.
 #   libxkbcommon-dev - xkbcommon-sys (virtual-keyboard keymaps).
 #   wayland-client's `rs` backend needs no wayland headers; the -dev
 #   packages are still installed so a future `client_system` switch
@@ -41,7 +41,6 @@ RUN apt-get update \
       clang \
       libclang-dev \
       libxkbcommon-dev \
-      libpipewire-0.3-dev \
       libwayland-dev \
       wayland-protocols \
       ca-certificates \
@@ -74,8 +73,8 @@ FROM debian:trixie-slim
 # backend rung):
 #   grim, slurp           - wlroots capture/region (system_command whitelist)
 #   wl-clipboard          - wl-copy/wl-paste (Wayland clipboard)
-#   dbus                  - session bus for zbus (AT-SPI2 / portals) when the
-#                           host bus socket is not mounted
+#   dbus                  - session bus for zbus (AT-SPI2 / GNOME Shell IPC)
+#                           when the host bus socket is not mounted
 #   ca-certificates       - HTTPS: ONNX model downloads
 # Compositor helpers are intentionally not distro-packaged here: hyprctl,
 # riverctl and kdotool must match the *host* compositor's protocol/version,
@@ -85,7 +84,6 @@ FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libxkbcommon0 \
-      libpipewire-0.3-0 \
       libstdc++6 \
       ca-certificates \
       dbus \

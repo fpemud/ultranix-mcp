@@ -41,9 +41,8 @@ display to automate, and each slot fails closed.
 
 ### Consequences people get wrong
 
-- **Portal input is not probed headless.**The input ladder is empty on
-  `SessionType::Headless`, so no input backend - not even the portal - is
-  opened. Input tools return `-32010` even with a perfect portal stack.
+- **No input backend is probed headless.**The input ladder is empty on
+  `SessionType::Headless`, so input tools return `-32010`.
   (Input injection with no session to receive it would be meaningless
   anyway.)
 - **Browser automation is out of scope.**The CDP bridge no longer ships;
@@ -160,9 +159,8 @@ Capture (wlr-screencopy -> real PNGs of the HEADLESS-1 output), input
 session), window (sway IPC / hyprctl), overlay (layer-shell), clipboard
 (wl-clipboard serves the nested session's selection), AT-SPI (tree is
 real but only contains apps you launch into the session), vision
-(ONNX on captured frames). Portals
-(`xdg-desktop-portal`) generally do not run in these scratch sessions -
-the portal rungs simply fail their probes and drop out, which is fine.
+(ONNX on captured frames). Capture comes from the nested compositor's
+wlr protocols or `grim`; no session bus service beyond AT-SPI2 is needed.
 
 ---
 
@@ -204,7 +202,7 @@ half of `scripts/nested-test.sh`) and `ExecStart=` that.
 - name: Install headless compositor and native build dependencies
   run: | sudo apt-get update
     sudo apt-get install -y --no-install-recommends sway \
-      pkg-config libpipewire-0.3-dev
+      pkg-config libwayland-dev libxkbcommon-dev
 
 - name: Run nested-compositor rig
   run: bash scripts/nested-test.sh --compositor sway

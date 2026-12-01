@@ -58,7 +58,7 @@ fn offset_into_scope(r: &Rect, scope: &Rect) -> Rect {
 
 /// `(name, bounds)` for every output in a `screen_info` payload. Accepts
 /// the shapes the backends emit: a bare hyprctl monitor array,
-/// `{"monitors": [...]}` (mock/portal), and `{"outputs": [...]}` (wlr
+/// `{"monitors": [...]}` (mock), and `{"outputs": [...]}` (wlr
 /// fallback). Missing `x`/`y` default to `0`; `width`/`height` (hyprctl
 /// spelling) or `w`/`h` are accepted. Entries without a name or a
 /// positive size are skipped.
@@ -882,7 +882,7 @@ mod tests {
         ]});
         assert_eq!(output_rects(&wlr)[0].0, "WL-1");
 
-        // mock/portal: {"monitors": [...]}, missing x/y -> 0.
+        // mock: {"monitors": [...]}, missing x/y -> 0.
         let mock = json!({"monitors": [{"name": "mock", "width": 1920, "height": 1080}]});
         assert_eq!(
             output_rects(&mock)[0].1,

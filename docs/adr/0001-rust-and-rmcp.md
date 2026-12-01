@@ -33,7 +33,7 @@ Alternatives considered:
 
 1. **TypeScript/Bun + FastMCP (ultramac parity)**- maximal doc/tool parity, but
    adds a second runtime to a Wayland/ioctl codebase where every
-   dependency (screencopy, portal, zbus, ort) already has mature Rust crates.
+   dependency (screencopy, zbus, ort) already has mature Rust crates.
 2. **Rust + mcp-sdk-rs (ultrawin parity)**- proven in-family, but requires
    maintaining a bespoke transport and tracks the spec less closely than the
    official SDK.

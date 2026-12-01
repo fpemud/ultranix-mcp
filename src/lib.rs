@@ -1,5 +1,5 @@
 //! ultranix-mcp - Rust MCP server for Linux desktop automation.
-//! Wayland/Hyprland-first, with wlroots -> portal fallbacks.
+//! Wayland/Hyprland-first, with wlroots-native backends.
 
 pub mod backend;
 pub mod error;

@@ -149,8 +149,8 @@ history decrypts to JSON.
   and timing metadata - never raw arguments - and is permissioned `0600`; it
   can still reveal usage patterns on a shared machine.
 - **Wayland gives screenshot data to any app the compositor authorizes.**Once
-  wlr-screencopy or a portal grants capture, the pixels are as exposed as your
-  compositor allows - which is a session-policy decision, not ours.
+  wlr-screencopy captures pixels for an authorized client, they are as exposed
+  as your compositor allows - which is a session-policy decision, not ours.
 - **The MCP client sees what you let it see.**Privacy ends at the trust
   boundary of whichever AI client you connect; this policy governs the server,
   not your client's upstream behavior.

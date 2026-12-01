@@ -24,8 +24,8 @@ planned policy roadmap, not shipped features.
 > **ultranix-mcp is the enterprise-grade, Wayland-native
 > desktop-automation layer for AI agents on Linux.**Where existing Linux
 > automation is a scatter of `xdotool` scripts and X11-era hacks, ultranix-mcp
-> delivers compositor-native control (Hyprland/wlroots first, portals
-> everywhere else) wrapped in the same governance surface as its macOS and
+> delivers compositor-native control (Hyprland/wlroots first, `grim`/`slurp`
+> capture on other wlroots sessions) wrapped in the same governance surface as its macOS and
 > Windows siblings - so organisations can let agents drive a Linux desktop
 > without giving up auditability, least privilege, or observability.
 
@@ -50,9 +50,9 @@ with no external dependencies.
   session's trust boundary.
 - **Least privilege by construction**- the primary Hyprland path
   (wlr-screencopy, wlr-virtual-pointer, virtual-keyboard) requires **no
-  root, no groups, no udev changes**. The non-wlroots fallback is the XDG
-  portal `RemoteDesktop`/`Screenshot` path - consent-mediated, no root,
-  no udev rule, no daemon - so no elevation is ever needed.
+  root, no groups, no udev changes**. The only non-wlroots capture path is
+  the whitelisted `grim`/`slurp` subprocess pair; no elevation is ever
+  needed.
 - **Consent gate**- destructive tools (`system_command`,
   `clear_action_history`, `replay_action`, `window_control` `close`,
   `clipboard_set`, `clipboard_clear`)
@@ -83,7 +83,7 @@ extends the canonical record (`timestamp`, `tool`, `args_hash`, `outcome`,
 | `outcome` | string | `ok` \| `tool_error` \| `consent_required` \| `denied` \| `error`. |
 | `denial_reason` | string \| null | Emitted only on `tools/call` policy denials: `readonly_mode` \| `not_in_tool_list`. |
 | `duration_ms` | number (ms) | Server-side execution time. |
-| `backend` | string | Executing backend: `wlroots` \| `portal` \| `atspi` \| `hyprland-ipc`. |
+| `backend` | string | Executing backend: `wlroots` \| `grim` \| `atspi` \| `hyprland-ipc`. |
 | `client_id` | string | MCP client identity from `initialize` (e.g. `claude-desktop/1.x`). |
 | `prev_hash` | string (SHA-256) | Hash of the preceding audit record's serialized line (including its `hmac`, when present) - chains the log for tamper-evidence before SIEM ingestion. |
 | `hmac` | string (hex) | Optional per-line HMAC-SHA256 over the record's canonical JSON *without* this field; present only when `ULTRANIX_MCP_AUDIT_SECRET` is set (v1.3.0). Enable on a fresh/rotated log - verification of a file containing pre-secret unsigned lines fails on those lines. |
@@ -125,7 +125,7 @@ primitives* auditors ask for:
 | **CC6.1 - Logical access**| stdio is spawn-scoped to the owning user; policy roles and `--readonly`/`--allow-tools`/`--deny-tools` cap the callable surface. |
 | **CC6.6 - Boundary protection**| No listener and no inbound remote-desktop surface; desktop control never crosses a network hop. |
 | **CC6.7 - Data in transit**| stdio pipes only; nothing leaves the host except what the MCP client already sends. |
-| **CC6.8 - Least privilege**| wlroots protocols need zero elevation; the portal fallback is consent-mediated (no root, no udev rule); `--category` caps capability; arg-constrained `system_command` whitelist with absolute binary pinning; consent gate on destructive tools; no `sudo` anywhere in the design. |
+| **CC6.8 - Least privilege**| wlroots protocols need zero elevation; the `grim`/`slurp` fallback runs as the session user with pinned binaries; `--category` caps capability; arg-constrained `system_command` whitelist with absolute binary pinning; consent gate on destructive tools; no `sudo` anywhere in the design. |
 | **CC7.2 - Monitoring/detection**| append-only `audit.jsonl`; denied-call and consent-failure auditing. |
 | **CC7.3 - Security event evaluation**| `denial_reason` / `outcome` taxonomy distinguishes policy denial from misconfig (whitelist) from attack (sanitization rejection). |
 | **CC8.1 - Change management**| semver releases on crates.io/AUR; committed `Cargo.lock`; `--locked` installs; SBOM via `cargo audit`/`cargo sbom` in CI. |
@@ -162,10 +162,9 @@ framebuffer from outside.
 -  Works: VDI where each user lands in a genuine Wayland session (e.g.
   wayvnc-attached wlroots seat, GNOME/KDE remote sessions backed by a real
   compositor), with ultranix-mcp installed inside the session.
--  Partial: portal fallback works on GNOME/KDE remote sessions but shows
-  a consent prompt per capture unless restore tokens persist - VDI images
-  must persist `~/.local/share/flatpak`-adjacent portal token state or
-  pre-seed it.
+-  Partial: GNOME/KDE remote sessions keep native window IPC, but capture
+  and input tools answer `ProviderUnavailable` - plan workloads that need
+  screenshots or injected input around that limitation.
 -  Does not work: driving the console of a headless VM, RDP virtual
   channels where no wlroots/XDG session exists for the target user, or
   cross-seat injection. Do not market ultranix-mcp as an RPA-over-RDP tool.
@@ -176,9 +175,8 @@ framebuffer from outside.
   (`cage`/`weston` headless instances give disposable sessions, per the
   testing strategy): capture + virtual input function, so E2E tool tests
   are possible in CI.
-- Portals and AT-SPI are degraded in headless CI (no real consent UX, sparse
-  a11y trees) - those paths are covered by mocked `zbus` peers, not live
-  desktops.
+- AT-SPI is degraded in headless CI (sparse a11y trees) - that path is
+  covered by mocked `zbus` peers, not live desktops.
 - ultranix-mcp is **not**a CI scraping tool: the only container topology is
   the documented degraded mode (`docs/PACKAGING.md` §1,
   `docs/ARCHITECTURE.md` Deployment Architecture) for CI smoke tests, and

@@ -3,8 +3,7 @@
 > **Status:**Implemented (v1.4.0) - all six phases of the plan in
 > [Implementation Phases](#implementation-phases) have shipped, the
 > v1.1.0 wave landed the layer-shell `OverlayProvider`/`screen_highlight`,
-> PipeWire
-> stream consumption on the portal RemoteDesktop path, the OCR result
+> damage-driven capture sessions, the OCR result
 > cache - and the v1.2.0 breadth wave added the `ClipboardProvider` +
 > clipboard
 > tool category, plugin tool-macros (`plugin_list`/`plugin_run`/
@@ -48,9 +47,8 @@ substrate to the official `rmcp` Rust SDK.
 - **Language / runtime:**Rust 2024 edition on tokio (verified toolchain: Rust 1.98.1)
 - **MCP SDK:**`rmcp` (official `modelcontextprotocol/rust-sdk`)
 - **Transport:**stdio only (the MCP client spawns and owns the process)
-- **Primary target:**Hyprland on Wayland (verified on CachyOS + PipeWire +
-  xdg-desktop-portal-hyprland + AT-SPI2), with graceful degradation to generic
-  wlroots and XDG Desktop Portal paths.
+- **Primary target:**Hyprland on Wayland (verified on CachyOS + AT-SPI2),
+  with graceful degradation to generic wlroots compositors via `grim`/`slurp`.
 
 ## System Design
 
@@ -98,7 +96,6 @@ graph TB
 
     subgraph "Backend Implementations"
         WLR[wlroots-native<br/>wlr-screencopy - virtual-pointer<br/>virtual-keyboard - layer-shell<br/>foreign-toplevel]
-        PORTAL[XDG Desktop Portal<br/>Screenshot - RemoteDesktop+PipeWire via zbus]
         HYPR[hyprctl IPC<br/>$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock]
         SWAY[sway IPC<br/>$SWAYSOCK - i3-flavoured wire protocol]
         ATSPI[AT-SPI2<br/>atspi crate]
@@ -109,8 +106,7 @@ graph TB
     subgraph "Desktop Environment"
         COMPOSITOR[Compositor Session<br/>Hyprland - sway - Wayfire - river<br/>KDE - GNOME - Other]
         WAYLAND[Wayland Protocol Layer]
-        DBUS[Session D-Bus<br/>AT-SPI2 - Portals]
-        PIPEWIRE[PipeWire]
+        DBUS[Session D-Bus<br/>AT-SPI2 - GNOME Shell IPC]
     end
 
     subgraph "Observability"
@@ -142,10 +138,7 @@ graph TB
     ADMIN --> PWIN
     CLIP --> PCLIP
     PCAP --> WLR
-    PCAP --> PORTAL
     PIN --> WLR
-    PIN --> UIN
-    PIN --> PORTAL
     PUIA --> ATSPI
     PWIN --> HYPR
     PWIN --> SWAY
@@ -154,13 +147,10 @@ graph TB
     POVL --> WLR
     PCLIP --> WLC
     WLR --> WAYLAND
-    PORTAL --> DBUS
-    PORTAL --> PIPEWIRE
     ATSPI --> DBUS
     HYPR --> COMPOSITOR
     SWAY --> COMPOSITOR
     WAYLAND --> COMPOSITOR
-    COMPOSITOR --> PIPEWIRE
     WLC --> WAYLAND
     RMCP --> AUDIT
     RMCP --> HISTORY
@@ -268,8 +258,8 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 
 | Trait | Responsibility | Implementations (priority order - summary; the canonical fallback-chain table is in §5) |
 | ----- | -------------- | -------------------------------- |
-| `CaptureProvider` | Frame capture, region capture, output geometry, bounded frame sequences (`screen_record`) | `WlrCapture` -> `GrimCapture` -> `PortalCapture` |
-| `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `PortalInput` |
+| `CaptureProvider` | Frame capture, region capture, output geometry, bounded frame sequences (`screen_record`) | `WlrCapture` -> `GrimCapture` -> `None` |
+| `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `None` |
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
 | `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
 | `VisionProvider` | OCR (`recognize_text`), zero-shot icon finding (`locate_icon`) | `OnnxVision` (ort: CPU EP; OpenVINO/CUDA/ROCm behind `vision-openvino`/`vision-cuda`/`vision-rocm` cargo features) |
@@ -293,22 +283,17 @@ by environment probing - `XDG_CURRENT_DESKTOP` plus compositor-specific variable
 provider ladders resolve to `None`, fail-closed - see
 [HEADLESS.md](HEADLESS.md)); the wlroots family
 (Hyprland/sway/Wayfire/river) shares the `wlr-*` rungs, while KDE and GNOME
-Wayland sessions route capture/input through the portal backends they
-actually implement (wlr probing can never succeed there) and keep honest
-empty window/overlay ladders where no IPC exists.
+Wayland sessions keep their native window IPC rungs but have empty
+capture/input/overlay ladders (wlr probing can never succeed there).
 
 ```mermaid
 flowchart TD
     START[Startup probe] --> ENV{Read env:<br/>XDG_CURRENT_DESKTOP<br/>HYPRLAND_INSTANCE_SIGNATURE<br/>SWAYSOCK - WAYFIRE_SOCKET<br/>KDE_SESSION_VERSION - XDG_SESSION_TYPE}
-    ENV -->|wlroots family<br/>Hyprland/sway/Wayfire/river| WLR{wlroots protocols<br/>available?}
-    ENV -->|KDE / GNOME / Other Wayland| PORTAL_Q{Portal backend<br/>responding on D-Bus?}
+    ENV -->|wlroots family + Other Wayland| WLR{wlroots protocols<br/>available?}
     WLR -->|wlr-screencopy| CAP_OK[CaptureProvider = WlrCapture]
     WLR -->|virtual-pointer +<br/>virtual-keyboard| IN_OK[InputProvider = WlrInput]
-    WLR -->|protocol missing| PORTAL_Q
-    PORTAL_Q -->|Screenshot iface| CAP_P[CaptureProvider = PortalCapture<br/>Screenshot path]
-    PORTAL_Q -->|RemoteDesktop only| CAP_PW[PortalCapture PipeWire path<br/>OpenPipeWireRemote -> pw stream]
-    PORTAL_Q -->|RemoteDesktop iface| IN_P[InputProvider = PortalInput]
-    PORTAL_Q -->|no response| CAP_X[CaptureProvider = None]
+    WLR -->|protocol missing| CAP_X[CaptureProvider = None<br/>InputProvider = None]
+    ENV -->|KDE / GNOME Wayland| CAP_X
     HYPR_Q{hyprctl socket<br/>exists?} -->|yes| WIN_OK[WindowProvider = HyprctlWindow]
     HYPR_Q -->|no| WIN_NONE[WindowProvider = None<br/>no window IPC fallback on Hyprland]
     LYRS_Q{zwlr_layer_shell_v1<br/>advertised?} -->|yes| OVL_OK[OverlayProvider = Overlay]
@@ -339,16 +324,13 @@ than restating it:
 
 | Provider | Chain (as shipped at v1.4.0; `WlrToplevel` rung added after) |
 | -------- | ----- |
-| Capture | Wayland: `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> XDG Portal `Screenshot` (zbus; `RemoteDesktop`+PipeWire stream when only `RemoteDesktop` is advertised and the `pipewire` feature is enabled) -> `None` |
-| Input | Wayland: `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` (no root on Hyprland) -> Portal `RemoteDesktop` -> `None` |
+| Capture | Wayland (wlroots family and unknown compositors): `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> `None`. KDE/GNOME Wayland: `None` |
+| Input | Wayland (wlroots family and unknown compositors): `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` (no root on Hyprland) -> `None`. KDE/GNOME Wayland: `None` |
 | Window | Hyprland: `hyprctl` IPC socket -> `wlr-toplevel` (`WlrToplevelWindow`, shared wlroots rung) -> `None`. Sway: `sway-ipc` on `$SWAYSOCK` (`SwayWindow`) -> `wlr-toplevel` -> `None`. Wayfire: `wayfire-ipc` on `$WAYFIRE_SOCKET` (`WayfireWindow`, `ipc`/`ipc-rules` plugins) -> `wlr-toplevel` -> `None`. river: `riverctl` (`RiverWindow` composite - enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` delegate to foreign-toplevel internally; `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry) -> `wlr-toplevel` -> `None`. Other Wayland (niri, labwc, ...): `wlr-toplevel` -> `None`. KDE-Wayland: `kdotool` (`KdotoolWindow`, gated on the KDE session marker + pinned binary) -> `None`. GNOME-Wayland: `gnome-shell` (`GnomeShellWindow`, Window Calls extension on session D-Bus - drops out without it) -> `None` |
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
 | UI Automation | AT-SPI2 via `atspi` crate -> `None` |
 | Vision | `ort` ONNX: CPU EP -> OpenVINO/CUDA/ROCm EPs behind `vision-openvino`/`vision-cuda`/`vision-rocm` features (`ort/load-dynamic` + `ORT_DYLIB_PATH`) -> `None` |
-| Clipboard | Wayland: `wl-copy`/`wl-paste` (`WlClipboard`, needs `WAYLAND_DISPLAY` + pinned helpers) -> `None` | The PipeWire path is also live: when a portal
-backend advertises `RemoteDesktop` but not `Screenshot`, `PortalCapture`
-opens the granted PipeWire fd (`OpenPipeWireRemote`) and pulls one video
-buffer (BGRx/BGRA/RGBx/RGBA, 5 s bounded grab, session always closed).
+| Clipboard | Wayland: `wl-copy`/`wl-paste` (`WlClipboard`, needs `WAYLAND_DISPLAY` + pinned helpers) -> `None` |
 
 **hyprctl IPC:**`WindowProvider` speaks JSON over the Unix socket at
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` (the same wire
@@ -487,7 +469,7 @@ sequenceDiagram
     participant SEC as Security Layer
     participant RM as rmcp Server
     participant P as Provider (dyn Trait)
-    participant OS as Hyprland / AT-SPI2 / Portal
+    participant OS as Hyprland / AT-SPI2
 
     AI->>MCP: "Click the Save button"
     MCP->>T: tools/call find_element {query: "Save"}
@@ -513,24 +495,10 @@ sequenceDiagram
     RM-->>MCP: CallToolResult -> AI
 ```
 
-### Degraded-path flow (non-wlroots session)
+### Degraded-path flow (KDE/GNOME Wayland)
 
-```mermaid
-sequenceDiagram
-    participant RM as rmcp Server
-    participant P as Provider registry
-    participant PO as Portal (zbus)
-
-    RM->>P: InputProvider request
-    Note over P: WlrInput = None<br/>(protocols absent)
-    P->>PO: org.freedesktop.portal.RemoteDesktop
-    PO-->>P: Ok - dispatched
-    P-->>RM: result
-    RM->>P: CaptureProvider request
-    P->>PO: org.freedesktop.portal.Screenshot
-    PO-->>P: PNG via F-D return
-    P-->>RM: frame (slower path, ~300-800ms)
-```
+On KDE/GNOME Wayland there is no capture/input backend: those tools answer
+`ProviderUnavailable` while the window IPC rungs remain available.
 
 ## Technology Stack
 
@@ -540,7 +508,7 @@ sequenceDiagram
 | **Runtime**| tokio | 1.x, `full` features |
 | **MCP SDK**| `rmcp` (`modelcontextprotocol/rust-sdk`) | official; stdio transport |
 | **Wayland protocols**| `wayland-client` + `wayland-protocols-wlr` | wlr-screencopy-unstable-v1, zwlr_virtual_pointer_v1, virtual-keyboard-unstable-v1 |
-| **D-Bus**| `zbus` | XDG Desktop Portal (Screenshot, RemoteDesktop) |
+| **D-Bus**| `zbus` | AT-SPI2 accessibility bus; GNOME Shell Window Calls extension |
 | **Accessibility**| `atspi` | AT-SPI2 client |
 | **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
 | **Clipboard helpers**| `wl-copy`/`wl-paste` (wl-clipboard) | pinned at startup; stdin payload, scrubbed env, bounded exec |
@@ -595,7 +563,7 @@ graph TD
 | History disclosure at rest | AES-256-GCM on `history.json` (UNXHIST2 framed records), dir mode 0700 |
 | Data exfiltration | JSONL audit trail of every call |
 | Resource exhaustion (OCR/vision) | Spatial-focus caps + model load once |
-| Session hijack of portal prompts | Portal calls carry `org.freedesktop.portal` session tokens; failures degrade to `None`, never escalate privileges |
+| Backend escalation | No privileged input/capture helpers: unavailable compositor protocols degrade to `None`, never escalate privileges |
 | Malicious schema payloads | rmcp-generated schema validation; fuzzing of `tools/call` params (see TESTING_STRATEGY.md) | ## Deployment Architecture
 
 ### Primary: client-spawned stdio process
@@ -615,7 +583,7 @@ Secrets are supplied through the client's environment, e.g.
 graph TB
     subgraph "Container - degraded mode"
         APP[ultranix-mcp]
-        NOTE["No seat: CaptureProvider = portal-or-None<br/>InputProvider = portal-or-None<br/>WindowProvider = None"]
+        NOTE["No seat: CaptureProvider = None<br/>InputProvider = None<br/>WindowProvider = None"]
     end
     subgraph "Host bindings required"
         RUNTIME[$XDG_RUNTIME_DIR bind-mount]
@@ -628,7 +596,7 @@ graph TB
 Container operation is supported for **headless tooling and CI smoke tests only**;
 it requires bind-mounting `$XDG_RUNTIME_DIR` (compositor socket) and the session
 bus, plus matching UID. Even then, wlroots-native paths are
-unavailable - expect portal/`None` providers and reduced tool coverage. This is a
+unavailable - expect `None` capture/input providers and reduced tool coverage. This is a
 documented limitation, not a supported production topology: desktop automation is
 inherently single-seat. Since v1.4.0 the root `Dockerfile` +
 `.github/workflows/oci.yml` publish `ghcr.io/jxoesneon/ultranix-mcp` on `v*`
@@ -656,15 +624,14 @@ headless compositor (cage/weston) where the full ladders resolve.
 | **Federation**| Fleet of Linux desktops, each running the server; an orchestrating agent routes `tools/call` by host |
 | **Nested compositor dev**| cage/weston headless instances give parallel, disposable sessions for CI (see TESTING_STRATEGY.md) | ## Performance Characteristics
 
-Targets for the verified environment (CachyOS, Hyprland, PipeWire,
-xdg-desktop-portal-hyprland, AT-SPI2 live, Rust 1.98.1):
+Targets for the verified environment (CachyOS, Hyprland, AT-SPI2 live,
+Rust 1.98.1):
 
 | Operation | Target | Backend | Notes |
 | --------- | ------ | ------- | ----- |
 | `mouse_click` dispatch | **<10ms**| zwlr_virtual_pointer_v1 | protocol round-trip only |
 | `type_text` (100 chars) | <50ms | virtual-keyboard-unstable-v1 | batched key events |
 | `screenshot` (full output) | **<50ms**| wlr-screencopy-unstable-v1 | in-process shm copy |
-| `screenshot` (portal path) | <800ms | XDG Portal Screenshot | includes portal round-trip |
 | `color_at` | <60ms | 1×1 screencopy + PNG decode | one capture, centre-pixel sample |
 | `get_ui_tree` | **<500ms**| AT-SPI2 | full recursive snapshot; child proxies built in parallel (`join_all`) |
 | `get_focused_element` | <100ms | AT-SPI2 | per-app active-window scan, parallel across apps (`join_all`) |
@@ -723,13 +690,12 @@ impl WindowProvider for MyWindowBackend {
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
 | **3 - Vision**| ort OCR + OWL-ViT, model cache, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s |
 | **4 - Enterprise**| AES-256-GCM history, JSONL audit rotation, fail-closed TOML policy | Threat-model table fully enforced |
-| **5 - Portability + packaging**| portal fallback chains (session-agnostic), PipeWire RemoteDesktop stream consumption (v1.1.0), packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
+| **5 - Portability + packaging**| session-agnostic detection, `grim`/`slurp` subprocess fallback, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
 
 - [Model Context Protocol spec](https://modelcontextprotocol.io)
 - [rmcp - official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)
 - ultramac-mcp `docs/ARCHITECTURE.md` (sibling, macOS) and ultrawin-mcp `src/traits.rs` / `src/server.rs` / `EVOLUTION_PLAN.md` (sibling, Windows) - trait-provider lineage
 - [wlr-screencopy-unstable-v1](https://wayland.app/protocols/wlr-screencopy-unstable-v1), [virtual-keyboard-unstable-v1](https://wayland.app/protocols/virtual-keyboard-unstable-v1), [wlr-virtual-pointer-unstable-v1](https://wayland.app/protocols/wlr-virtual-pointer-unstable-v1)
-- [XDG Desktop Portal](https://flatpak.github.io/xdg-desktop-portal/) - Screenshot & RemoteDesktop
 - [AT-SPI2 / atspi crate](https://docs.rs/atspi)
 - [hyprctl IPC](https://wiki.hyprland.org/IPC/)
 - [ort - ONNX Runtime for Rust](https://docs.rs/ort)

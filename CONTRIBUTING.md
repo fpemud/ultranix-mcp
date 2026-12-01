@@ -27,7 +27,7 @@ respectful, inclusive, and constructive.
 - **Optional**:
   - `wl-clipboard` (`wl-copy`/`wl-paste`) - clipboard tools on Wayland
     (v1.2.0+)
-  - `xdg-desktop-portal-hyprland` - portal fallback backend
+  - `at-spi2-core` - accessibility tree backend
   - ONNX Runtime libraries - only when building with vision features
 
 > **No Wayland session?**All unit tests run against mock providers and pass
@@ -105,7 +105,7 @@ improvements
 ### 3. Architecture Decision Records
 
 Non-trivial design decisions get an ADR under `docs/adr/`. **Required**
-for: changes to the backend priority ladder (wlroots-native -> portal),
+for: changes to the backend priority ladder (wlr-native -> `grim`/`slurp` -> `None`),
 the provider-trait surface, the tool schema, or the security
 model (auth, whitelists, encryption).
 
@@ -159,11 +159,11 @@ Scopes: `traits` `providers` `tools` `security` `server` `docs`.
 Example:
 
 ```bash
-git commit -m "feat(providers): add portal InputProvider fallback
+git commit -m "feat(providers): add grim capture fallback
 
-- Implement InputProvider over the XDG portal RemoteDesktop path
-- Gate on portal availability; document consent flow
-- Add MockInputProvider coverage for None path
+- Implement CaptureProvider over the whitelisted grim helper
+- Gate on pinned binary availability; document degraded behavior
+- Add MockCaptureProvider coverage for None path
 
 Closes #42"
 ```
@@ -190,7 +190,7 @@ ultranix-mcp/
 │   ├── main.rs            # binary entry: transports, CLI flags, bootstrap
 │   ├── server.rs          # rmcp server wiring, tool dispatch
 │   ├── traits.rs          # the eight provider traits
-│   ├── providers/         # backend implementations (wlroots, portal...)
+│   ├── providers/         # backend implementations (wlroots, grim, IPC...)
 │   ├── tools/             # one module per tool category (+ clipboard, plugin, record)
 │   ├── plugins.rs         # plugin tool-macro manifest store (v1.2.0)
 │   └── security/          # policy, sanitization, consent, audit, history

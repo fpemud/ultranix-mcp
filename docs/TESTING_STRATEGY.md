@@ -76,8 +76,8 @@ fn handler_with(p: Providers) -> UltranixHandler { /* Option<Arc<dyn ..>> DI */ 
 - **Every tool**has a `None`-provider test asserting the structured
   capability-unavailable error (ADR 0004) - not a panic, not a transport error.
 - **Every provider fallback chain**has a selection unit test: stub the probe
-  results, assert the chosen implementation order (wlr -> grim/slurp -> portal ->
-  `None`; wlr-input -> portal -> `None`; hyprctl -> `None` on Hyprland,
+  results, assert the chosen implementation order (wlr -> grim/slurp ->
+  `None`; wlr-input -> `None`; hyprctl -> `None` on Hyprland,
   `sway-ipc` -> `None` on sway, `kdotool` -> `None` on KDE (gated on the KDE
   session marker + pinned binary);
   AT-SPI2 -> `None`; CPU -> OpenVINO -> CUDA -> ROCm -> `None`; layer-shell ->
@@ -135,8 +135,7 @@ a **real**session - no mocks.
 
 ### 2.1 Real Hyprland session (verified environment)
 
-Environment: CachyOS + Hyprland/Wayland + PipeWire + xdg-desktop-portal-hyprland
-+ AT-SPI2 live + Rust 1.98.1.
+Environment: CachyOS + Hyprland/Wayland + AT-SPI2 live + Rust 1.98.1.
 
 | Test | Assertion |
 | ---- | --------- |
@@ -167,7 +166,7 @@ fake i3-flavoured IPC responder, plugins via tempdir manifest stores,
 evidence remains Hyprland/wlr-only**(Tier 2.1); sway, KDE, GNOME,
 Wayfire/river, and clipboard-helper runs are implemented and unit-tested
 but not yet smoke-tested on real sessions - add Tier-2 jobs as seats
-become available (sway session on `$SWAYSOCK`; KDE/GNOME portal sessions;
+become available (sway session on `$SWAYSOCK`; KDE/GNOME window-IPC sessions;
 a wl-clipboard-equipped Wayland seat).
 
 ## CI Matrix
@@ -207,7 +206,7 @@ Executed on the verified environment before tagging:
 - [ ] `history.json` encrypted at rest (not greppable); `replay_action` reproduces a recorded `mouse_click`
 - [ ] `get_action_history` -> `clear_action_history` -> history empty
 - [ ] Kill AT-SPI2 bus -> `get_ui_tree` returns structured capability error; restore -> next boot resolves again
-- [ ] Non-Hyprland Wayland session (GNOME/KDE): portal chain resolves; documented degraded tools behave per spec
+- [ ] Non-Hyprland Wayland session (GNOME/KDE): window IPC resolves; capture/input tools return `ProviderUnavailable` per spec
 - [ ] Model cache: `find_icon` downloads once to `~/.ultranix-mcp/models/`; second boot reuses; digest mismatch re-fetches
 - [ ] `--category=vision` serves exactly the 14 vision tools; `--category` omitted serves all 38
 - [ ] Upgrade path: stop the client session -> replace binary -> restart; `history.json` and logs preserved under `~/.ultranix-mcp/`

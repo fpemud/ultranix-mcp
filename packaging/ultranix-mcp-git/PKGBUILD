@@ -9,15 +9,10 @@ url="https://github.com/jxoesneon/ultranix-mcp"
 license=('ISC')
 depends=(
   'libxkbcommon'      # virtual-keyboard keymap handling
-  'dbus'              # zbus / portals / AT-SPI2 session bus
-  'libpipewire'       # pipewire-sys links libpipewire-0.3 (portal RemoteDesktop stream consumer)
+  'dbus'              # zbus session bus (AT-SPI2 / GNOME Shell IPC)
 )
 makedepends=('cargo' 'git' 'pkgconf' 'wayland' 'wayland-protocols')
 optdepends=(
-  'xdg-desktop-portal-hyprland: screen-capture consent path on Hyprland'
-  'xdg-desktop-portal-wlr: portal backend for other wlroots compositors'
-  'xdg-desktop-portal-gnome: portal backend under GNOME'
-  'pipewire: PipeWire daemon for the portal RemoteDesktop capture stream (v1.1.0+ consumes the video fd when Screenshot is not advertised)'
   'wl-clipboard: Wayland clipboard tools (wl-copy/wl-paste) used by the clipboard backend'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'

@@ -22,10 +22,7 @@ mechanisms:
    path no longer ships.*
 3. **ydotool**- a uinput wrapper requiring the `ydotoold` daemon running as a
    privileged service.
-4. **XDG Desktop Portal `RemoteDesktop`**- cross-compositor, permission-mediated
-   input injection via D-Bus; requires a portal round-trip and (on most backends)
-   a persistent session grant.
-5. **xdotool**- X11 only (XWayland at best); cannot inject into native Wayland
+4. **xdotool**- X11 only (XWayland at best); cannot inject into native Wayland
    surfaces.
 
 Constraints:
@@ -34,7 +31,7 @@ Constraints:
   requiring root, a setuid helper, or a privileged daemon is a deployment tax.
 - Input dispatch must hit <10ms for `mouse_click` on the fast path.
 - Hyprland implements the wlroots virtual-input protocols natively - no
-  compositor plugin, no portal prompt, no permission dialog on the fast path.
+  compositor plugin and no permission dialog on the fast path.
 
 ## Decision
 
@@ -44,9 +41,9 @@ Constraints:
 - **uinput/evdev is removed** (Wayland-only refactor): the `/dev/uinput`
   `InputProvider` fallback, its `uinput` cargo feature, and the opt-in udev
   rule no longer ship. There is no kernel-input path and no privilege edge.
-- **Portal `RemoteDesktop`**(zbus) is the sole fallback for compositors
-  exposing neither wlroots protocols nor a writable uinput device - now the
-  direct fallback from `WlrInput`.
+- **No input fallback remains**- compositors exposing neither wlroots
+  virtual-input protocols nor a writable uinput device get an empty input
+  ladder (`ProviderUnavailable`).
 - **ydotool is rejected**- it adds a privileged daemon dependency with no
   capability gain over direct uinput access.
 - **xdotool**was retained only inside the removed X11 fallback chain - the
@@ -64,16 +61,15 @@ Constraints:
 - **Correctness:**virtual-pointer events go through the compositor's own input
   pipeline, so focus, pointer constraints, and seat semantics behave identically
   to hardware input - avoiding the class of "synthetic event ignored" bugs
-  portal injection can hit.
+  out-of-compositor injection can hit.
 - **Symmetry with capture:**screencopy + virtual input share one Wayland
   connection and one capability probe.
 
 **Negative / accepted trade-offs:**
 
-- **wlroots-only fast path.**Non-wlroots compositors (KDE KWin, GNOME Mutter)
-  do not implement these protocols; there `InputProvider` falls back to the
-  portal `RemoteDesktop` path per ADR 0004 - correct but slower and
-  permission-gated (consent dialog on first use).
+- **wlroots-only input path.**Non-wlroots compositors (KDE KWin, GNOME Mutter)
+  do not implement these protocols; there `InputProvider` is `None` and input
+  tools answer `ProviderUnavailable`.
 - Protocol availability is a runtime property: detection must query the Wayland
   registry, not just `XDG_CURRENT_DESKTOP` (a wlroots session can mask the
   globals). The startup probe binds the globals and fails to `None` cleanly.
@@ -84,4 +80,4 @@ Constraints:
 **Follow-ups:**
 
 - Add integration coverage for the wlr-native path on a real Hyprland
-  session per TESTING_STRATEGY.md; the portal path is covered hermetically.
+  session per TESTING_STRATEGY.md; the `None` path is covered hermetically.

@@ -41,7 +41,7 @@ importantly - says plainly what we do **not**protect against.
                         │               │                │
         ┌───────────────v───┐  ┌────────v─────────┐  ┌───v──────────────┐
         │  Wayland/Hyprland │  │  session input   │  │  session buses   │
-        │  wlr-screencopy   │  │  XDG portals     │  │  AT-SPI2, hyprctl│
+        │  wlr-screencopy   │  │  wlr virtual inp │  │  AT-SPI2, hyprctl│
         └───────────────────┘  └──────────────────┘  └──────────────────┘
                         │               │                │
                 ┌───────v───────────────v────────────────v───────┐
@@ -58,7 +58,7 @@ importantly - says plainly what we do **not**protect against.
 | Boundary | Crosses when... | Consequence if violated |
 | -------- | ------------- | ----------------------- |
 | **TB-1: Client ↔ server**| stdio spawned by the MCP client | Attacker issues tool calls |
-| **TB-2: Server ↔ compositor/portal**| Wayland protocols, portals invoked | Input injected, pixels captured |
+| **TB-2: Server ↔ compositor**| Wayland protocols invoked | Input injected, pixels captured |
 | **TB-3: Server ↔ filesystem**| `~/.ultranix-mcp/`, `/tmp`, whitelisted paths touched | History/keys/screenshots read |
 | **TB-4: Server ↔ session buses**| AT-SPI2, hyprctl socket | Window contents/input observable by bus peers | **Core assumption**: the interactive session user and the machine's physical
 owner are the same person, and that person trusts the AI client they
@@ -108,14 +108,12 @@ Remote use spawns the binary over SSH; see [HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
-| Info. disclosure | wlr-screencopy gives full-screen pixels to any compositor-authorized client - including captured sensitive windows | Backend preference order; portal fallback surfaces consent; captured data stays in memory | Medium - compositor policy is the real gate |
-| Spoofing | Fake portal implementation on the bus | Portals resolve via the user's portal frontend (`xdg-desktop-portal-hyprland`); a hostile session could register a fake portal - but a hostile session already owns the bus | Low in-scope | ### 3.6 Backends - input
+| Info. disclosure | wlr-screencopy gives full-screen pixels to any compositor-authorized client - including captured sensitive windows | Backend preference order; captured data stays in memory | Medium - compositor policy is the real gate | ### 3.6 Backends - input
 
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
-| EoP (de facto) | portal RemoteDesktop input is session-scoped physical-equivalent: can type at `sudo` prompts, polkit dialogs, screen lockers | **Prefer `zwlr_virtual_pointer_v1` + virtual-keyboard**(compositor-sandboxed, session-scoped, no root). Portal is the sole fallback and surfaces a **consent dialog** on first use (§4.2) | **Medium-High when portal input active**, §4.1 |
-| Tampering | Injected keystrokes reorder/drop | Protocol-level; compositor virtual input is reliable; portal RemoteDesktop is compositor-mediated | Low |
-| Spoofing | A local app fakes the portal consent UI | Portal consent surfaces via the user's portal frontend; a hostile session already owns the bus (§4.2) | Low in-scope | ### 3.7 Backends - observation & control
+| EoP (de facto) | wlr virtual input is session-scoped physical-equivalent: can type at `sudo` prompts, polkit dialogs, screen lockers | `zwlr_virtual_pointer_v1` + virtual-keyboard are compositor-sandboxed, session-scoped and need no root; the compositor is the gate (§4.1) | Medium-High at TB-1 |
+| Tampering | Injected keystrokes reorder/drop | Protocol-level; compositor virtual input is reliable | Low | ### 3.7 Backends - observation & control
 
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
@@ -132,36 +130,22 @@ Remote use spawns the binary over SSH; see [HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 
 ## 4. Linux-Specific Attack Surfaces (detailed)
 
-### 4.1 uinput removed - portal input is the fallback
+### 4.1 uinput removed - no input fallback outside wlr
 
 uinput was removed in the Wayland-only refactor: the server no longer
 opens `/dev/uinput`, ships no udev rule, and has no kernel-input path.
-The only non-wlroots input fallback is the XDG portal
-`org.freedesktop.portal.RemoteDesktop` path, which is compositor-mediated
-and surfaces a consent dialog on first use (§4.2). This removes the
-`/dev/uinput` *physical-keyboard-equivalence* edge that uinput created -
-a same-session uinput peer could type at `sudo` prompts and polkit
-dialogs with no consent step at all.
+The only input backend is the compositor-sandboxed wlr virtual pointer and
+keyboard; sessions without those protocols get no input backend at all
+(`ProviderUnavailable`). This removes the `/dev/uinput`
+*physical-keyboard-equivalence* edge that uinput created - a same-session
+uinput peer could type at `sudo` prompts and polkit dialogs with no gate.
 
-### 4.2 XDG portal consent dialogs - spoofing & clickjacking
+### 4.2 Consent-dialog surfaces
 
-**Risk.**RemoteDesktop/Screenshot portals ask the user via a dialog. Two
-failure modes: (a) a local app fakes the consent UI to harvest an approval, or
-(b) an injected click "approves" the real dialog - and **ultranix-mcp itself
-can inject clicks**, so a prompt-injected agent could approve its own portal
-request.
-
-**Mitigations.**
-
-- Portals are **last resort**in the backend order - wlr-screencopy and
-  virtual input avoid the dialog path entirely on Hyprland.
-- Persisted portal tokens (`persist_mode`) are disabled where the portal
-  supports it - every session re-consents.
-- Document the self-approval loop: **consent dialogs rendered on a desktop the
-  agent can click are not a hard boundary.**Operators who want real consent
-  gating should disable virtual-input backends or avoid portal fallbacks.
-- Residual: a hostile local app spoofing the portal frontend itself is
-  out-of-scope (that app already owns the session).
+Capture and input involve no desktop consent dialog, so there is no
+dialog to spoof or self-approve. The only consent UI is the
+`-32015 ConsentRequired` MCP challenge (§4.11), which travels the client
+channel rather than a clickable desktop surface.
 
 ### 4.3 AT-SPI2 accessibility bus - read access by design
 
@@ -215,8 +199,8 @@ socket (§4.13).
 ### 4.5 Wayland screenshot consent UX
 
 **Risk.**wlr-screencopy has no per-capture prompt - compositor policy decides
-which clients may capture. Portal Screenshot has a dialog but suffers §4.2.
-There is no "consent per screenshot" on Hyprland today.
+which clients may capture. There is no "consent per screenshot" on Hyprland
+today.
 
 **Honest position.**On the target platform, an authorized ultranix-mcp can
 screenshot at will. The mitigation is *who is authorized* (TB-1), not consent
@@ -345,8 +329,8 @@ screenshot-then-describe secrets.
   token cannot be transplanted across callers, tools, or arguments - and
   `replay_action` never inherits the original call's consent: replaying a
   destructive-class record re-challenges through the full gate. Because
-  the challenge travels the MCP channel rather than a rendered dialog, the
-  §4.2 self-approval loop does not directly apply - but a client that
+  the challenge travels the MCP channel rather than a rendered dialog, a
+  desktop self-approval loop does not apply - but a client that
   auto-approves challenges defeats it. `--allow-destructive` bypasses for
   trusted local use and is logged.
 - Complete audit trail: every call logged with `args_hash` (raw args are
@@ -385,7 +369,7 @@ primitive:
   tool call could invoke e.g. the systemd manager's `StartTransientUnit`
   with an arbitrary `ExecStart` - arbitrary exec again, plus unrestricted
   reads of any bus-exported API. **Removed from the whitelist entirely**;
-  portal and AT-SPI2 access happens in-process via `zbus` against known
+  AT-SPI2 and GNOME Shell IPC happen in-process via `zbus` against known
   interfaces, never through a general-purpose D-Bus CLI.
 - **`wl-copy` / `wl-paste` / `kdotool`**(v1.2.0) -
   pinned at startup for the clipboard providers and the KDE window rung
@@ -582,12 +566,11 @@ bottom line.**
 | **R-2**| Trusted-but-injected agent abuses semantically-powerful tools (`type_text`, permitted `dispatch` set, screenshot exfil) | **High**| Arg constraints deny exec-capable subcommands and the consent gate challenges the destructive class, but neither judges *intent*; distinguishing injected intent is unsolved. A client that auto-approves consent challenges weakens the gate | Human-in-the-loop confirmation in the client; never auto-approve `ConsentRequired`; drop `hyprctl` from enabled whitelist; keep `--allow-destructive` off unattended deployments; review history replay |
 | **R-5**| Secret leakage into plaintext `audit.jsonl` despite redaction heuristics | Medium | No heuristic catches every secret shape | Treat `logs/` as sensitive; `0700`; avoid typing secrets via tools |
 | **R-6**| Same-UID attacker edits/forges `audit.jsonl` | Medium | `prev_hash` hash-chaining makes naive edits/truncation detectable; the optional per-line HMAC (`ULTRANIX_MCP_AUDIT_SECRET`) makes forged or spliced lines verifiable - but the secret sits in the same process env the attacker may read, and there is still no external anchor: an attacker who learns the secret rewrites the file wholesale | Set `ULTRANIX_MCP_AUDIT_SECRET`; ship logs to journald/SIEM via systemd stdout as well as file; verify chain+HMAC integrity against the shipped copy |
-| **R-7**| portal RemoteDesktop input (the sole fallback) is session-scoped physical-equivalent - it can reach privileged prompts (sudo/polkit) after the one-time consent | Medium-High when portal input active | Consent dialog + compositor mediation on the portal path; wlroots virtual input preferred | Prefer Wayland virtual input; accept the portal consent as session UX; watch `backend` audit events |
-| **R-8**| Portal consent self-approval loop (agent clicks its own consent dialog) | Medium | Consent UI rendered on the same automatable desktop. The `-32015` consent gate avoids this shape - its challenge travels the MCP channel, not a clickable dialog - but covers only the destructive tool class; portal dialogs remain exposed | Disable virtual input when portals in use; accept per-session consent is UX, not boundary |
+| **R-7**| wlr virtual input is session-scoped physical-equivalent - it can reach privileged prompts (sudo/polkit) | Medium-High | Compositor-sandboxed, no root; the compositor and the trusted-session assumption are the gate | Trusted-session deployment only; watch `backend` audit events |
 | **R-10**| Compositor-level screenshot is consent-free on Hyprland | Medium | wlr-screencopy has no per-capture prompt | Platform limitation; control is at TB-1 |
 | **R-11**| Supply-chain compromise despite pinning/audit | Low-Medium | Audit catches *known* CVEs, not zero-day malicious releases | `cargo deny` sources; minimal dep tree; checksum-pinned models |
 | **R-12**| History plaintext exposed in memory while running | Low | Necessary for operation | FDE + standard memory-hygiene; accepted |
-| **R-13**| `invoke_element` and pointer-class UI-interaction tools can activate privileged dialogs (polkit "Authenticate", `systemd-ask-password`) | Medium-High | UI-interaction tools are physical-input-equivalent - the same residual class as any input injector (R-7); the consent gate deliberately does not cover that class, since a per-call challenge adds friction, not a boundary | Trusted-session deployment only; full `args_hash` audit trail; keep `--allow-destructive` off unattended deployments; prefer the compositor-scoped Wayland virtual-input backend over portal |
+| **R-13**| `invoke_element` and pointer-class UI-interaction tools can activate privileged dialogs (polkit "Authenticate", `systemd-ask-password`) | Medium-High | UI-interaction tools are physical-input-equivalent - the same residual class as any input injector (R-7); the consent gate deliberately does not cover that class, since a per-call challenge adds friction, not a boundary | Trusted-session deployment only; full `args_hash` audit trail; keep `--allow-destructive` off unattended deployments; prefer the compositor-scoped Wayland virtual-input backend |
 | **R-14**| Same-UID attacker writes a hostile `plugins/*.json` manifest chaining semantically-powerful tools under one innocuous name | Medium | Requires the same-UID state-dir access that already reaches `history.json`; manifests are data (no code exec), `plugin_*` recursion is rejected, and every step re-enters consent/audit - but a *valid* macro can still chain real tools | Keep `~/.ultranix-mcp/` `0700` (default); review `plugin_reload` diagnostics; per-step consent stays on (`--allow-destructive` off unattended) |
 | **R-15**| `clipboard_get` exfiltrates clipboard-held secrets to an authorized/injected client | Medium | Ambient same-session readability of the clipboard - reads are audited, not gated (consistent with `screenshot`); writes/clears are consent-gated | Treat clipboard contents as sensitive; audit `clipboard_get` frequency |
 | **R-16**| Same-UID attacker rewrites `policy.toml` to widen the default role | Medium | Policy is startup-loaded, same-UID config like `plugins/*.json` | `0600`/`0400` the policy file, monitor it with file-integrity tooling, restart to apply changes; prefer deny-lists as the hard ceiling |

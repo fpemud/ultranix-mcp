@@ -16,10 +16,9 @@ ADR 0012 left three known gaps:
 2. **Toplevel ids were snapshot-order.** `wlr-toplevel-N` selectors
    depended on enumeration order; the expected-title/class re-check
    contained the drift risk but could not eliminate it.
-3. **Portal-backed sessions had no viable stream path.** On portals
-   advertising only `RemoteDesktop`, `capture_frame` creates an
-   ephemeral session per call - at stream fps that is a consent dialog
-   per frame, i.e. unusable.
+3. **The polled fallback still wrote every tick.** `grim` has no damage
+   channel, so it stays a per-tick poller; the design keeps that path
+   verbatim rather than pretending it is event-driven.
 
 ## Decision
 
@@ -69,24 +68,6 @@ open by advertised globals:
 Both share one persistent shm pool/buffer, recreated only when the
 compositor's buffer description changes.
 
-### Portal: one held PipeWire stream per `screen_stream`
-
-`providers/portal_stream.rs` opens a RemoteDesktop session per stream:
-`CreateSession -> SelectSources -> Start` (one consent dialog) ->
-`OpenPipeWireRemote`, then holds the PipeWire stream and lets the
-compositor push buffers. `stop` closes the session.
-
-**No `persist_mode`/`restore_token` is sent or stored** - the consent
-policy is identical to `portal_input`/`portal_capture`
-(THREAT_MODEL.md §4.2). The consent boundary simply moves from "per
-frame" (unusable) to "per stream" (one dialog per `start`), which is
-the strongest consent posture that still allows streaming at all.
-
-PipeWire and zbus objects are `!Send`, so the entire session - D-Bus
-handshake, mainloop pump, `Session.Close` teardown - lives inside one
-worker thread; the `PortalStream` handle crossing into the session
-driver is `Arc` state + a shutdown flag + a join handle, all `Send`.
-
 ### Stable toplevel ids via `ext_foreign_toplevel_list_v1`
 
 ADR 0012 rejected "stable handles across calls" because handles cannot
@@ -135,22 +116,16 @@ Two additions landed on the same session machinery:
 - `screen_stream` on wlroots is event-driven end-to-end: idle desktops
   produce zero disk churn, `latest` long-polls wake on real damage,
   and `seq` is a true change counter.
-- On portal-only desktops (GNOME/KDE without Screenshot), streaming
-  works for the first time with exactly one consent dialog per stream.
 - Toplevel selectors are compositor-stable where advertised; stale
   selectors still fail closed through the expected-title/class check.
 - A provider returning `Unsupported` mid-handshake, a session dying,
   or a compositor without either protocol all degrade to the unchanged
   polled path - no new failure mode reaches the tool surface.
-- `stop` latency is bounded by the session poll slice (200 ms driver /
-  50 ms PipeWire pump), not by any in-flight copy.
+- `stop` latency is bounded by the session poll slice (200 ms driver),
+  not by any in-flight copy.
 
 ## Alternatives considered
 
-- **`persist_mode` + `restore_token` for portal streams**: rejected -
-  storing a restore credential would let later streams bypass consent
-  entirely, which the threat model explicitly forbids. One dialog per
-  stream is the correct boundary.
 - **DMA-BUF capture on the ext path**: deferred - `wl_shm` covers every
   compositor today and keeps the decode path single-sourced with
   `wlr_capture`; dmabuf negotiation can land behind the same trait

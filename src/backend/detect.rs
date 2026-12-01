@@ -17,17 +17,16 @@
 //!
 //! Live rungs: `providers::wlr_capture`, `providers::grim_capture`,
 //! `providers::hyprctl`, `providers::sway_window`,
-//! `providers::kdotool_window`, `providers::wlr_input` and
-//! `providers::portal_input` are all wired below. Each backend's
-//! `pub fn new() -> Option<Self>` performs its own runtime availability
-//! probe (protocol advertisement, IPC socket,
+//! `providers::kdotool_window` and `providers::wlr_input` are all wired
+//! below. Each backend's `pub fn new() -> Option<Self>` performs its own
+//! runtime availability probe (protocol advertisement, IPC socket,
 //! session marker + binary pin), so a missing backend simply falls
 //! through to the next rung.
 //!
 //! Compositor coverage (v1.2.0): the wlroots family - Hyprland, sway,
 //! Wayfire, river - routes to the `wlr-*` capture/input rungs and the
-//! layer-shell overlay; KDE and GNOME route to the portal rungs they
-//! actually implement. Since v1.4.0 every compositor also has a window
+//! layer-shell overlay; KDE and GNOME keep their native window IPC rungs
+//! but have no capture/input backend. Since v1.4.0 every compositor also has a window
 //! rung - `wayfire-ipc` on Wayfire, focused-view-only `riverctl` on
 //! river, `gnome-shell` (Window Calls extension) on GNOME. See
 //! [`plan_backends`] for the per-slot policy.
@@ -200,8 +199,6 @@ pub enum CaptureBackend {
     Wlr,
     /// `grim`/`slurp` subprocess fallback for wlroots compositors.
     Grim,
-    /// XDG `org.freedesktop.portal.Screenshot` - universal last resort.
-    Portal,
 }
 
 /// Ordered candidates for the input slot.
@@ -209,8 +206,6 @@ pub enum CaptureBackend {
 pub enum InputBackend {
     /// wlr-virtual-pointer + virtual-keyboard (compositor-native).
     Wlr,
-    /// XDG `org.freedesktop.portal.RemoteDesktop` - universal last resort.
-    Portal,
 }
 
 /// Ordered candidates for the window-management slot.
@@ -290,13 +285,12 @@ pub struct DetectionPlan {
 /// Map a session snapshot onto the per-slot fallback ladders.
 ///
 /// Ladder policy (per spec):
-/// - capture: `Wlr -> Grim -> Portal -> None` on wlroots and unknown
-///   Wayland sessions; `Portal -> None` on KDE/GNOME Wayland (they
-///   implement neither wlr-screencopy nor grim-compatible protocols, so
-///   probing those rungs could never succeed - the portal is the real
-///   mechanism).
-/// - input: `Wlr -> Portal -> None` on wlroots and unknown
-///   Wayland; `Portal -> None` on KDE/GNOME Wayland.
+/// - capture: `Wlr -> Grim -> None` on wlroots and unknown Wayland
+///   sessions; empty on KDE/GNOME Wayland (they implement neither
+///   wlr-screencopy nor grim-compatible protocols, so probing those
+///   rungs could never succeed).
+/// - input: `Wlr -> None` on wlroots and unknown Wayland; empty on
+///   KDE/GNOME Wayland.
 /// - window: `Hyprctl -> WlrToplevel -> None` on Hyprland; `SwayIpc ->
 ///   WlrToplevel -> None` on sway; `WayfireIpc -> WlrToplevel -> None` on
 ///   Wayfire (`$WAYFIRE_SOCKET` `ipc`/`ipc-rules` plugins - drops out when
@@ -318,24 +312,20 @@ pub struct DetectionPlan {
 /// - clipboard: `WlClipboard -> None` on Wayland.
 /// - headless: every ladder is empty - there is no display to automate.
 pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
-    // KDE/GNOME Wayland sessions are portal-native for capture, input
-    // and overlay - see the ladder policy above.
-    let portal_desktop =
+    // KDE/GNOME Wayland sessions expose no wlr-compatible capture,
+    // virtual-input or layer-shell protocol - see the ladder policy above.
+    let compositor_native =
         session.is_wayland() && matches!(session.kind, SessionKind::Kde | SessionKind::Gnome);
 
     let capture = match session.session_type {
-        SessionType::Wayland if portal_desktop => vec![CaptureBackend::Portal],
-        SessionType::Wayland => vec![
-            CaptureBackend::Wlr,
-            CaptureBackend::Grim,
-            CaptureBackend::Portal,
-        ],
+        SessionType::Wayland if compositor_native => vec![],
+        SessionType::Wayland => vec![CaptureBackend::Wlr, CaptureBackend::Grim],
         SessionType::Headless => vec![],
     };
 
     let input = match session.session_type {
-        SessionType::Wayland if portal_desktop => vec![InputBackend::Portal],
-        SessionType::Wayland => vec![InputBackend::Wlr, InputBackend::Portal],
+        SessionType::Wayland if compositor_native => vec![],
+        SessionType::Wayland => vec![InputBackend::Wlr],
         SessionType::Headless => vec![],
     };
 
@@ -362,7 +352,7 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
     };
 
     let overlay = match session.session_type {
-        SessionType::Wayland if !portal_desktop => vec![OverlayBackend::WlrLayerShell],
+        SessionType::Wayland if !compositor_native => vec![OverlayBackend::WlrLayerShell],
         SessionType::Wayland | SessionType::Headless => vec![],
     };
 
@@ -485,20 +475,13 @@ fn detect_capture(
                     return Some((Arc::new(p), "grim"));
                 }
             }
-            CaptureBackend::Portal => {
-                #[cfg(feature = "a11y")]
-                if let Some(p) = crate::providers::portal_capture::PortalCapture::new() {
-                    tracing::info!(backend = "portal-screenshot", "capture provider registered");
-                    return Some((Arc::new(p), "portal-screenshot"));
-                }
-            }
         }
     }
     tracing::debug!("capture: no backend registered");
     None
 }
 
-/// Walk the input ladder: `Wlr -> Portal -> None`.
+/// Walk the input ladder: `Wlr -> None`.
 fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, &'static str)> {
     for &candidate in candidates {
         match candidate {
@@ -508,16 +491,6 @@ fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, 
                 if let Some(p) = crate::providers::wlr_input::WlrInput::new() {
                     tracing::info!(backend = "wlr-virtual-input", "input provider registered");
                     return Some((Arc::new(p), "wlr-virtual-input"));
-                }
-            }
-            InputBackend::Portal => {
-                #[cfg(feature = "a11y")]
-                if let Some(p) = crate::providers::portal_input::PortalInput::new() {
-                    tracing::info!(
-                        backend = "portal-remote-desktop",
-                        "input provider registered"
-                    );
-                    return Some((Arc::new(p), "portal-remote-desktop"));
                 }
             }
         }
@@ -689,12 +662,11 @@ mod tests {
             vec![
                 CaptureBackend::Wlr,
                 CaptureBackend::Grim,
-                CaptureBackend::Portal,
             ]
         );
         assert_eq!(
             plan.input,
-            vec![InputBackend::Wlr, InputBackend::Portal]
+            vec![InputBackend::Wlr]
         );
         assert_eq!(
             plan.window,
@@ -728,12 +700,11 @@ mod tests {
             vec![
                 CaptureBackend::Wlr,
                 CaptureBackend::Grim,
-                CaptureBackend::Portal,
             ]
         );
         assert_eq!(
             plan.input,
-            vec![InputBackend::Wlr, InputBackend::Portal]
+            vec![InputBackend::Wlr]
         );
         // labwc is wlroots-based - foreign-toplevel is its window rung.
         assert_eq!(plan.window, vec![WindowBackend::WlrToplevel]);
@@ -769,12 +740,11 @@ mod tests {
                 vec![
                     CaptureBackend::Wlr,
                     CaptureBackend::Grim,
-                    CaptureBackend::Portal,
                 ]
             );
             assert_eq!(
                 plan.input,
-                vec![InputBackend::Wlr, InputBackend::Portal]
+                vec![InputBackend::Wlr]
             );
             assert_eq!(
                 plan.window,
@@ -809,12 +779,11 @@ mod tests {
                 vec![
                     CaptureBackend::Wlr,
                     CaptureBackend::Grim,
-                    CaptureBackend::Portal,
                 ]
             );
             assert_eq!(
                 plan.input,
-                vec![InputBackend::Wlr, InputBackend::Portal]
+                vec![InputBackend::Wlr]
             );
             // Wayfire's `ipc` plugin exposes `list-views` + view ops over
             // `$WAYFIRE_SOCKET` - a real window rung.
@@ -842,12 +811,11 @@ mod tests {
             vec![
                 CaptureBackend::Wlr,
                 CaptureBackend::Grim,
-                CaptureBackend::Portal,
             ]
         );
         assert_eq!(
             plan.input,
-            vec![InputBackend::Wlr, InputBackend::Portal]
+            vec![InputBackend::Wlr]
         );
         // riverctl manages the *focused* view - a partial rung; list/
         // active window calls error honestly at the provider.
@@ -859,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    fn kde_session_routes_portal_and_kdotool() {
+    fn kde_session_routes_kdotool_without_capture_input() {
         for env in [
             fake_env(&[
                 ("XDG_SESSION_TYPE", "wayland"),
@@ -879,9 +847,9 @@ mod tests {
             assert!(!s.is_wlroots());
 
             let plan = plan_backends(&s);
-            // Portal is the only real capture/input mechanism on KWin.
-            assert_eq!(plan.capture, vec![CaptureBackend::Portal]);
-            assert_eq!(plan.input, vec![InputBackend::Portal]);
+            // No wlr-compatible capture/input protocol on KWin.
+            assert!(plan.capture.is_empty());
+            assert!(plan.input.is_empty());
             // kdotool drives KWin on Wayland; the rung drops out at
             // detect time when the pin or the KDE session marker is
             // absent. There is no EWMH behind it - the single-rung ladder
@@ -915,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn gnome_session_routes_portal_and_shell_extension() {
+    fn gnome_session_routes_shell_extension_without_capture_input() {
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "wayland"),
             ("XDG_CURRENT_DESKTOP", "GNOME"),
@@ -925,8 +893,8 @@ mod tests {
         assert!(!s.is_wlroots());
 
         let plan = plan_backends(&s);
-        assert_eq!(plan.capture, vec![CaptureBackend::Portal]);
-        assert_eq!(plan.input, vec![InputBackend::Portal]);
+        assert!(plan.capture.is_empty());
+        assert!(plan.input.is_empty());
         // The "Window Calls" Shell extension is the window rung -
         // gnome-shell `Eval` stays deliberately unused (arbitrary-JS).
         assert_eq!(plan.window, vec![WindowBackend::GnomeShell]);

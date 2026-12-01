@@ -80,7 +80,7 @@ compositor recipes.
 - [ ] Ensure the spawned process inherits the graphical session environment.
 - [ ] Keep audit records enabled; on an unattended but logged-in session the
       audit log is the only witness to injected input.
-- [ ] Unattended-but-logged-in sessions are high risk: portal input can
+- [ ] Unattended-but-logged-in sessions are high risk: injected input can
       interact with a lock screen.
 
 *See also: [HEADLESS.md](HEADLESS.md), [THREAT_MODEL.md](THREAT_MODEL.md),

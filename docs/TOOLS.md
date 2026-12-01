@@ -62,9 +62,9 @@ canonical normative fallback-chain table lives in
 
 | Provider | Responsibility | Primary mechanism | Fallback chain |
 | --- | --- | --- | --- |
-| `CaptureProvider` | Screenshots, pixel reads | `wlr-screencopy` | `grim`/`slurp` -> XDG Desktop Portal `org.freedesktop.portal.Screenshot`; where a backend advertises `RemoteDesktop` but not `Screenshot`, frames come from an ephemeral RemoteDesktop session's PipeWire stream |
+| `CaptureProvider` | Screenshots, pixel reads | `wlr-screencopy` | `grim`/`slurp` -> `None` |
 | `OverlayProvider` | Highlight overlays | `wlr-layer-shell` (`zwlr_layer_shell_v1`, `overlay` layer) | - (returns `ProviderUnavailable` when the compositor lacks layer-shell) |
-| `InputProvider` | Pointer and keyboard injection | `wlr-virtual-pointer` + `virtual-keyboard` (zwlr_virtual_pointer_manager_v1 / virtual-keyboard-unstable-v1) | XDG Portal `RemoteDesktop` |
+| `InputProvider` | Pointer and keyboard injection | `wlr-virtual-pointer` + `virtual-keyboard` (zwlr_virtual_pointer_manager_v1 / virtual-keyboard-unstable-v1) | `None` |
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
 | `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
@@ -373,7 +373,7 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 ## Mouse Tools
 
 All mouse tools are implemented by `InputProvider`
-(wlr-virtual-pointer -> portal RemoteDesktop) and shipped in **Phase 1**.
+(wlr-virtual-pointer) and shipped in **Phase 1**.
 Coordinates are logical layout-space integers (see
 [Coordinate System](#coordinate-system)).
 
@@ -481,8 +481,8 @@ Reading the pointer position is a **compositor query, not an input
 injection**: on Hyprland the position is read over compositor IPC
 (`hyprctl cursorpos`, served from the same
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/` socket used by
-`WindowProvider`). Backends that expose no pointer-position read channel
-(portal RemoteDesktop) cannot service this tool.
+`WindowProvider`). Without a compositor query channel or a live wlr input
+backend, this tool answers `ProviderUnavailable`.
 
 **inputSchema**
 
@@ -595,8 +595,8 @@ session; releasing an unpressed button is a no-op success.
 
 ## Keyboard Tools
 
-Both tools use `InputProvider` (virtual-keyboard -> portal
-RemoteDesktop), Phase 1, and honour [Focus Safety](#focus-safety).
+Both tools use `InputProvider` (virtual-keyboard), Phase 1, and honour
+[Focus Safety](#focus-safety).
 
 Key names follow **XKB keysym**spelling, case-insensitive: letters (`"a"`...),
 digits, `Return`, `Escape`, `Tab`, `space`, `BackSpace`, `Delete`,
@@ -608,7 +608,7 @@ function keys `F1`-`F24`, and common symbols (`minus`, `equal`, `comma`, ...).
 Type a literal UTF-8 string into the focused element, with optional
 inter-key delay. Newlines (`\n`) produce `Return` presses; characters with no
 direct keysym are injected via the virtual keyboard's Unicode code-point path
-on the wlr backend; on the portal backend non-ASCII input is rejected
+on the wlr backend; non-ASCII input without a keysym mapping is rejected
 with `isError` (no Unicode fallback).
 
 **inputSchema**
@@ -759,8 +759,8 @@ then `image` (`image/png`, base64, physical pixels).
 | Condition | Code |
 | --- | --- |
 | Bad region / unknown `display` / `window` combined with `region` or `display` | `-32602 InvalidParams` |
-| No capture backend (non-wlroots compositor without portal) | `-32010 ProviderUnavailable` |
-| Screencopy/portal denied or encode failed | `-32011 CaptureFailed` | **Example**
+| No capture backend (e.g. KDE/GNOME Wayland) | `-32010 ProviderUnavailable` |
+| Screencopy denied or encode failed | `-32011 CaptureFailed` | **Example**
 
 ```json
 { "jsonrpc": "2.0", "id": 6, "method": "tools/call",
@@ -1224,9 +1224,8 @@ capture - for a caller-driven live feed see
 `manifest.json`, and the directory is **kept**after the call returns.
 
 Shipped at v1.2.0. Works on any backend that can capture frames -
-wlr-screencopy and grim on wlroots sessions, the portal capture path on
-KDE/GNOME - and returns `-32010 ProviderUnavailable`
-where no `CaptureProvider` resolved.
+wlr-screencopy and grim on wlroots sessions - and returns
+`-32010 ProviderUnavailable` where no `CaptureProvider` resolved.
 
 **inputSchema**
 
@@ -1414,16 +1413,12 @@ Behaviour contract:
   occurred.
 - **Damage-driven sessions.**On capture backends that can hold a
   session - wlroots (`ext-image-copy-capture`, or
-  `zwlr_screencopy` `copy_with_damage` elsewhere) and RemoteDesktop
-  portals (one held PipeWire stream) - the capture task pushes **only
-  changed frames**: `frames_written`/`seq` advance on real damage, an
-  idle desktop produces no disk churn, and `fps` acts as a write-rate
-  ceiling rather than a timer. Backends without a session mode (grim,
-  Screenshot-portal-only) keep the per-tick polling loop verbatim;
-  the first frame still lands as soon as the backend produces one. On
-  RemoteDesktop portals the session open raises **one** `Start` consent
-  dialog per `start` - nothing is persisted, so the next `start`
-  re-consents.
+  `zwlr_screencopy` `copy_with_damage` elsewhere) - the capture task
+  pushes **only changed frames**: `frames_written`/`seq` advance on real
+  damage, an idle desktop produces no disk churn, and `fps` acts as a
+  write-rate ceiling rather than a timer. Backends without a session mode
+  (grim) keep the per-tick polling loop verbatim; the first frame still
+  lands as soon as the backend produces one.
 - **Window-scoped streams**(`start {window}`): where the compositor
   advertises `ext-foreign-toplevel-image-capture-source` (Hyprland
   >= 0.54 / wlroots >= 0.20) the session captures a single toplevel
@@ -1627,8 +1622,8 @@ The pin-only posture covers `wl-copy`, `wl-paste`, `kdotool` (v1.2.0
 clipboard + KDE window rungs) and `riverctl` (v1.4.0 river window rung).
 
 `busctl` and `gdbus` are **not**in the command set: D-Bus interactions
-(portals, AT-SPI2) are performed in-process via `zbus`/`atspi`, never
-through a shell-out.
+(AT-SPI2, GNOME Shell IPC) are performed in-process via `zbus`/`atspi`,
+never through a shell-out.
 
 **inputSchema**
 
@@ -2364,10 +2359,10 @@ bypass:
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
 | 4 - Enterprise | AES-256-GCM history, replay, fail-closed policy | `get_action_history`, `replay_action`, `clear_action_history` |
-| 5 - Portability | Non-Hyprland backends (KDE/GNOME via portal; portal RemoteDesktop->PipeWire capture - v1.1.0) | no new tools - widens where existing ones work |
-| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; KDE/GNOME portal routing; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
+| 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; `grim`/`slurp` subprocess capture) | no new tools - widens where existing ones work |
+| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), bounded recording, compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `screen_record`; `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
 | 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; live rolling-window capture; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | `screen_stream`; plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
-| 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); `screen_stream` damage-driven capture sessions (ext-image-copy-capture / `copy_with_damage` / held portal PipeWire) + `latest` long-poll + `notify`/`window` start params; per-window capture via `ext-foreign-toplevel-image-capture-source` | `screen_stream` gains `since`/`wait_ms`/`notify`/`window` and damage-driven writes; `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
+| 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); `screen_stream` damage-driven capture sessions (ext-image-copy-capture / `copy_with_damage`) + `latest` long-poll + `notify`/`window` start params; per-window capture via `ext-foreign-toplevel-image-capture-source` | `screen_stream` gains `since`/`wait_ms`/`notify`/`window` and damage-driven writes; `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
 
 Tools advertised in `tools/list` always reflect the *currently available*
 providers: a Phase-2 tool on a system without an AT-SPI bus is still listed

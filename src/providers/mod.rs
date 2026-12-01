@@ -19,12 +19,6 @@ pub mod mock;
 pub mod onnx_vision;
 #[cfg(feature = "wayland")]
 pub mod overlay;
-#[cfg(feature = "a11y")]
-pub mod portal_capture;
-#[cfg(feature = "a11y")]
-pub mod portal_input;
-#[cfg(feature = "pipewire")]
-pub mod portal_stream;
 pub mod river_window;
 pub mod sway_window;
 pub mod wayfire_window;
