@@ -9,7 +9,7 @@ mod mouse;
 mod plugin;
 mod vision;
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, ErrorData, JsonObject, Tool};
 use schemars::JsonSchema;
@@ -530,7 +530,8 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        assert_eq!(kb_admin.len(), 5);
+        // keyboard (2) + admin (6) - see docs/TOOLS.md catalog.
+        assert_eq!(kb_admin.len(), 8);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));

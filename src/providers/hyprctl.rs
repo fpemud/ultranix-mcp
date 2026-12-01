@@ -578,6 +578,7 @@ mod tests {
 
     #[test]
     fn with_pins_rejects_hostile_signature() {
+        let _env = crate::test_env::lock();
         use std::os::unix::fs::PermissionsExt;
         // A pinned `hyprctl` is present - the signature gate must still
         // reject before the socket join or the binary fallback matter.

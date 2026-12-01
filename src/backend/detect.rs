@@ -1117,6 +1117,7 @@ mod tests {
 
     #[test]
     fn kdotool_rung_yields_none_outside_kde_session() {
+        let _env = crate::test_env::lock();
         // Construction path: with no KDE session markers the provider
         // refuses to construct even if the `kdotool` pin could resolve -
         // the rung falls through to an honest `None`.

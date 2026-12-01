@@ -232,6 +232,7 @@ mod tests {
 
     #[test]
     fn env_is_scrubbed_to_allowlist() {
+        let _env = crate::test_env::lock();
         // A secret-looking var set in the parent must not propagate.
         // SAFETY: single-threaded test module + the var is restored.
         unsafe { std::env::set_var("ULTRANIX_SPAWN_TEST_SECRET", "x") };

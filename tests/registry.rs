@@ -1,4 +1,4 @@
-//! `tools/list` surface: exactly the frozen 38 tools, each name present
+//! `tools/list` surface: exactly the frozen 32 tools, each name present
 //! once, correct category-filter subsets, spec-shaped input schemas.
 
 mod common;
@@ -17,12 +17,12 @@ fn cats(categories: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn list_all_returns_exactly_40_tools() {
+fn list_all_returns_exactly_32_tools() {
     let tools = list_tools(None);
     assert_eq!(
         tools.len(),
-        38,
-        "expected exactly 38 tools, got: {:?}",
+        32,
+        "expected exactly 32 tools, got: {:?}",
         names(&tools)
     );
 }
@@ -40,7 +40,7 @@ fn every_frozen_name_present_exactly_once() {
         names(&tools)
     );
 
-    // All 40 frozen names are present.
+    // All 32 frozen names are present.
     for name in ALL_TOOL_NAMES {
         assert!(listed.contains(*name), "missing frozen tool {name}");
     }

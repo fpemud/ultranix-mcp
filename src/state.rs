@@ -133,12 +133,8 @@ fn set_private_permissions(_path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Env mutation is process-global: serialize every test that touches
-    /// `std::env::set_var`/`remove_var` through this lock.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     /// Fake env lookup over a fixed key/value set (pure resolution tests).
@@ -277,14 +273,14 @@ mod tests {
         fs::remove_dir_all(&root).ok();
     }
 
-    // --- env-mutating bootstrap tests (serialized via ENV_LOCK) ---
+    // --- env-mutating bootstrap tests (serialized via test_env::lock) ---
 
     #[test]
     fn bootstrap_honors_state_dir_override() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _env = crate::test_env::lock();
         let root = temp_path("env-override");
 
-        // SAFETY: serialized by ENV_LOCK; vars restored before unlock.
+        // SAFETY: serialized by test_env::lock; vars restored before unlock.
         unsafe {
             std::env::set_var("ULTRANIX_MCP_STATE_DIR", &root);
             std::env::remove_var("XDG_STATE_HOME");
@@ -302,12 +298,12 @@ mod tests {
 
     #[test]
     fn bootstrap_falls_back_to_home() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _env = crate::test_env::lock();
         let home = temp_path("env-home");
         fs::create_dir_all(&home).unwrap();
 
         let saved_home = std::env::var_os("HOME");
-        // SAFETY: serialized by ENV_LOCK; HOME restored before unlock.
+        // SAFETY: serialized by test_env::lock; HOME restored before unlock.
         unsafe {
             std::env::remove_var("ULTRANIX_MCP_STATE_DIR");
             std::env::remove_var("XDG_STATE_HOME");
@@ -328,7 +324,7 @@ mod tests {
 
     #[test]
     fn bootstrap_ignores_xdg_state_home() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _env = crate::test_env::lock();
         let xdg = temp_path("env-xdg");
         let home = temp_path("env-home-xdg");
         fs::create_dir_all(&xdg).unwrap();
@@ -336,7 +332,7 @@ mod tests {
 
         let saved_xdg = std::env::var_os("XDG_STATE_HOME");
         let saved_home = std::env::var_os("HOME");
-        // SAFETY: serialized by ENV_LOCK; vars restored before unlock.
+        // SAFETY: serialized by test_env::lock; vars restored before unlock.
         unsafe {
             std::env::remove_var("ULTRANIX_MCP_STATE_DIR");
             std::env::set_var("XDG_STATE_HOME", &xdg);

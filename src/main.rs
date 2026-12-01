@@ -126,7 +126,8 @@ mod tests {
             vec!["--policy", "/tmp/policy.toml"],
         ] {
             assert!(
-                Cli::try_parse_from(std::iter::once("ultranix-mcp").chain(args)).is_err(),
+                Cli::try_parse_from(std::iter::once("ultranix-mcp").chain(args.iter().copied()))
+                    .is_err(),
                 "removed flag accepted: {args:?}"
             );
         }

@@ -505,6 +505,7 @@ mod tests {
 
     #[test]
     fn new_is_none_outside_river_session() {
+        let _env = crate::test_env::lock();
         // SAFETY: test-only env mutation, restored before returning -
         // the same pattern the sibling gate tests use.
         let saved = std::env::var_os("XDG_CURRENT_DESKTOP");

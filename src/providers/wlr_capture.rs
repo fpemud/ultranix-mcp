@@ -671,6 +671,7 @@ mod tests {
 
     #[test]
     fn new_returns_none_without_wayland_display() {
+        let _env = crate::test_env::lock();
         // Temporarily clear WAYLAND_DISPLAY; restore after (other tests or
         // the host session may legitimately have it set).
         let saved = std::env::var_os("WAYLAND_DISPLAY");

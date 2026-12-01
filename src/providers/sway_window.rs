@@ -822,11 +822,6 @@ mod tests {
 
     // ---------- SWAYSOCK validation ----------
 
-    /// Serializes the env-mutating `new()` tests - they all touch the
-    /// same two vars and run on parallel test threads. Same convention
-    /// as the sibling gate tests (poison-tolerant).
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
     /// Save/set/restore for the env-mutating `new()` tests - the same
     /// convention the sibling gate tests use.
     struct SavedEnv {
@@ -860,7 +855,7 @@ mod tests {
 
     #[test]
     fn new_accepts_socket_under_runtime_dir() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         // Bound but never accepted - the connect-probe succeeds on the
@@ -876,7 +871,7 @@ mod tests {
 
     #[test]
     fn new_rejects_socket_outside_runtime_dir() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
@@ -891,7 +886,7 @@ mod tests {
 
     #[test]
     fn new_rejects_non_socket_paths() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         let regular = rt.path().join("regular.sock");

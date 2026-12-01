@@ -206,7 +206,7 @@ fn drive_readonly_flow(client: &mut StdioClient, expect_providers: bool) {
 }
 
 /// Hermetic Tier-1 stdio smoke: spawn `ultranix-mcp --mock`, drive the
-/// JSON-RPC handshake + read-only calls, assert 38 tools and a PNG.
+/// JSON-RPC handshake + read-only calls, assert 32 tools and a PNG.
 /// Needs no display - runs on every `cargo test`.
 #[test]
 fn stdio_mock_transport_smoke() {

@@ -144,7 +144,7 @@ async fn clipboard_clear(
     args: &Map<String, Value>,
     providers: &Providers,
 ) -> Result<CallToolResult, ErrorData> {
-    let p: ClipboardClearParams = parse_args("clipboard_clear", args)?;
+    parse_args::<ClipboardClearParams>("clipboard_clear", args)?;
     let clipboard = clipboard_provider(providers)?;
     backend!(clipboard.clear().await);
     Ok(text_result("Clipboard cleared"))

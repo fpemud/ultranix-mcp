@@ -886,10 +886,6 @@ mod tests {
 
     // ---------- WAYFIRE_SOCKET / discovery ----------
 
-    /// Serializes the env-mutating `new()` tests - same convention as
-    /// sway_window's `ENV_LOCK` (poison-tolerant).
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
     /// Save/set/restore for the env-mutating `new()` tests.
     struct SavedEnv {
         wayfire_socket: Option<std::ffi::OsString>,
@@ -928,7 +924,7 @@ mod tests {
 
     #[test]
     fn new_accepts_env_socket() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let dir = tempfile::tempdir().unwrap();
         // Bound but never accepted - the connect-probe succeeds on the
@@ -945,7 +941,7 @@ mod tests {
 
     #[test]
     fn new_rejects_env_socket_outside_socket_root() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let dir = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
@@ -962,7 +958,7 @@ mod tests {
 
     #[test]
     fn new_rejects_non_socket_env_path() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let dir = tempfile::tempdir().unwrap();
         let regular = dir.path().join("regular.sock");
@@ -983,7 +979,7 @@ mod tests {
 
     #[test]
     fn new_guesses_socket_under_runtime_dir() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         let _listener =

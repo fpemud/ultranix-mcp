@@ -4,10 +4,7 @@
 
 mod common;
 
-use common::{
-    TOOLS, args, assert_error_code, assert_success, call, is_provider_backed, valid_args,
-};
-use serde_json::json;
+use common::{TOOLS, assert_error_code, assert_success, call, is_provider_backed, valid_args};
 use ultranix_mcp::providers::Providers;
 
 const PROVIDER_UNAVAILABLE: i32 = -32010;

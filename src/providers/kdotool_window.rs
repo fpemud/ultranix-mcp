@@ -699,6 +699,7 @@ mod tests {
 
     #[test]
     fn new_is_none_outside_kde_session() {
+        let _env = crate::test_env::lock();
         // SAFETY: test-only env mutation, restored before returning.
         let saved_v = std::env::var_os("KDE_SESSION_VERSION");
         let saved_d = std::env::var_os("XDG_CURRENT_DESKTOP");
@@ -717,6 +718,7 @@ mod tests {
 
     #[test]
     fn kde_session_gate_forms() {
+        let _env = crate::test_env::lock();
         // The gate itself: version marker, or a kde/plasma desktop name.
         // (Read directly so no env mutation is needed - `kde_session`
         // reads process env, so only the absent-env case is asserted;
