@@ -96,8 +96,6 @@ pub struct SessionInfo {
     pub is_hyprland: bool,
     /// `WAYLAND_DISPLAY` (e.g. `"wayland-1"`), `None` when unset/empty.
     pub wayland_display: Option<String>,
-    /// `DISPLAY` (e.g. `":0"`), `None` when unset/empty.
-    pub display: Option<String>,
 }
 
 impl SessionInfo {
@@ -149,7 +147,6 @@ impl SessionInfo {
             desktop,
             is_hyprland,
             wayland_display,
-            display,
         })
     }
 
@@ -380,7 +377,6 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
         is_hyprland = session.is_hyprland,
         is_wlroots = session.kind.is_wlroots(),
         wayland_display = session.wayland_display.as_deref().unwrap_or("<unset>"),
-        display = session.display.as_deref().unwrap_or("<unset>"),
         "session probed"
     );
 
@@ -619,7 +615,6 @@ mod tests {
         assert!(s.is_hyprland);
         assert_eq!(s.desktop.as_deref(), Some("Hyprland"));
         assert_eq!(s.wayland_display.as_deref(), Some("wayland-1"));
-        assert_eq!(s.display.as_deref(), Some(":1"));
         assert!(s.desktop_contains("hyprland"));
 
         let plan = plan_backends(Some(&s));
