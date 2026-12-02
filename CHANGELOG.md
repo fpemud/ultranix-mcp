@@ -41,11 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clipboard backend migrated to `wl-clipboard-rs`** - the clipboard
   provider no longer spawns the `wl-copy`/`wl-paste` helpers. It speaks
   `ext-data-control-v1`/`wlr-data-control-unstable-v1` in-process for
-  reads, writes, MIME enumeration and clearing. Persistence (the selection
-  surviving the MCP server exiting) is delegated to a clipboard manager
-  (`wl-clip-persist`, `cliphist`, ...): the backend registers only while
-  one is running, otherwise the clipboard tools report
-  `ProviderUnavailable` so the agent does not use them.
+  reads, writes, MIME enumeration and clearing; the selection is served by
+  a background thread in the MCP process and is lost when it exits. No
+  clipboard manager is required or probed.
   `wl-copy`/`wl-paste` are removed from the pinned helper whitelist; the
   backend name is `"wl-clipboard-rs"`.
 

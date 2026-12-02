@@ -29,8 +29,7 @@ exit criteria gate the next.
 **Verified target environment:**CachyOS (Arch), Hyprland on Wayland,
 live AT-SPI2 bus, Rust 1.98.1.
 Installed session tools: `hyprctl`, `grim`, `slurp`. Optional:
-a running clipboard manager (`wl-clip-persist`/`cliphist` - clipboard tools,
-in-process `wl-clipboard-rs`),
+Wayland data-control support (clipboard tools via in-process `wl-clipboard-rs`),
 `kdotool` (KDE window rung), `riverctl` (river window rung) - all
 provider-internal pins; the GNOME Window
 Calls extension enables the GNOME window rung. Not required:
@@ -329,8 +328,7 @@ surface grew from 32 to **39 tools in 6 categories**:
 
 - [x] **Clipboard tools**- `clipboard_get`/`clipboard_set`/
       `clipboard_clear` over a new `ClipboardProvider`: `wl-clipboard-rs`
-      (in-process data-control, backend `"wl-clipboard-rs"`), gated on a
-      running clipboard manager. Text-first reads
+      (in-process data-control, backend `"wl-clipboard-rs"`). Text-first reads
       (`mime: "list"`
       enumerates), 1 MiB write cap, payloads over stdin; `set`/`clear`
       are consent-gated destructive actions

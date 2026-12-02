@@ -25,8 +25,7 @@ respectful, inclusive, and constructive.
 - **Session tools**used by backends: `hyprctl`,
   `grim`, `slurp`
 - **Optional**:
-  - a data-control compositor + a running clipboard manager
-    (`wl-clip-persist`/`cliphist`) - clipboard tools, in-process
+  - a data-control compositor - clipboard tools, in-process
     `wl-clipboard-rs`
   - `at-spi2-core` - accessibility tree backend
   - ONNX Runtime libraries - only when building with vision features

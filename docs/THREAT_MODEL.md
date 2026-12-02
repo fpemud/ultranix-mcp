@@ -334,11 +334,10 @@ reachable primitive:
   - arbitrary exec again, plus unrestricted reads of any bus-exported API.
   **Never used**: AT-SPI2 and GNOME Shell IPC happen in-process via `zbus`
   against known interfaces, never through a general-purpose D-Bus CLI.
-- **`wl-clipboard-rs` (in-process, manager-gated) / `kdotool`** -
-  the clipboard speaks `ext-data-control-v1`/`wlr-data-control` in-process
-  and registers only while a clipboard manager is running (the manager owns
-  and persists the selection; without it the tools report
-  `ProviderUnavailable`);
+- **`wl-clipboard-rs` (in-process) / `kdotool`** -
+  the clipboard speaks `ext-data-control-v1`/`wlr-data-control` in-process;
+  the selection is served by a background thread in the MCP process and is
+  lost when it exits (no manager gate);
   `kdotool` is pinned at startup for the KDE window rung
   (`KdotoolWindow`), provider-internal only. Clipboard
   payloads travel over stdin (never argv), helpers run with a scrubbed

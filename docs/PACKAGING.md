@@ -221,12 +221,12 @@ order; the permission requirements below are per-backend.
 | **AT-SPI2**| semantic UI tree, accessible-name targeting | Accessibility bus must be enabled; no extra privileges. | `at-spi2-core` installed; `org.a11y.Bus` reachable on the session bus (usually via `at-spi-bus-launcher` autostart or D-Bus activation). Under GNOME also: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`. Under Hyprland ensure `exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` so the a11y bus inherits the session. |
 | **hyprctl IPC**| window list/focus/move/resize | **None**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` is user-owned. | Hyprland session. |
 | **sway IPC**(v1.2.0+) | window list/focus/move/resize on sway | **None**- `$SWAYSOCK` is user-owned; `GET_TREE`/`RUN_COMMAND` over the i3-flavoured protocol. | sway session (`$SWAYSOCK` set). |
-| **Clipboard**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; in-process data-control via `wl-clipboard-rs`; backend gated on a running clipboard manager. | Wayland session (`WAYLAND_DISPLAY` + data-control + a clipboard manager running). |
+| **Clipboard**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; in-process data-control via `wl-clipboard-rs`. | Wayland session (`WAYLAND_DISPLAY` + data-control). |
 ### 5.1 Optional dependencies
 
 | Package | Needed for | Required? |
 | --- | --- | --- |
-| `wl-clipboard-rs` (in-process) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland | No - compiled in; needs a Wayland session with data-control + a running clipboard manager |
+| `wl-clipboard-rs` (in-process) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland | No - compiled in; needs a Wayland session with data-control |
 | `grim` / `slurp` | provider-internal capture helpers on wlroots | Recommended |
 | `at-spi2-core` | AT-SPI2 backend | Recommended |
 | `onnxruntime` | system ONNX lib instead of bundled download | No |

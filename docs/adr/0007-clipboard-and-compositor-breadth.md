@@ -32,10 +32,9 @@ registry and backend ladders:
   clipboard payloads do not cross the provider boundary; text is capped at
   **1 MiB**.
 - **Clipboard ladder**(ADR 0004 extension): Wayland -> `wl-clipboard-rs`
-  (in-process data-control) -> `None`. *(Superseded by the in-process
-  migration: the backend registers only while a clipboard manager such as
-  `wl-clip-persist` is running - the manager keeps the selection alive after
-  the MCP server exits.)*
+  (in-process data-control) -> `None`. The selection is served by a
+  background thread in the MCP process and is lost when it exits; no
+  clipboard manager is required or probed.
 - **`SessionKind` detection**expands to Hyprland, Sway, Wayfire, river,
   KDE, GNOME, Other - detected from instance signatures and socket env vars,
   not just `XDG_CURRENT_DESKTOP`. New rungs: `SwayWindow` over raw sway

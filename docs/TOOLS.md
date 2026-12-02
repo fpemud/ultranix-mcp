@@ -61,7 +61,7 @@ canonical normative fallback-chain table lives in
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
 | `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
-| `ClipboardProvider` | Clipboard read/write | `wl-clipboard-rs` in-process data-control (`ext-data-control-v1`/`wlr-data-control`, backend name `"wl-clipboard-rs"`) on Wayland, gated on a running clipboard manager | - |
+| `ClipboardProvider` | Clipboard read/write | `wl-clipboard-rs` in-process data-control (`ext-data-control-v1`/`wlr-data-control`, backend name `"wl-clipboard-rs"`) on Wayland | - |
 | Server core | Timing, session state, plugin macros | tokio timers, `~/.ultranix-mcp/` plugin store | - |
 
 ## Tool Summary
@@ -1434,18 +1434,16 @@ Clipboard tools read and write the desktop clipboard through
 migration). The backend is `wl-clipboard-rs` speaking
 `ext-data-control-v1`/`wlr-data-control-unstable-v1` directly on Wayland -
 no helper binary. Reads, MIME enumeration and clearing run on a
-`spawn_blocking` thread bounded by the subprocess budget. The backend only
-registers while a clipboard manager (`wl-clip-persist`, `cliphist`, ...) is
-running - it is what keeps the selection alive after this server exits.
-Without a manager the clipboard tools report `ProviderUnavailable`, so the
-agent does not use them.
+`spawn_blocking` thread bounded by the subprocess budget. The selection is
+served by a background thread in the MCP process and is lost when it exits;
+no clipboard manager is required or probed.
 
 Reads are **text-first by design**: `clipboard_get` surfaces UTF-8 text
 only - binary MIME payloads never cross the provider boundary. A
 non-text or empty clipboard reads as `text: null`.
 
-When no clipboard backend resolved (headless session, or no clipboard
-manager running) all three tools return `-32010 ProviderUnavailable` with
+When no clipboard backend resolved (headless session, or no data-control
+support) all three tools return `-32010 ProviderUnavailable` with
 `data.provider = "ClipboardProvider"`.
 
 ### `clipboard_get`
