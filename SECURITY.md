@@ -89,15 +89,13 @@ runtime policy (readonly/allow/deny)
 | Layer | Control | Failure mode |
 | ----- | ------- | ------------ |
 | Runtime policy | `--readonly` non-mutating preset, `--allow-tools`/`--deny-tools` per-tool lists | Reject + `denial_reason` (`readonly_mode`/`not_in_tool_list`) |
-| Sanitization | Strip/reject shell metacharacters in any argument | Reject + `SanitizationRejected` | #### Pinned-binary spawn
+| Sanitization | Strip/reject shell metacharacters in any argument | Reject + `SanitizationRejected` | #### No subprocess surface
 
-Provider-internal helpers are resolved to their **absolute path at startup
-and pinned**- a hijacked `PATH` cannot redirect execution. `kdotool`
-(KDE window rung) and `riverctl` (river
-window rung, v1.4.0) are spawned only by provider code, with scrubbed
-environments and bounded execution. The clipboard is in-process
-(`wl-clipboard-rs`) - no helper binary. There is **no external
-command-execution surface**: no caller-visible shell-out.
+The pinned-binary whitelist is **empty**. Every capability is in-process:
+Wayland protocols (input, capture, overlay, clipboard via
+`wl-clipboard-rs`), Hyprland IPC socket, sway/Wayfire IPC sockets, the
+`kdotool` library (KDE active-window query), D-Bus via `zbus`/`atspi`.
+There is no binary to hijack on `PATH` and no caller-visible shell-out.
 
 ### Backend privilege posture
 
@@ -112,17 +110,14 @@ preference order:
 
 Screen capture uses in-process **wlr-screencopy** where the compositor supports
 it; there is no capture helper binary. Compositor control goes
-through the **hyprctl IPC socket**(or **sway's `$SWAYSOCK`**on sway
-sessions, v1.2.0+; **Wayfire's `$WAYFIRE_SOCKET`**`ipc`/`ipc-rules`
-plugins, the pinned **`riverctl`**subprocess on river - a
-focused-view-only rung: no window-list IPC exists, so
-`get_windows`/`get_active_window` return `isError` results while
-`window_control` drives the focused view (and `riverctl` is
-provider-internal) - and GNOME's **Window Calls**
-extension object on
-session D-Bus, all
-v1.4.0+; `org.gnome.Shell.Eval` is deliberately never used) and **AT-SPI2**
-for the accessibility tree.
+through the **Hyprland IPC socket** (or **sway's `$SWAYSOCK`** on sway
+sessions, v1.2.0+; **Wayfire's `$WAYFIRE_SOCKET`** `ipc`/`ipc-rules`
+plugins; the shared **wlr-foreign-toplevel** rung on river - focused-view
+`close`/`move`/`resize` are intentionally unavailable without `riverctl`;
+the **`kdotool` library** on Plasma 6 for active-window queries only; and
+GNOME's **Window Calls** extension object on session D-Bus, all v1.4.0+;
+`org.gnome.Shell.Eval` is deliberately never used) and **AT-SPI2** for the
+accessibility tree.
 
 ### Storage
 

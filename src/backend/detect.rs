@@ -19,17 +19,18 @@
 //! `providers::sway_window`,
 //! `providers::kdotool_window` and `providers::wlr_input` are all wired
 //! below. Each backend's `pub fn new() -> Option<Self>` performs its own
-//! runtime availability probe (protocol advertisement, IPC socket,
-//! session marker + binary pin), so a missing backend simply falls
-//! through to the next rung.
+//! runtime availability probe (protocol advertisement, IPC socket, session
+//! marker), so a missing backend simply falls through to the next rung.
+//! No provider spawns an external binary.
 //!
-//! Compositor coverage (v1.2.0): the wlroots family - Hyprland, sway,
-//! Wayfire, river - routes to the `wlr-*` capture/input rungs and the
-//! layer-shell overlay; KDE and GNOME keep their native window IPC rungs
-//! but have no capture/input backend. Since v1.4.0 every compositor also has a window
-//! rung - `wayfire-ipc` on Wayfire, focused-view-only `riverctl` on
-//! river, `gnome-shell` (Window Calls extension) on GNOME. See
-//! [`plan_backends`] for the per-slot policy.
+//! Compositor coverage: the wlroots family - Hyprland, sway, Wayfire,
+//! river - routes to the `wlr-*` capture/input rungs and the layer-shell
+//! overlay; KDE and GNOME keep their native window IPC rungs but have no
+//! capture/input backend. Since v1.4.0 every compositor also has a window
+//! rung - `wayfire-ipc` on Wayfire and `gnome-shell` (Window Calls
+//! extension) on GNOME. River uses the shared `wlr-toplevel` rung only:
+//! without `riverctl`, focused-view geometry ops (move/resize/close) are
+//! unavailable. See [`plan_backends`] for the per-slot policy.
 
 use std::sync::Arc;
 
@@ -209,22 +210,18 @@ pub enum InputBackend {
 /// Ordered candidates for the window-management slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowBackend {
-    /// `hyprctl` IPC (`$XDG_RUNTIME_DIR/hypr/$HIS/.socket.sock`).
+    /// Hyprland IPC socket (`$XDG_RUNTIME_DIR/hypr/$HIS/.socket.sock`);
+    /// no `hyprctl` binary is spawned.
     Hyprctl,
     /// sway IPC direct to `$SWAYSOCK` - `providers::sway_window`.
     SwayIpc,
-    /// `kdotool` subprocess - KWin window management on Wayland.
-    /// `providers::kdotool_window`, backend name `"kdotool"`; drops out
-    /// when the pin or KDE session marker is absent.
+    /// `kdotool` library - active-window query only on Plasma 6.
+    /// `providers::kdotool_window`, backend name `"kdotool"`; enumeration
+    /// and dispatch are unavailable (see the provider docs).
     Kdotool,
     /// Wayfire `ipc` plugin socket (`$WAYFIRE_SOCKET`), length-prefixed
     /// JSON. `providers::wayfire_window`, backend name `"wayfire-ipc"`.
     WayfireIpc,
-    /// `riverctl` subprocess - river focused-view ops (no list IPC
-    /// exists). `providers::river_window`, backend name `"riverctl"`;
-    /// drops out when the pin or `XDG_CURRENT_DESKTOP=river` marker is
-    /// absent.
-    Riverctl,
     /// GNOME Shell "Window Calls" extension over the session D-Bus
     /// (`org.gnome.Shell.Extensions.Windows`). `providers::gnome_window`,
     /// backend name `"gnome-shell"`; drops out when the extension is not
@@ -234,7 +231,8 @@ pub enum WindowBackend {
     /// tracking (list/activate/close/min/max/fullscreen; no geometry).
     /// `providers::wlr_toplevel`, backend name `"wlr-toplevel"`. Shared
     /// fallback for every wlroots compositor and the only rung on
-    /// niri/labwc/unknown-wlroots sessions.
+    /// niri/labwc/unknown-wlroots sessions, including river (where no
+    /// `riverctl` helper exists, so focused-view geometry ops are lost).
     WlrToplevel,
 }
 
@@ -287,17 +285,17 @@ pub struct DetectionPlan {
 ///   empty on KDE/GNOME Wayland (they do not implement wlr-screencopy).
 /// - input: `Wlr -> None` on wlroots and unknown Wayland; empty on
 ///   KDE/GNOME Wayland.
-/// - window: `Hyprctl -> WlrToplevel -> None` on Hyprland; `SwayIpc ->
-///   WlrToplevel -> None` on sway; `WayfireIpc -> WlrToplevel -> None` on
-///   Wayfire (`$WAYFIRE_SOCKET` `ipc`/`ipc-rules` plugins - drops out when
-///   the socket is absent); `Riverctl -> WlrToplevel -> None` on river
-///   (`riverctl` owns focused-view geometry, foreign-toplevel owns
-///   enumeration + per-window ops); `Kdotool -> None` on KDE Wayland
-///   (`kdotool` drives KWin and drops out when the pin or session marker
-///   is absent); `GnomeShell -> None` on GNOME Wayland (the Window Calls
-///   extension - `org.gnome.Shell.Eval` stays deliberately unused);
-///   `WlrToplevel -> None` on other Wayland sessions (niri, labwc, ... -
-///   the only rung they get).
+/// - window: `Hyprctl -> WlrToplevel -> None` on Hyprland (IPC socket
+///   only, no binary); `SwayIpc -> WlrToplevel -> None` on sway;
+///   `WayfireIpc -> WlrToplevel -> None` on Wayfire (`$WAYFIRE_SOCKET`
+///   `ipc`/`ipc-rules` plugins - drops out when the socket is absent);
+///   `Kdotool -> None` on KDE Wayland (library active-window query only -
+///   no enumeration or dispatch); `GnomeShell -> None` on GNOME Wayland
+///   (the Window Calls extension - `org.gnome.Shell.Eval` stays
+///   deliberately unused); `WlrToplevel -> None` on river and other
+///   Wayland sessions (niri, labwc, ... - the only rung they get; river
+///   focused-view `move`/`resize`/`close` are unavailable without
+///   `riverctl`).
 /// - overlay: `WlrLayerShell -> None` on wlroots and unknown Wayland
 ///   (the layer-shell protocol has no KDE/GNOME implementation - those
 ///   sessions get an honest empty ladder).
@@ -329,14 +327,15 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
         // wlr-foreign-toplevel trails every wlroots rung: on Hyprland/sway
         // it is a degraded fallback for when the native socket is absent;
         // on Wayfire it covers sessions missing `$WAYFIRE_SOCKET`; on river
-        // it supplies the enumeration riverctl lacks; on niri/labwc and
-        // other wlroots sessions it is the only window rung at all.
+        // it is the only rung (no `riverctl`: focused-view geometry ops are
+        // intentionally unavailable); on niri/labwc and other wlroots
+        // sessions it is the only window rung at all.
         SessionKind::Hyprland => vec![WindowBackend::Hyprctl, WindowBackend::WlrToplevel],
         SessionKind::Sway => vec![WindowBackend::SwayIpc, WindowBackend::WlrToplevel],
         SessionKind::Wayfire => {
             vec![WindowBackend::WayfireIpc, WindowBackend::WlrToplevel]
         }
-        SessionKind::River => vec![WindowBackend::Riverctl, WindowBackend::WlrToplevel],
+        SessionKind::River => vec![WindowBackend::WlrToplevel],
         SessionKind::Kde if session.is_wayland() => vec![WindowBackend::Kdotool],
         // GNOME: the "Window Calls" Shell extension is the only real
         // window IPC.
@@ -487,9 +486,9 @@ fn detect_input(candidates: &[InputBackend]) -> Option<(Arc<dyn InputProvider>, 
 }
 
 /// Walk the window ladder - see [`plan_backends`] for the full table:
-/// native IPC first (hyprctl/sway-ipc/wayfire-ipc/riverctl/kdotool/
+/// native IPC/library first (hyprland IPC/sway-ipc/wayfire-ipc/kdotool/
 /// gnome-shell), `WlrToplevel` as the shared wlroots fallback and the
-/// only rung on other Wayland sessions.
+/// only rung on river and other Wayland sessions.
 fn detect_window(candidates: &[WindowBackend]) -> Option<(Arc<dyn WindowProvider>, &'static str)> {
     for &candidate in candidates {
         match candidate {
@@ -515,12 +514,6 @@ fn detect_window(candidates: &[WindowBackend]) -> Option<(Arc<dyn WindowProvider
                 if let Some(p) = crate::providers::wayfire_window::WayfireWindow::new() {
                     tracing::info!(backend = "wayfire-ipc", "window provider registered");
                     return Some((Arc::new(p), "wayfire-ipc"));
-                }
-            }
-            WindowBackend::Riverctl => {
-                if let Some(p) = crate::providers::river_window::RiverWindow::new() {
-                    tracing::info!(backend = "riverctl", "window provider registered");
-                    return Some((Arc::new(p), "riverctl"));
                 }
             }
             WindowBackend::GnomeShell => {
@@ -744,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn river_session_gets_riverctl_window_rung() {
+    fn river_session_gets_only_foreign_toplevel_window_rung() {
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "wayland"),
             ("XDG_CURRENT_DESKTOP", "river"),
@@ -756,12 +749,9 @@ mod tests {
         let plan = plan_backends(&s);
         assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
         assert_eq!(plan.input, vec![InputBackend::Wlr]);
-        // riverctl manages the *focused* view - a partial rung; list/
-        // active window calls error honestly at the provider.
-        assert_eq!(
-            plan.window,
-            vec![WindowBackend::Riverctl, WindowBackend::WlrToplevel]
-        );
+        // No riverctl helper: foreign-toplevel is the only rung, so
+        // focused-view move/resize/close are intentionally unavailable.
+        assert_eq!(plan.window, vec![WindowBackend::WlrToplevel]);
         assert_eq!(plan.overlay, vec![OverlayBackend::WlrLayerShell]);
     }
 
@@ -789,10 +779,9 @@ mod tests {
             // No wlr-compatible capture/input protocol on KWin.
             assert!(plan.capture.is_empty());
             assert!(plan.input.is_empty());
-            // kdotool drives KWin on Wayland; the rung drops out at
-            // detect time when the pin or the KDE session marker is
-            // absent. There is no EWMH behind it - the single-rung ladder
-            // is honest.
+            // The kdotool library provides only the active-window query
+            // on Plasma 6; the rung drops out at detect time when the
+            // session marker is absent. There is no EWMH behind it.
             assert_eq!(plan.window, vec![WindowBackend::Kdotool]);
             // No layer-shell on KWin -> honest empty overlay.
             assert!(plan.overlay.is_empty());
@@ -1058,8 +1047,8 @@ mod tests {
     fn kdotool_rung_yields_none_outside_kde_session() {
         let _env = crate::test_env::lock();
         // Construction path: with no KDE session markers the provider
-        // refuses to construct even if the `kdotool` pin could resolve -
-        // the rung falls through to an honest `None`.
+        // refuses to construct - the rung falls through to an honest
+        // `None`. No binary is involved.
         // SAFETY: test-only env mutation, restored before returning -
         // the same pattern the provider gate tests use.
         let saved_v = std::env::var_os("KDE_SESSION_VERSION");

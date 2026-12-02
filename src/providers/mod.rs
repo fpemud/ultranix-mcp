@@ -11,7 +11,6 @@ pub mod kdotool_window;
 pub mod mock;
 pub mod onnx_vision;
 pub mod overlay;
-pub mod river_window;
 pub mod sway_window;
 pub mod wayfire_window;
 pub mod wlr_capture;

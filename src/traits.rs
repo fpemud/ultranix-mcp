@@ -155,7 +155,7 @@ pub trait UIAutomationProvider: Send + Sync {
     }
 }
 
-/// Window management via compositor IPC (hyprctl first, then fallbacks).
+/// Window management via compositor IPC (Hyprland IPC first, then fallbacks).
 #[async_trait]
 pub trait WindowProvider: Send + Sync {
     async fn list_windows(&self) -> Result<Vec<WindowInfo>>;

@@ -4,6 +4,9 @@
 - **Date:**Phase 0 -> refined through Phase 5
 - **Deciders:**ultranix-mcp maintainers
 - **Related:**ADR 0002 (input chain), ADR 0003 (`None` for AT-SPI2)
+- **Later change:**Hyprland uses the IPC socket only (no `hyprctl` binary),
+  `kdotool` is library-only, and `riverctl` was removed; see the live
+  table in [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## Context
 

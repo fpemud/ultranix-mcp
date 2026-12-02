@@ -5,8 +5,8 @@ system; mitigations marked *post-v1* are roadmap)
 **Scope**: ultranix-mcp as deployed on its target environment - a single-user
 Wayland/Hyprland desktop on CachyOS (v1.2.0 detection additionally covers
 sway/Wayfire/river/KDE/GNOME sessions; v1.3.0 adds the runtime policy
-layer; v1.4.0 adds the Wayfire `wayfire-ipc`, river `riverctl`, and GNOME
-`gnome-shell` Window Calls window rungs,
+layer; v1.4.0 adds the Wayfire `wayfire-ipc`, river `riverctl` (since
+removed), and GNOME `gnome-shell` Window Calls window rungs,
 and plugin-exposed dynamic tools), consumed by a local or SSH-tunneled MCP
 client.
 
@@ -39,7 +39,7 @@ importantly - says plainly what we do **not**protect against.
                         │               │                │
         ┌───────────────v───┐  ┌────────v─────────┐  ┌───v──────────────┐
         │  Wayland/Hyprland │  │  session input   │  │  session buses   │
-        │  wlr-screencopy   │  │  wlr virtual inp │  │  AT-SPI2, hyprctl│
+        │  wlr-screencopy   │  │  wlr virtual inp │  │  AT-SPI2, IPC sock│
         └───────────────────┘  └──────────────────┘  └──────────────────┘
                         │               │                │
                 ┌───────v───────────────v────────────────v───────┐
@@ -55,7 +55,7 @@ importantly - says plainly what we do **not**protect against.
 | **TB-1: Client ↔ server**| stdio spawned by the MCP client | Attacker issues tool calls |
 | **TB-2: Server ↔ compositor**| Wayland protocols invoked | Input injected, pixels captured |
 | **TB-3: Server ↔ filesystem**| `~/.ultranix-mcp/`, `/tmp` touched | Screenshots read |
-| **TB-4: Server ↔ session buses**| AT-SPI2, hyprctl socket | Window contents/input observable by bus peers | **Core assumption**: the interactive session user and the machine's physical
+| **TB-4: Server ↔ session buses**| AT-SPI2, Hyprland/IPC sockets | Window contents/input observable by bus peers | **Core assumption**: the interactive session user and the machine's physical
 owner are the same person, and that person trusts the AI client they
 configured. ultranix-mcp hardens the *path between* client and desktop; it does
 not arbitrate whether a legitimate client's *intent* is good.
@@ -95,11 +95,11 @@ Remote use spawns the binary over SSH; see [HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
 | Spoofing | Tool call forged as "system" | No privileged tool identity; all calls equal through the pipeline | - |
-| Tampering | Argument smuggling past sanitization (e.g. unicode tricks, `\n` injection into `hyprctl dispatch`) | Metacharacter denylist + per-tool arg validators; args passed as `exec` argv, never a shell string | Medium - parser bugs are the classic failure |
+| Tampering | Argument smuggling past sanitization (e.g. unicode tricks, `\n` injection into an IPC dispatch request) | Metacharacter denylist + per-tool arg validators; fixed dispatcher set, never a shell string | Medium - parser bugs are the classic failure |
 | Repudiation | "The AI did it" | No durable per-call record - repudiation is not prevented | **Accepted** |
 | Information disclosure | Secret-bearing tool output/error strings returned to the caller | Caller is the trusted boundary (TB-1); output is not persisted | Medium |
 | DoS | Legit-looking calls at max rate starve the desktop (e.g. screenshot loop) | Capture tools carry their own latency cost; bounded read buffers | Medium |
-| EoP | Provider-internal pinned-binary misuse | Provider-internal helpers resolved to absolute paths and pinned at startup; spawned only by provider code with scrubbed environments | Low - residual is semantic misuse of *allowed* args, §4.13, §6 R-2 | ### 3.5 Backends - capture
+| EoP | Compositor-IPC primitive misuse | No binaries are spawned; IPC dispatch sets are closed and exec-capable verbs are never issued | Low - residual is semantic misuse of *allowed* actions, §4.13, §6 R-2 | ### 3.5 Backends - capture
 
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
@@ -113,7 +113,7 @@ Remote use spawns the binary over SSH; see [HEADLESS_AUTH.md](HEADLESS_AUTH.md).
 | STRIDE | Threat | Mitigation | Residual |
 | ------ | ------ | ---------- | -------- |
 | Info. disclosure | **AT-SPI2 a11y tree is readable by ANY process on the session bus**- window titles, text fields, sometimes values | None available at our layer; it is the designed bus trust model. Documented loudly, §4.3 | **High, inherited**|
-| Info. disclosure | hyprctl IPC socket readable/abused by session peers (same class: sway's `$SWAYSOCK` since v1.2.0; Wayfire's `$WAYFIRE_SOCKET` and GNOME's Window Calls D-Bus object since v1.4.0) | Socket lives in `$XDG_RUNTIME_DIR` (0700); we don't weaken it. `riverctl` reaches the same class through a pinned subprocess, not a socket. GNOME's rung deliberately avoids `org.gnome.Shell.Eval` (arbitrary JS); the Window Calls extension exposes a fixed window verb set | Medium |
+| Info. disclosure | Hyprland IPC socket readable/abused by session peers (same class: sway's `$SWAYSOCK`; Wayfire's `$WAYFIRE_SOCKET`; GNOME's Window Calls D-Bus object) | Socket lives in `$XDG_RUNTIME_DIR` (0700); we don't weaken it. River uses the shared `wlr-toplevel` protocol only - no control socket. GNOME's rung deliberately avoids `org.gnome.Shell.Eval` (arbitrary JS); the Window Calls extension exposes a fixed window verb set | Medium |
 ### 3.8 Storage
 
 | STRIDE | Threat | Mitigation | Residual |
@@ -160,7 +160,7 @@ exposure *easy to exfiltrate through an MCP client*.
 - Document: do not run untrusted GUI apps in the same session if the a11y
   tree contents matter. (This is generic Linux advice we cannot fix.)
 
-### 4.4 hyprctl IPC socket exposure
+### 4.4 Hyprland IPC socket exposure
 
 **Risk.**`$XDG_RUNTIME_DIR/hypr/<sig>/.socket.sock` accepts commands -
 `dispatch exec`, `keyword`, window rules - from any process that can open it.
@@ -172,21 +172,22 @@ sandboxes" guidance applies. v1.4.0 adds two more members of the class:
 Wayfire's `$WAYFIRE_SOCKET` (`wayfire-ipc` - a command socket in
 `$XDG_RUNTIME_DIR`) and GNOME's Window Calls D-Bus object (`gnome-shell` -
 session-bus exposure; it deliberately does **not**use
-`org.gnome.Shell.Eval`, the arbitrary-JS primitive). `riverctl` differs in
-shape but not class: a pinned provider-internal subprocess rather than a
-socket (§4.13).
+`org.gnome.Shell.Eval`, the arbitrary-JS primitive). River uses the shared
+`wlr-toplevel` protocol only; the former `riverctl` subprocess rung has
+been removed.
 
 **Mitigations.**
 
 - Never forward the socket into sandboxes/containers; document against it.
-- `hyprctl` is used by `WindowProvider` **in-process over the IPC socket**
-  and constrained to a closed dispatch set: read subcommands (`clients`,
-  `activewindow`, `monitors`, `workspaces`) plus `dispatch` restricted to
-  `focuswindow`, `movewindow`, `resizewindow`, `workspace`,
-  `movetoworkspace`. **`dispatch exec` and `exec-once` are never issued** -
-  the free-form command string that made hyprctl the sharpest primitive is
-  unreachable. The residual is semantic: `dispatch workspace` can still
-  shuffle windows on an injected agent's behalf (§6 R-2).
+- Hyprland IPC is used **in-process** by `WindowProvider` and the
+  cursor/monitor read helpers, constrained to a closed request set:
+  `j/clients`, `j/activewindow`, `j/cursorpos`, `j/monitors`,
+  `j/workspaces` plus `dispatch` restricted to `focuswindow`,
+  `movewindow`, `resizewindow`, `workspace`, `movetoworkspace`.
+  **`dispatch exec` and `exec-once` are never issued** - the free-form
+  command string that made `hyprctl` the sharpest primitive is unreachable.
+  The residual is semantic: `dispatch workspace` can still shuffle windows
+  on an injected agent's behalf (§6 R-2).
 
 ### 4.5 Wayland screenshot consent UX
 
@@ -310,15 +311,15 @@ channel.
 | Dependency confusion / typosquat | Exact-version pinning; new deps require review; prefer crates with >1 maintainer |
 | Tampered ONNX model | SHA-256 checksum verified post-download before first load; models live in `~/.ultranix-mcp/models/` `0700`-protected |
 | Build-tooling compromise | Reproducible-build aspirations; CI provenance via release workflow attestation (target state) |
-| rmcp/protocol-level vuln | Track upstream advisories; transport-layer fuzzing in test plan | ### 4.13 Pinned-binary abuse and PATH hijacking
+| rmcp/protocol-level vuln | Track upstream advisories; transport-layer fuzzing in test plan | ### 4.13 Provider primitive hardening
 
-Pinning alone is not a bound on *what the binary will do with its
-arguments*. Each provider-internal helper was audited for its sharpest
-reachable primitive:
+The pinned-binary whitelist is empty - no provider spawns a child. Each
+remaining privileged primitive was audited for its sharpest reachable
+capability:
 
-- **`hyprctl dispatch exec` / `exec-once`**- a free-form command string
+- **Hyprland `dispatch exec` / `exec-once`**- a free-form command string
   executed by the compositor as the session user. Left unconstrained this
-  is arbitrary code execution via a helper (§4.4). **Never issued**:
+  is arbitrary code execution through the IPC socket (§4.4). **Never issued**:
   `dispatch` accepts only
   `focuswindow|movewindow|resizewindow|workspace|movetoworkspace`.
 - **`busctl` / `gdbus`**- generic D-Bus clients. A call could invoke e.g.
@@ -326,31 +327,20 @@ reachable primitive:
   - arbitrary exec again, plus unrestricted reads of any bus-exported API.
   **Never used**: AT-SPI2 and GNOME Shell IPC happen in-process via `zbus`
   against known interfaces, never through a general-purpose D-Bus CLI.
-- **`wl-clipboard-rs` (in-process) / `kdotool`** -
+- **`wl-clipboard-rs` / `kdotool` library** -
   the clipboard speaks `ext-data-control-v1`/`wlr-data-control` in-process;
   the selection is served by a background thread in the MCP process and is
-  lost when it exits (no manager gate);
-  `kdotool` is pinned at startup for the KDE window rung
-  (`KdotoolWindow`), provider-internal only. Clipboard
-  payloads travel over stdin (never argv), helpers run with a scrubbed
-  environment and bounded execution; `kdotool` dispatches are built from
-  a closed action set (`kwinscript` arbitrary-JS is unreachable) and
-  window ids are shape-validated before reuse.
-- **`riverctl`**(v1.4.0) - same pin-only posture for the river window
-  rung (`RiverWindow`): startup-pinned absolute path, scrubbed env,
-  bounded wait. `RiverWindow`'s dispatch
-  layer maps to a closed verb set (`close`, relative
-  `move <dir> <delta>`, `resize <axis> <delta>`); the rest of riverctl's
-  surface (`spawn`, `send-layout-command`, etc.) is unreachable. At the
-  tool surface, `window_control` reaches the focused view via
-  `window:"focused"`/an omitted selector and the relative `dx,dy`/`dw,dh`
-  params; `get_windows`/`get_active_window` still report unavailable
-  (no list IPC).
-- **PATH hijacking**- if pinned binaries were invoked by bare name, a
-  writable directory earlier in `PATH` (or a modified environment) could
-  substitute a trojaned `hyprctl`. **All pinned binaries are resolved
-  to absolute paths at startup**; `PATH` is consulted once at
-  resolution time and never again, so post-start hijack is impossible.
+  lost when it exits (no manager gate). `kdotool` 0.3.0 is used as a
+  library with CLI features disabled; only `get_active_window_info()` is
+  reachable, so its KWin-scripting JavaScript is fixed inside the crate
+  and arbitrary JS is never exposed to callers. Window ids from any
+  backend are shape-validated before reuse.
+- **`riverctl`**- removed entirely with its focused-view `close`/`move`/
+  `resize` verbs. River now exposes only the shared `wlr-toplevel`
+  protocol, which has no arbitrary-command primitive.
+- **PATH hijacking**- no external helper is invoked by bare name and the
+  pinned-binary set is empty, so there is no `PATH`-resolution surface to
+  hijack.
 
 **Residual.**Pinning denies the *exec-capable* arguments; it does
 not judge intent. An injected agent can still move windows, focus attacker
@@ -458,7 +448,7 @@ graph TD
     B2 --> B2b["~/.ultranix-mcp -> 0700 blocks cross-UID"]
     B2 --> B2c["same-UID read -> INHERITED, not blocked"]
     B3 --> B3a["AT-SPI2 tree read -> platform trust, HIGH"]
-    B3 --> B3b["hyprctl socket -> blocked cross-UID, open same-UID"]
+    B3 --> B3b["Hyprland IPC socket -> blocked cross-UID, open same-UID"]
 ```
 
 ### Scenario C: remote misuse
@@ -496,12 +486,10 @@ bottom line.**
 The following MUST hold in implementation and are candidates for CI tests:
 
 1. No tool executes a command on behalf of a caller - there is **no
-   external command-execution surface**. Provider-internal helpers
-   (`kdotool`, `riverctl`, `hyprctl`) are resolved to absolute paths at
-   startup and pinned; only provider code spawns them, with scrubbed
-   environments and bounded execution. Capture (`wlr-screencopy`) and the
-   clipboard (`wl-clipboard-rs`) are fully in-process - no helper binary
-   and no extra spawn at all.
+   external command-execution surface** and the pinned-binary whitelist is
+   empty. Every capability is in-process: Wayland protocols, Hyprland IPC
+   socket, `kdotool` library, D-Bus via `zbus`/`atspi`. Capture
+   (`wlr-screencopy`) and clipboard (`wl-clipboard-rs`) spawn no helper.
 2. Screenshots live only in memory plus an anonymous unlinked SHM backing
    file; no capture path is created on disk.
 3. `~/.ultranix-mcp/` is created `0700`; key material is never persisted by

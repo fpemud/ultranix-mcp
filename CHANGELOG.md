@@ -12,8 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`grim`/`slurp` capture fallback removed.** Screenshot capture is now
   always in-process (`wlr-screencopy`); the `GrimCapture` provider, the
   `CaptureBackend::Grim` rung, the `captures/` scratch directory and its
-  `~/.ultranix-mcp/captures/` state entry are gone. The provider-internal
-  pinned-binary set is now `hyprctl`, `kdotool`, `riverctl`.
+  `~/.ultranix-mcp/captures/` state entry are gone.
+- **All external command-line dependencies removed.** The pinned-binary
+  whitelist is empty:
+  - Hyprland window/cursor/monitor reads use the IPC socket directly;
+    no `hyprctl` binary fallback.
+  - KDE uses the `kdotool` 0.3.0 library for active-window queries only
+    (no CLI enumeration or dispatch); CLI features are disabled.
+  - `riverctl` and its focused-view `move`/`resize`/`close` verbs are
+    removed; river sessions use the shared `wlr-toplevel` rung only.
 - Removed enterprise/governance features: audit log (audit.jsonl +
   ULTRANIX_MCP_AUDIT_SECRET), encrypted action history (history.json +
   ULTRANIX_MCP_HISTORY_SECRET), consent gate (consent_token / -32015),

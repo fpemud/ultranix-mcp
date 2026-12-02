@@ -1,21 +1,14 @@
-//! Hyprland `WindowProvider` - compositor IPC equivalent to `hyprctl`.
+//! Hyprland `WindowProvider` - direct compositor IPC, no `hyprctl` binary.
 //!
-//! Two transports, probed once at construction ([`HyprctlWindow::new`]):
-//!
-//! * **Socket (preferred)**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`
-//!   (falling back to `/tmp/hypr/<HIS>/.socket.sock` when `XDG_RUNTIME_DIR` is
-//!   unset). Wire format per the Hyprland IPC docs: write
-//!   `[flags]/command args` (`j/clients`, `j/activewindow`, `dispatch ...`),
-//!   half-close, read the reply until EOF. Every request is a fresh
-//!   connection - the compositor answers each connection synchronously, so a
-//!   lingering socket would stall it.
-//! * **`hyprctl` binary (fallback)**- the canonicalized absolute path of
-//!   the `hyprctl` pinned from `PATH` at construction time (the same
-//!   [`crate::security::whitelist`] resolver `SecurityContext` uses), so
-//!   a later `PATH` hijack cannot substitute a trojan. Invoked as
-//!   `hyprctl -j <sub>` / `hyprctl dispatch ...` under a scrubbed
-//!   environment ([`crate::security::spawn`]). Used only when the socket
-//!   cannot be probed (e.g. an older compositor without the runtime dir).
+//! `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`
+//! (falling back to `/tmp/hypr/<HIS>/.socket.sock` when `XDG_RUNTIME_DIR` is
+//! unset) is discovered and probed once at construction
+//! ([`HyprctlWindow::new`]). Wire format per the Hyprland IPC docs: write
+//! `[flags]/command args` (`j/clients`, `j/activewindow`, `dispatch ...`),
+//! half-close, read the reply until EOF. Every request is a fresh
+//! connection - the compositor answers each connection synchronously, so a
+//! lingering socket would stall it. Cursor/monitor reads from the capture
+//! and input providers reuse the same socket helper in [`super::common`].
 //!
 //! `dispatch` only ever emits the fixed dispatcher set
 //! `focuswindow|movewindowpixel|resizewindowpixel|movetoworkspacesilent|closewindow`
@@ -37,57 +30,28 @@ const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Hyprland window-management provider driven by compositor IPC.
 pub struct HyprctlWindow {
-    transport: Transport,
-}
-
-enum Transport {
-    /// `<runtime>/hypr/<HIS>/.socket.sock`.
-    Socket(PathBuf),
-    /// `hyprctl` binary resolved on `PATH` at construction.
-    Hyprctl(PathBuf),
+    /// `<runtime>/hypr/<HIS>/.socket.sock`, discovered at construction.
+    socket: PathBuf,
 }
 
 impl HyprctlWindow {
     /// Construct only inside a live Hyprland session: requires
-    /// `HYPRLAND_INSTANCE_SIGNATURE`, then cheap-probes the IPC socket
-    /// (a connect-and-drop; Hyprland idles waiting for the request body)
-    /// and finally the presence of `hyprctl` on `PATH`.
+    /// `HYPRLAND_INSTANCE_SIGNATURE` and a connectable IPC socket
+    /// (a connect-and-drop probe; Hyprland idles waiting for the request
+    /// body). No `hyprctl` binary is needed.
     pub fn new() -> Option<Self> {
-        Self::with_pins(&crate::security::whitelist::resolve_binaries())
+        discover_socket().map(|socket| Self { socket })
     }
 
-    /// [`Self::new`] against a caller-supplied pin set - the testable
-    /// seam: hermetic tests resolve a fresh `PinnedBins` over a tempdir
-    /// `PATH` instead of the process-wide snapshot.
-    pub fn with_pins(pins: &crate::security::whitelist::PinnedBins) -> Option<Self> {
-        let his = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-        // The signature is joined into a socket path below - an absolute
-        // or `..`-bearing value would escape the `.../hypr/` dir, so only
-        // the real signature shape is accepted.
-        if !valid_instance_signature(&his) {
-            return None;
-        }
-        for path in socket_candidates(&his) {
-            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
-                return Some(Self {
-                    transport: Transport::Socket(path),
-                });
-            }
-        }
-        // Pin the whitelisted `hyprctl` once - the canonicalized path is
-        // immune to a later `PATH` change (S-1).
-        let bin = pins.get("hyprctl").map(Path::to_path_buf)?;
-        Some(Self {
-            transport: Transport::Hyprctl(bin),
-        })
+    /// Legacy test seam kept for callers that used to pass a pin set.
+    /// The pin set is ignored - discovery is socket-only now.
+    pub fn with_pins(_pins: &crate::security::whitelist::PinnedBins) -> Option<Self> {
+        Self::new()
     }
 
-    /// `hyprctl -j <sub>` (or `j/<sub>` on the socket) -> parsed JSON.
+    /// `j/<sub>` on the IPC socket -> parsed JSON.
     async fn query(&self, sub: &str) -> Result<Value> {
-        let body = match &self.transport {
-            Transport::Socket(path) => socket_request(path, &format!("j/{sub}")).await?,
-            Transport::Hyprctl(bin) => hyprctl_run(bin, &["-j", sub]).await?,
-        };
+        let body = socket_request(&self.socket, &format!("j/{sub}")).await?;
         let body = body.trim();
         if body.is_empty() {
             bail!("hyprland: empty reply for '{sub}'");
@@ -98,30 +62,11 @@ impl HyprctlWindow {
     /// Send a `dispatch ...` request; the socket replies `ok` on success.
     async fn send_dispatch(&self, request: &str) -> Result<()> {
         debug_assert!(request.starts_with("dispatch "));
-        match &self.transport {
-            Transport::Socket(path) => {
-                let reply = socket_request(path, request).await?;
-                if reply.trim() == "ok" {
-                    Ok(())
-                } else {
-                    bail!("hyprland dispatch failed: {}", reply.trim())
-                }
-            }
-            // Every token is provider-constructed and validated (fixed
-            // dispatcher names, i64 geometry, alphanumeric window ids), so
-            // a whitespace split into argv is injection-safe.
-            Transport::Hyprctl(bin) => {
-                let argv: Vec<&str> = request.split(' ').collect();
-                let out = hyprctl_output(bin, &argv).await?;
-                if out.status.success() {
-                    Ok(())
-                } else {
-                    bail!(
-                        "hyprctl dispatch failed: {}",
-                        String::from_utf8_lossy(&out.stderr).trim()
-                    )
-                }
-            }
+        let reply = socket_request(&self.socket, request).await?;
+        if reply.trim() == "ok" {
+            Ok(())
+        } else {
+            bail!("hyprland dispatch failed: {}", reply.trim())
         }
     }
 
@@ -183,11 +128,24 @@ fn socket_candidates(his: &std::ffi::OsStr) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Discover the Hyprland command socket for the current session. Shared
+/// with the capture/input providers so their cursor/monitor reads use the
+/// same in-process transport instead of spawning `hyprctl`.
+pub(crate) fn discover_socket() -> Option<PathBuf> {
+    let his = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    if !valid_instance_signature(&his) {
+        return None;
+    }
+    socket_candidates(&his)
+        .into_iter()
+        .find(|p| std::os::unix::net::UnixStream::connect(p).is_ok())
+}
+
 /// One socket round-trip: connect, write the request verbatim, half-close,
 /// read the reply to EOF. A fresh short-lived connection per request is
 /// mandatory - an unclosed connection blocks the compositor's synchronous
-/// IPC loop.
-async fn socket_request(path: &Path, request: &str) -> Result<String> {
+/// IPC loop. Shared with [`super::common`] for `j/cursorpos`/`j/monitors`.
+pub(crate) async fn socket_request(path: &Path, request: &str) -> Result<String> {
     let fut = async {
         let mut stream = tokio::net::UnixStream::connect(path).await?;
         stream.write_all(request.as_bytes()).await?;
@@ -202,34 +160,6 @@ async fn socket_request(path: &Path, request: &str) -> Result<String> {
     tokio::time::timeout(IPC_TIMEOUT, fut)
         .await
         .context("hyprland socket request timed out")?
-}
-
-/// Run the pinned `hyprctl <argv>` under the scrubbed spawn environment
-/// and return the captured output, bounded by [`IPC_TIMEOUT`].
-async fn hyprctl_output(bin: &Path, argv: &[&str]) -> Result<std::process::Output> {
-    let mut cmd = crate::security::spawn::command(bin, argv);
-    // `spawn::output_within` drains incrementally with a 4 MiB cap per
-    // stream, replacing the old unbounded `cmd.output()`.
-    tokio::time::timeout(
-        IPC_TIMEOUT,
-        crate::security::spawn::output_within(&mut cmd, IPC_TIMEOUT),
-    )
-    .await
-    .context("hyprctl timed out")?
-}
-
-/// `hyprctl <argv>` -> stdout, failing on non-zero exit.
-async fn hyprctl_run(bin: &Path, argv: &[&str]) -> Result<String> {
-    let out = hyprctl_output(bin, argv).await?;
-    if out.status.success() {
-        String::from_utf8(out.stdout).context("hyprctl: non-UTF-8 stdout")
-    } else {
-        bail!(
-            "hyprctl {:?} failed: {}",
-            argv,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )
-    }
 }
 
 // ---------- JSON mapping ----------
@@ -357,7 +287,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Shape mirrors a live `hyprctl -j clients` capture; extra fields the
+    /// Shape mirrors a live `j/clients` IPC reply; extra fields the
     /// compositor emits are included to prove they are ignored.
     const CLIENTS: &str = r#"[
         {
@@ -579,18 +509,9 @@ mod tests {
     #[test]
     fn with_pins_rejects_hostile_signature() {
         let _env = crate::test_env::lock();
-        use std::os::unix::fs::PermissionsExt;
-        // A pinned `hyprctl` is present - the signature gate must still
-        // reject before the socket join or the binary fallback matter.
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("hyprctl");
-        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
-        let mut perms = std::fs::metadata(&bin).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&bin, perms).unwrap();
-        let pins = crate::security::whitelist::PinnedBins::resolve_in(&[dir.path().to_path_buf()]);
-        assert!(pins.get("hyprctl").is_some());
-
+        // Socket-only: a path-traversal signature must be rejected before
+        // it can escape the `.../hypr/<HIS>/` join.
+        let pins = crate::security::whitelist::PinnedBins::default();
         let saved = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE");
         unsafe { std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", "../../etc") };
         assert!(HyprctlWindow::with_pins(&pins).is_none());

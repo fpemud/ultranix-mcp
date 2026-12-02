@@ -1,15 +1,15 @@
-//! Spawn hygiene for whitelisted external binaries (S-10 / EFF-3).
+//! Spawn hygiene for external binaries (S-10 / EFF-3).
 //!
-//! Every subprocess this crate launches goes through [`command`] /
-//! [`std_command`], which apply two rules:
+//! Kept as a safety utility and for its own tests, but **no provider calls
+//! it in production**: the pinned-binary whitelist is empty and every
+//! desktop capability is in-process. Should a future backend need a
+//! subprocess, [`command`] / [`std_command`] enforce two rules:
 //!
 //! - **Scrubbed environment**- `env_clear()` plus a minimal allowlist
-//!   of session variables the binaries genuinely need ([`PASS_ENV`]).
-//!   Process-local secrets (HTTP/SOCKS proxies, `LD_*`, tokens) never
+//!   of session variables ([`PASS_ENV`]); process-local secrets never
 //!   reach a child's environment.
 //! - **Bounded wait**- [`output_within`] / [`std_output_within`] wrap
-//!   the wait in a timeout and kill the child on expiry, so a wedged
-//!   `hyprctl` cannot hang a tool call.
+//!   the wait in a timeout and kill the child on expiry.
 
 use std::path::Path;
 use std::process::{Output, Stdio};
@@ -17,9 +17,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-/// Default subprocess budget - a healthy `hyprctl`/`kdotool` answers in
-/// milliseconds; five seconds bounds a wedged child without false
-/// positives.
+/// Default subprocess budget - five seconds bounds a wedged child without
+/// false positives. Currently no production provider spawns a child.
 pub const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `exec` fails `ETXTBSY` while the target is open for writing - a
@@ -59,7 +58,8 @@ const PASS_ENV: &[&str] = &[
     // Resolution of relative helper names + per-user runtime paths.
     "PATH",
     "HOME",
-    // Wayland/compositor session for hyprctl.
+    // Wayland/compositor session variables (future helper use; no
+    // production provider currently spawns a child).
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",

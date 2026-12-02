@@ -77,9 +77,9 @@ fn handler_with(p: Providers) -> UltranixHandler { /* Option<Arc<dyn ..>> DI */ 
   capability-unavailable error (ADR 0004) - not a panic, not a transport error.
 - **Every provider fallback chain**has a selection unit test: stub the probe
   results, assert the chosen implementation order (wlr -> `None`;
-  wlr-input -> `None`; hyprctl -> `None` on Hyprland,
-  `sway-ipc` -> `None` on sway, `kdotool` -> `None` on KDE (gated on the KDE
-  session marker + pinned binary);
+  wlr-input -> `None`; Hyprland IPC socket -> `None` on Hyprland,
+  `sway-ipc` -> `None` on sway, `kdotool` library -> `None` on KDE (gated
+  on a Plasma 6 session marker);
   AT-SPI2 -> `None`; CPU -> OpenVINO -> CUDA -> ROCm -> `None`; layer-shell ->
   `None` for overlay; wl-clipboard-rs -> `None` for clipboard).
 - **Negative-argument tests**per tool: missing required field, wrong type,
@@ -132,9 +132,9 @@ Environment: CachyOS + Hyprland/Wayland + AT-SPI2 live + Rust 1.98.1.
 | Test | Assertion |
 | ---- | --------- |
 | `screenshot` (wlr-screencopy) | valid PNG, non-empty, matches output geometry; p95 latency <50ms over 20 captures |
-| `mouse_click` / `mouse_move` | event lands on a test surface (verified via `hyprctl -j cursorpos` and a focused test window's event log); dispatch <10ms |
+| `mouse_click` / `mouse_move` | event lands on a test surface (verified via Hyprland IPC `j/cursorpos` and a focused test window's event log); dispatch <10ms |
 | `type_text` / `key_control` | text arrives in a target `foot`/`gtk4-demo` field |
-| `get_windows`, `get_active_window`, `window_control` | consistent with `hyprctl -j clients` within 100ms |
+| `get_windows`, `get_active_window`, `window_control` | consistent with Hyprland IPC `j/clients` within 100ms |
 | `get_ui_tree`, `get_focused_element`, `find_element` | live AT-SPI2 tree from a launched GTK test app; `find_element` bounds land inside the window's reported geometry |
 | `find_text_on_screen` | OCR a window rendered with known text; ≥1 expected word found with correct bounds; second identical-frame call within 10s hits the OCR cache (<1ms) |
 | `find_icon` | OWL-ViT locates a known icon in a test scene |

@@ -12,10 +12,8 @@ depends=(
 )
 makedepends=('cargo' 'pkgconf' 'wayland' 'wayland-protocols')
 optdepends=(
-  'wl-clipboard: Wayland clipboard tools (wl-copy/wl-paste) used by the clipboard backend'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
-  'kdotool: KDE KWin window-management helper'
 )
 install=ultranix-mcp.install
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/v${pkgver}.tar.gz")

@@ -71,15 +71,14 @@ ultranix-mcp
 ## Runtime requirements (must appear in listings)
 
 - Linux, Wayland session; **Hyprland**for full functionality (other wlroots
-  sessions get sway `sway-ipc`, Wayfire `wayfire-ipc` (v1.4.0), river the
-  focused-view-only `riverctl` rung (v1.4.0), shared `wlr-toplevel`, and
-  in-process `wlr-screencopy` capture; KDE `kdotool`, GNOME the Window Calls Shell
+  sessions get sway `sway-ipc`, Wayfire `wayfire-ipc` (v1.4.0), the shared
+  `wlr-toplevel` rung on river, and in-process `wlr-screencopy` capture;
+  KDE the `kdotool` library (active-window query only), GNOME the Window Calls Shell
   extension (`gnome-shell`, v1.4.0 - extension install required); KDE/GNOME
   Wayland have no capture/input backend)
 - Optional: AT-SPI2 enabled for `get_ui_tree`/`find_element`;
   a data-control compositor (`wl-clipboard-rs`, in-process) for the
-  clipboard tools; `riverctl` (ships with river) for the river window
-  rung
+  clipboard tools
 - No Node/Python dependency - single static Rust binary
 
 ---

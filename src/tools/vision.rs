@@ -57,9 +57,9 @@ fn offset_into_scope(r: &Rect, scope: &Rect) -> Rect {
 }
 
 /// `(name, bounds)` for every output in a `screen_info` payload. Accepts
-/// the shapes the backends emit: a bare hyprctl monitor array,
+/// the shapes the backends emit: a bare Hyprland IPC monitor array,
 /// `{"monitors": [...]}` (mock), and `{"outputs": [...]}` (wlr
-/// fallback). Missing `x`/`y` default to `0`; `width`/`height` (hyprctl
+/// fallback). Missing `x`/`y` default to `0`; `width`/`height` (Hyprland
 /// spelling) or `w`/`h` are accepted. Entries without a name or a
 /// positive size are skipped.
 pub(crate) fn output_rects(info: &Value) -> Vec<(String, Rect)> {
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn output_rects_accepts_every_backend_shape() {
-        // hyprctl: bare array, width/height spelling.
+        // Hyprland IPC: bare array, width/height spelling.
         let hypr = json!([
             {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080},
             {"name": "DP-2", "x": 1920, "y": -30, "width": 2560, "height": 1440},

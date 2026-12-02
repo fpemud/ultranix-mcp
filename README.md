@@ -54,21 +54,20 @@ desktop without giving up control themselves.
   compositors/sessions without layer-shell - see
   [docs/TOOLS.md](docs/TOOLS.md)).
 - **Window Management**- list, focus, move, resize, close, and inspect
-  windows through Hyprland's `hyprctl` IPC socket (`hyprctl -j` JSON:
-  `clients`, `activewindow`, `dispatch`, `workspaces`), sway's own IPC
-  protocol on `$SWAYSOCK`, Wayfire's `ipc`/`ipc-rules` plugins on
-  `$WAYFIRE_SOCKET`, the pinned `riverctl` subprocess + wlroots
-  foreign-toplevel composite on river (`riverctl` keeps focused-view
-  `close` and relative `move`/`resize` deltas; the toplevel protocol
-  supplies enumeration and per-window `focus`/`close`/`min`/`max`/
-  `fullscreen`), `wlr-toplevel` as the shared wlroots fallback rung and
-  the sole rung on unknown wlroots sessions, `kdotool` on KDE, or the
+  windows through Hyprland's IPC socket (`j/clients`, `j/activewindow`,
+  `dispatch ...`), sway's own IPC protocol on `$SWAYSOCK`, Wayfire's
+  `ipc`/`ipc-rules` plugins on `$WAYFIRE_SOCKET`, or `wlr-toplevel` as the
+  shared wlroots fallback rung and the sole rung on river and other
+  unknown wlroots sessions (river focused-view `close`/`move`/`resize`
+  are unavailable without `riverctl`), the `kdotool` library on Plasma 6
+  (active-window query only - no enumeration or dispatch), or the
   "Window Calls" Shell extension on GNOME (when installed).
+  **No external binary is spawned by any provider.**
 - **UI Inspection**- full accessibility-tree access over AT-SPI2
   (`atspi` crate): UI-tree dumps, focused-element queries, element search,
   and wait-for-element synchronization.
 - **Clipboard & Plugins**- `clipboard_get`/`clipboard_set`/
-  `clipboard_clear` over `wl-clipboard` (Wayland);
+  `clipboard_clear` over in-process `wl-clipboard-rs` (Wayland);
   and declarative plugin tool-macros -
   `~/.ultranix-mcp/plugins/*.json` manifests of catalog-tool steps run via
   `plugin_list`/`plugin_run`/`plugin_reload`, each step re-entering the
@@ -119,18 +118,15 @@ KDE/GNOME Wayland sessions keep their native window IPC rungs but implement
 neither wlr-screencopy nor the wlr virtual-input protocols, so their capture
 and input slots stay empty (`ProviderUnavailable`).
 
-Window management rides compositor IPC where it exists: `hyprctl` on
-Hyprland, sway's i3-flavoured IPC (`$SWAYSOCK`, shipped at v1.2.0) on
+Window management rides compositor IPC where it exists: Hyprland's IPC
+socket, sway's i3-flavoured IPC (`$SWAYSOCK`, shipped at v1.2.0) on
 sway, Wayfire's `ipc`/`ipc-rules` plugins (`$WAYFIRE_SOCKET`, v1.4.0) on
-Wayfire, `riverctl` + `zwlr_foreign_toplevel_manager_v1` on river
-(`riverctl` drives focused-view `close` and relative-delta
-`move`/`resize`; foreign-toplevel enumerates windows and addresses them
-as `wlr-toplevel-N` for `focus`/`close`/`min`/`max`/`fullscreen`), and
-`wlr-toplevel` as the shared wlroots fallback rung - the sole window
-rung on unknown wlroots sessions (niri, labwc, ...),
-`kdotool` (KWin
-scripting) on KDE, and the "Window Calls" Shell extension over D-Bus on
-GNOME (v1.4.0, extension required - `org.gnome.Shell.Eval` is
+Wayfire, `zwlr_foreign_toplevel_manager_v1` as the shared wlroots rung -
+the sole window rung on river and unknown wlroots sessions (niri,
+labwc, ...; river focused-view `close`/`move`/`resize` are intentionally
+unavailable without `riverctl`), the `kdotool` library (active-window
+query only) on Plasma 6, and the "Window Calls" Shell extension over
+D-Bus on GNOME (v1.4.0, extension required - `org.gnome.Shell.Eval` is
 deliberately unused).
 
 ```mermaid
@@ -164,13 +160,12 @@ graph TB
 
     subgraph "Backends - priority order"
         WLR[wlroots-native<br/>screencopy - virtual-pointer - virtual-keyboard]
-        HYPR[hyprctl IPC]
+        HYPR[Hyprland IPC socket]
         SWAY[sway IPC - SWAYSOCK]
         WF[Wayfire IPC - WAYFIRE_SOCKET]
-        RIV[riverctl + foreign-toplevel - river composite]
         WTOP[wlr-foreign-toplevel - shared wlroots rung]
         GS[gnome-shell - Window Calls ext]
-        KDOT[kdotool - KDE]
+        KDOT[kdotool library - KDE active window]
         ATSPI[AT-SPI2 bus]
         ORT[ONNX Runtime - ort]
         WLC[wl-clipboard]
@@ -191,7 +186,7 @@ graph TB
     WIN --> HYPR
     WIN --> SWAY
     WIN --> WF
-    WIN --> RIV
+    WIN --> WTOP
     WIN --> GS
     WIN --> KDOT
     UIA --> ATSPI
@@ -220,7 +215,7 @@ Default: all.
 | **Linux-native automation**(mouse/keyboard/windows) | Wayland-only | (Hyprland only) | - (macOS only) | X11 only | single-DE |
 | **Compositor-protocol input**(no root) | wlr virtual-pointer + virtual-keyboard | wlr protocols | n/a | - | - |
 | **Graceful backend fallback**(wlr only) | | - (Hyprland-only) | - | - | - |
-| **Window management via compositor IPC**| `hyprctl` - sway IPC - Wayfire IPC - `riverctl` - GNOME Window Calls - `kdotool` | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
+| **Window management via compositor IPC**| Hyprland IPC - sway IPC - Wayfire IPC - wlr-toplevel - GNOME Window Calls - `kdotool` library | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
 | **Accessibility tree**| AT-SPI2 | AT-SPI via `busctl` (incl. `click_ui`) | macOS AX | - | partial |
 | **OCR + vision / icon finding**(local ONNX) | | partial | partial | - | - |
 | **Input sanitization**| | - | - | - | - |
@@ -259,13 +254,11 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 
 - Linux with a Wayland session - verified on **CachyOS (Arch) + Hyprland**
 - [Rust](https://rustup.rs/) 1.98+ (2024 edition; verified on 1.98.1)
-- Session tool used at runtime: `hyprctl` (plus `kdotool` on KDE, `riverctl` on river)
+- No external desktop helper binaries required at runtime.
 - Optional: an AT-SPI2 accessibility bus (UI inspection), Wayland
   data-control support (clipboard tools via in-process `wl-clipboard-rs`),
-  `kdotool` (window tools on KDE),
-  `riverctl` (river focused-view geometry; enumeration and per-window
-  control come from wlroots foreign-toplevel when advertised), the GNOME
-  "Window Calls" Shell extension (window tools on GNOME)
+  a Plasma 6 session (active-window query via the `kdotool` library), the
+  GNOME "Window Calls" Shell extension (window tools on GNOME)
 
 **Steps:**
 

@@ -67,18 +67,13 @@ RUN cargo build --release --locked \
 # ---------------------------------------------------------------------------
 FROM debian:trixie-slim
 
-# Shared-library deps verified against `readelf -d` (see header), plus the
-# whitelisted helper binaries the providers shell out to at RUNTIME (they
-# are resolved on PATH / pinned at startup - missing ones simply drop that
-# backend rung):
-#   wl-clipboard          - wl-copy/wl-paste (Wayland clipboard)
+# Shared-library deps verified against `readelf -d` (see header):
 #   dbus                  - session bus for zbus (AT-SPI2 / GNOME Shell IPC)
 #                           when the host bus socket is not mounted
 #   ca-certificates       - HTTPS: ONNX model downloads
-# Compositor helpers are intentionally not distro-packaged here: hyprctl,
-# riverctl and kdotool must match the *host* compositor's protocol/version,
-# so bind-mount the host's binaries (a distro-shipped copy would age out
-# of sync). GNOME window ops need the host-side Window Calls extension
+# No helper binaries are installed or spawned: capture, clipboard, input,
+# overlay, Hyprland/sway/Wayfire IPC and the kdotool library are all
+# in-process. GNOME window ops need the host-side Window Calls extension
 # (D-Bus, not a binary).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -86,7 +81,6 @@ RUN apt-get update \
       libstdc++6 \
       ca-certificates \
       dbus \
-      wl-clipboard \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root service user. A real HOME is required: StateDir::bootstrap()

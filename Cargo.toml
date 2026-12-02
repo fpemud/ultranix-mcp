@@ -50,6 +50,9 @@ xkbcommon = { version = "0.9" }
 image = { version = "0.25.9", default-features = false, features = ["png"] }
 # Used by the Wayland providers (shm pool / keymap files) and tests.
 tempfile = "3.27.0"
+# KDE active-window query only. The library API (0.3.0) exposes no CLI
+# dispatch verbs or window enumeration; CLI features are disabled.
+kdotool = { version = "0.3.0", default-features = false }
 atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio", "zbus"] }
 # SinkExt/StreamExt for stream adapters in the a11y providers, and
 # `join_all` in the kdotool_window provider.

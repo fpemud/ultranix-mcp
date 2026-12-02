@@ -5,11 +5,9 @@
 //! copies the first `wl_output` (or a region of it) into a SHM pool backed by
 //! an anonymous temp file, then converts the frame to PNG via `image`.
 //!
-//! `cursor_position`/`screen_info` prefer `hyprctl` (live on Hyprland) and
-//! degrade to `wl_output` geometry when it is absent. The binary is the
-//! canonicalized path pinned at construction via
-//! [`crate::security::whitelist`] and spawned under the scrubbed
-//! environment + timeout of [`crate::security::spawn`].
+//! `cursor_position`/`screen_info` prefer the Hyprland IPC socket (when a
+//! live Hyprland session is detected) and degrade to `wl_output` geometry
+//! otherwise. No helper binary is spawned.
 
 use std::fs::File;
 use std::io::{Read, Seek};
@@ -36,9 +34,9 @@ use super::common::{OutputInfo, hyprctl_cursorpos, hyprctl_monitors};
 /// Stateless: every call opens a short-lived Wayland connection, which keeps
 /// the provider `Send + Sync` without holding protocol objects across awaits.
 pub struct WlrCapture {
-    /// Pinned `hyprctl` absolute path, when it was on `PATH` at
-    /// construction - `cursor_position`/`screen_info` helpers (S-1).
-    hyprctl: Option<std::path::PathBuf>,
+    /// Hyprland IPC socket, when a live Hyprland session was detected at
+    /// construction - `cursor_position`/`screen_info` helpers.
+    hyprland_socket: Option<std::path::PathBuf>,
 }
 
 impl WlrCapture {
@@ -48,9 +46,7 @@ impl WlrCapture {
         std::env::var_os("WAYLAND_DISPLAY")?;
         probe().ok()?;
         Some(Self {
-            hyprctl: crate::security::whitelist::resolve_binaries()
-                .get("hyprctl")
-                .map(std::path::Path::to_path_buf),
+            hyprland_socket: crate::providers::hyprctl::discover_socket(),
         })
     }
 }
@@ -425,8 +421,8 @@ fn capture_blocking(region: Option<Rect>) -> Result<Frame> {
     })
 }
 
-/// wl_output inventory as JSON - fallback for `screen_info` when `hyprctl`
-/// is absent (non-Hyprland wlroots compositors).
+/// wl_output inventory as JSON - fallback for `screen_info` when the
+/// Hyprland IPC socket is absent (non-Hyprland wlroots compositors).
 fn screen_info_blocking() -> Result<Value> {
     let (_queue, state) = connect()?;
     let outputs: Vec<Value> = state
@@ -524,9 +520,9 @@ impl CaptureProvider for WlrCapture {
     }
 
     async fn cursor_position(&self) -> Result<(i32, i32)> {
-        match &self.hyprctl {
-            Some(bin) => hyprctl_cursorpos(bin).await,
-            None => Err(anyhow!("hyprctl unavailable (not pinned at startup)")),
+        match &self.hyprland_socket {
+            Some(socket) => hyprctl_cursorpos(socket).await,
+            None => Err(anyhow!("Hyprland IPC socket unavailable")),
         }
     }
 
@@ -539,8 +535,8 @@ impl CaptureProvider for WlrCapture {
     }
 
     async fn screen_info(&self) -> Result<Value> {
-        if let Some(bin) = &self.hyprctl
-            && let Ok(v) = hyprctl_monitors(bin).await
+        if let Some(socket) = &self.hyprland_socket
+            && let Ok(v) = hyprctl_monitors(socket).await
         {
             return Ok(v);
         }

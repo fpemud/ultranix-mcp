@@ -3,13 +3,10 @@
 //!
 //! Shared families:
 //!
-//! - **`hyprctl` degraded-read helpers**(`parse_cursorpos`,
-//!   [`hyprctl_cursorpos`], [`hyprctl_monitors`], [`hyprctl_screen_size`]):
-//!   backends without their own read channel reuse Hyprland's IPC for
-//!   cursor position / monitor inventory. The binary is
-//!   always the canonicalized path pinned by
-//!   [`crate::security::whitelist`] at construction and spawned under the
-//!   scrubbed env + timeouts of [`crate::security::spawn`].
+//! - **Hyprland IPC read helpers**(`parse_cursorpos`,
+//!   [`hyprctl_cursorpos`], [`hyprctl_monitors`]): backends without their
+//!   own read channel reuse the Hyprland command socket for cursor
+//!   position / monitor inventory. No `hyprctl` binary is spawned.
 //! - [`OutputInfo`] (the `wl_output` geometry record used by the two
 //!   in-process Wayland backends) and the `ULTRANIX_SCREEN_*` screen-size
 //!   parsers ([`parse_screen_size`], [`screen_size_from_env`],
@@ -21,15 +18,15 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
-// hyprctl helpers
+// Hyprland IPC read helpers
 // ---------------------------------------------------------------------------
 
-/// Parse `hyprctl cursorpos` output - modern JSON `{"x":N,"y":M}` or the
-/// legacy `x, y` pair.
+/// Parse `j/cursorpos` output - modern JSON `{"x":N,"y":M}` or the legacy
+/// `x, y` pair.
 pub(crate) fn parse_cursorpos(s: &str) -> Option<(i32, i32)> {
     let t = s.trim();
     if let Ok(v) = serde_json::from_str::<Value>(t) {
@@ -41,48 +38,18 @@ pub(crate) fn parse_cursorpos(s: &str) -> Option<(i32, i32)> {
     Some((xs.trim().parse().ok()?, ys.trim().parse().ok()?))
 }
 
-/// Pinned `hyprctl -j cursorpos`, scrubbed env, bounded wait.
-pub(crate) async fn hyprctl_cursorpos(bin: &Path) -> Result<(i32, i32)> {
-    let mut cmd = crate::security::spawn::command(bin, &["-j", "cursorpos"]);
-    let out =
-        crate::security::spawn::output_within(&mut cmd, crate::security::spawn::SUBPROCESS_TIMEOUT)
-            .await
-            .context("run hyprctl cursorpos")?;
-    if !out.status.success() {
-        bail!("hyprctl cursorpos exited {}", out.status);
-    }
-    parse_cursorpos(&String::from_utf8_lossy(&out.stdout))
-        .ok_or_else(|| anyhow!("unparseable hyprctl cursorpos output"))
+/// `j/cursorpos` over the Hyprland IPC socket, bounded by the socket
+/// request timeout. Never spawns a binary.
+pub(crate) async fn hyprctl_cursorpos(socket: &Path) -> Result<(i32, i32)> {
+    let body = crate::providers::hyprctl::socket_request(socket, "j/cursorpos").await?;
+    parse_cursorpos(&body).ok_or_else(|| anyhow!("unparseable Hyprland cursorpos reply"))
 }
 
-/// Pinned `hyprctl -j monitors`, scrubbed env, bounded wait. Returns the
-/// raw compositor JSON array (per-monitor records).
-pub(crate) async fn hyprctl_monitors(bin: &Path) -> Result<Value> {
-    let mut cmd = crate::security::spawn::command(bin, &["-j", "monitors"]);
-    let out =
-        crate::security::spawn::output_within(&mut cmd, crate::security::spawn::SUBPROCESS_TIMEOUT)
-            .await
-            .context("run hyprctl monitors")?;
-    if !out.status.success() {
-        bail!("hyprctl monitors exited {}", out.status);
-    }
-    serde_json::from_slice(&out.stdout).context("parse hyprctl monitors JSON")
-}
-
-/// Best-effort desktop extent via `hyprctl -j monitors` (blocking; used
-/// only at provider construction). `None` off Hyprland - `bin` is the
-/// pinned whitelisted path under a scrubbed env, and the wait is bounded
-/// so a wedged helper cannot stall provider detection.
-pub(crate) fn hyprctl_screen_size(bin: &Path) -> Option<(i32, i32)> {
-    let mut cmd = crate::security::spawn::std_command(bin, &["-j", "monitors"]);
-    let out = crate::security::spawn::std_output_within(
-        &mut cmd,
-        crate::security::spawn::SUBPROCESS_TIMEOUT,
-    )?;
-    if !out.status.success() {
-        return None;
-    }
-    parse_monitors_extent(&out.stdout)
+/// `j/monitors` over the Hyprland IPC socket. Returns the raw compositor
+/// JSON array (per-monitor records).
+pub(crate) async fn hyprctl_monitors(socket: &Path) -> Result<Value> {
+    let body = crate::providers::hyprctl::socket_request(socket, "j/monitors").await?;
+    serde_json::from_str(&body).context("parse Hyprland monitors JSON")
 }
 
 // ---------------------------------------------------------------------------
@@ -117,7 +84,7 @@ pub(crate) fn screen_size_from_env(get: impl Fn(&str) -> Option<String>) -> Opti
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// Bounding box of `hyprctl -j monitors` output (position + logical size).
+/// Bounding box of a Hyprland `j/monitors` reply (position + logical size).
 pub(crate) fn parse_monitors_extent(bytes: &[u8]) -> Option<(i32, i32)> {
     let arr = serde_json::from_slice::<Value>(bytes)
         .ok()?
@@ -242,5 +209,4 @@ mod tests {
         let partial = br#"[{"x":0,"y":0,"width":800}, {"x":0,"y":0,"width":640,"height":480}]"#;
         assert_eq!(parse_monitors_extent(partial), Some((640, 480)));
     }
-
 }

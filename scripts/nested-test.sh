@@ -360,7 +360,7 @@ export ULTRANIX_NESTED_TIMEOUT="${TIMEOUT}"
 # stdin/stdout (server diagnostics are on stderr -> $SERVER_LOG).
 #
 # Step expectations are mode-aware: the window provider exists under
-# Hyprland (hyprctl IPC) and sway (sway IPC); capture works where
+# Hyprland (IPC socket) and sway (sway IPC); capture works where
 # wlr-screencopy can work (hyprland, sway). Under weston those calls
 # must still fail *cleanly* - structured -32010 or an isError result, never
 # a transport failure. get_ui_tree is informational: AT-SPI2 availability
@@ -518,7 +518,7 @@ try:
             except ValueError:
                 ok = False
                 detail = "non-JSON payload"
-        step(ok, "get_windows (hyprctl provider)", detail or json.dumps(r)[:160])
+        step(ok, "get_windows (Hyprland IPC provider)", detail or json.dumps(r)[:160])
     else:
         # Sway now has a real window provider; weston/wlroots compositors
         # without a known IPC fall back to ProviderUnavailable.

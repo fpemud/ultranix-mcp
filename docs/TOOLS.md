@@ -58,7 +58,7 @@ canonical normative fallback-chain table lives in
 | `OverlayProvider` | Highlight overlays | `wlr-layer-shell` (`zwlr_layer_shell_v1`, `overlay` layer) | - (returns `ProviderUnavailable` when the compositor lacks layer-shell) |
 | `InputProvider` | Pointer and keyboard injection | `wlr-virtual-pointer` + `virtual-keyboard` (zwlr_virtual_pointer_manager_v1 / virtual-keyboard-unstable-v1) | `None` |
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
-| `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
+| `WindowProvider` | Window enumeration and control | Hyprland IPC socket over `$XDG_RUNTIME_DIR/hypr/` | sway IPC over `$SWAYSOCK` (`SwayWindow`, `"sway-ipc"`); Wayfire `ipc`/`ipc-rules` over `$WAYFIRE_SOCKET` (`WayfireWindow`, `"wayfire-ipc"`); shared `zwlr_foreign_toplevel_manager_v1` (`WlrToplevelWindow`, `"wlr-toplevel"`) behind every wlroots rung and the sole rung on river and unknown wlroots sessions - river focused-view `close`/`move`/`resize` are intentionally unavailable without `riverctl`; GNOME "Window Calls" over D-Bus (`GnomeShellWindow`, `"gnome-shell"`, extension required); `kdotool` **library** (`KdotoolWindow`, `"kdotool"`) on Plasma 6 - active-window query only, no enumeration or dispatch; `None` elsewhere. No provider spawns a binary. |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
 | `ClipboardProvider` | Clipboard read/write | `wl-clipboard-rs` in-process data-control (`ext-data-control-v1`/`wlr-data-control`, backend name `"wl-clipboard-rs"`) on Wayland | - |
 | Server core | Timing, session state, plugin macros | tokio timers, `~/.ultranix-mcp/` plugin store | - |
@@ -70,7 +70,7 @@ canonical normative fallback-chain table lives in
 | `mouse_click` | mouse | InputProvider | 1 |
 | `mouse_double_click` | mouse | InputProvider | 1 |
 | `mouse_move` | mouse | InputProvider | 1 |
-| `mouse_get_position` | mouse | InputProvider + compositor IPC (`hyprctl cursorpos`) | 1 |
+| `mouse_get_position` | mouse | InputProvider + Hyprland IPC (`j/cursorpos`) | 1 |
 | `mouse_scroll` | mouse | InputProvider | 1 |
 | `mouse_drag` | mouse | InputProvider | 1 |
 | `mouse_button_control` | mouse | InputProvider | 1 |
@@ -362,7 +362,7 @@ Report the current pointer position in logical layout coordinates.
 
 Reading the pointer position is a **compositor query, not an input
 injection**: on Hyprland the position is read over compositor IPC
-(`hyprctl cursorpos`, served from the same
+(`j/cursorpos`, served from the same
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/` socket used by
 `WindowProvider`). Without a compositor query channel or a live wlr input
 backend, this tool answers `ProviderUnavailable`.
@@ -683,11 +683,11 @@ Enumerate outputs, layout bounds, and the focused output.
 }
 ```
 
-Backend: `WindowProvider` (`hyprctl monitors -j`) cross-checked against
+Backend: `WindowProvider` (Hyprland IPC `j/monitors`) cross-checked against
 `CaptureProvider` output enumeration.
 
-**Errors**: `ProviderUnavailable` when neither `hyprctl` nor the wlr output
-manager responds.
+**Errors**: `ProviderUnavailable` when neither the Hyprland IPC socket nor
+the wlr output manager responds.
 
 ### `screen_highlight`
 
@@ -1162,24 +1162,21 @@ Move the pointer through a polyline of points over `duration_ms`
 
 ## Admin Tools
 
-Window tools use `WindowProvider` - `hyprctl` IPC on Hyprland, `sway-ipc`
-on sway, `wayfire-ipc` on Wayfire, `riverctl` + foreign-toplevel on river
-(`riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh`
-geometry; `zwlr_foreign_toplevel_manager_v1` supplies `get_windows`,
-`get_active_window`, and per-window `focus`/`close`/`min`/`max`/
-`fullscreen` on `wlr-toplevel-N` ids - without the protocol the rung
-degrades to focused-view-only and `get_windows`/`get_active_window`
-return honest `isError` results), `wlr-toplevel` as the shared wlroots
-fallback rung behind every compositor-specific provider and the sole rung
-on unknown wlroots sessions, `kdotool`
-on KDE, `gnome-shell` on GNOME (**requires the "Window Calls" Shell
-extension**- `org.gnome.Shell.Extensions.Windows`; without it the rung
-drops out and GNOME reports `ProviderUnavailable`).
+Window tools use `WindowProvider` - Hyprland IPC socket on Hyprland,
+`sway-ipc` on sway, `wayfire-ipc` on Wayfire, `wlr-toplevel` as the shared
+wlroots fallback rung behind every compositor-specific provider and the
+sole rung on river and unknown wlroots sessions (river focused-view
+`close`/`move`/`resize` are intentionally unavailable without
+`riverctl`), the `kdotool` **library** on Plasma 6 (active-window query
+only - no enumeration or dispatch), and `gnome-shell` on GNOME (**requires
+the "Window Calls" Shell extension** - `org.gnome.Shell.Extensions.Windows`;
+without it the rung drops out and GNOME reports `ProviderUnavailable`).
+No provider spawns a binary.
 
 ### `window_control`
 
 Focus, move, resize, minimise, or close a window via the resolved window
-backend (hyprctl dispatchers on Hyprland; the per-session rungs listed in
+backend (Hyprland IPC dispatchers; the per-session rungs listed in
 [Provider Backends](#provider-backends) elsewhere).
 
 **inputSchema**
@@ -1194,16 +1191,16 @@ backend (hyprctl dispatchers on Hyprland; the per-session rungs listed in
     },
     "window": {
       "type": "string",
-      "description": "Backend window id (Hyprland \"0x...\" address, sway con_id, Wayfire view id, wlr-toplevel-N, GNOME window id) or unique title/class substring; omit for the active/focused window. On river \"focused\" - or an omitted selector - addresses the focused view directly, and wlr-toplevel-N ids address enumerated windows when the compositor advertises foreign-toplevel"
+      "description": "Backend window id (Hyprland \"0x...\" address, sway con_id, Wayfire view id, wlr-toplevel-N, GNOME window id) or unique title/class substring; omit for the active/focused window"
     },
     "x": { "type": "integer", "description": "Target x (move only)" },
     "y": { "type": "integer", "description": "Target y (move only)" },
     "w": { "type": "integer", "minimum": 1, "description": "Target width (resize only)" },
     "h": { "type": "integer", "minimum": 1, "description": "Target height (resize only)" },
-    "dx": { "type": "integer", "description": "Relative x delta (move only; focused-view backends such as river)" },
-    "dy": { "type": "integer", "description": "Relative y delta (move only; focused-view backends such as river)" },
-    "dw": { "type": "integer", "description": "Relative width delta (resize only; focused-view backends such as river)" },
-    "dh": { "type": "integer", "description": "Relative height delta (resize only; focused-view backends such as river)" }
+    "dx": { "type": "integer", "description": "Relative x delta (kept for schema compatibility; no current backend accepts it)" },
+    "dy": { "type": "integer", "description": "Relative y delta (kept for schema compatibility; no current backend accepts it)" },
+    "dw": { "type": "integer", "description": "Relative width delta (kept for schema compatibility; no current backend accepts it)" },
+    "dh": { "type": "integer", "description": "Relative height delta (kept for schema compatibility; no current backend accepts it)" }
   },
   "required": ["action"],
   "additionalProperties": false
@@ -1217,25 +1214,17 @@ Per-action parameter rules (violations -> `InvalidParams`):
 | `focus` | - | `x`, `y`, `w`, `h` |
 | `move` | `x`, `y` *or* `dx`, `dy` | `w`, `h`, `dw`, `dh` |
 | `resize` | `w`, `h` *or* `dw`, `dh` | `x`, `y`, `dx`, `dy` |
-| `minimize`, `close` | - | all geometry | `dx`/`dy`/`dw`/`dh` are **relative deltas for river's focused-view geometry**
-(v1.4.0): they are rejected with `InvalidParams` on any
-list-capable backend, mixing absolute and relative pairs is rejected,
-and deltas on non-geometry actions are rejected. On river they dispatch
-`riverctl move <dir> <delta>` / `resize <axis> <delta>` against the
-focused view.
+| `minimize`, `close` | - | all geometry | `dx`/`dy`/`dw`/`dh` are retained for schema compatibility only: they are rejected with `InvalidParams` by every current backend, as is mixing absolute and relative pairs or using deltas on non-geometry actions. River's focused-view geometry rung was removed with `riverctl`.
 
 `minimize` maps to Hyprland `movetoworkspacesilent special:...`; `close` maps
 to `closewindow`. Other backends map honestly: sway `minimize` -> scratchpad,
-Wayfire `minimize` -> `wm-actions/set-minimized`. On river,
-`window:"focused"` (or an omitted selector) reaches `riverctl` directly -
-`close` -> `riverctl close`, `move`/`resize` -> the delta forms above;
-absolute `x,y`/`w,h` error honestly (river has no absolute form). With
-foreign-toplevel advertised, `wlr-toplevel-N` ids from `get_windows`
-address any window for `focus`/`close`/`minimize`/`maximize`/
-`fullscreen` (and the un- variants where the protocol defines them);
-the expected title/class are re-verified against a fresh enumeration
-before dispatch so a stale index fails closed. Without the protocol,
-non-focused selectors and verbs beyond `close`/geometry error honestly.
+Wayfire `minimize` -> `wm-actions/set-minimized`. On river only the shared
+`wlr-toplevel` rung remains: `wlr-toplevel-N` ids from `get_windows` address
+any window for `focus`/`close`/`minimize`/`maximize`/`fullscreen` (and the
+un- variants where the protocol defines them); the expected title/class are
+re-verified against a fresh enumeration before dispatch so a stale index
+fails closed. Focused-view `close`/`move`/`resize` without a foreign-toplevel
+id are intentionally unavailable.
 Ambiguous `window` substrings (>1 match) fail with
 `InvalidParams` listing the candidate addresses.
 
@@ -1661,13 +1650,13 @@ bypass:
 | Phase | Scope | Tools landed |
 | --- | --- | --- |
 | 0 - Scaffold | stdio transport, mock providers, `tools/list` + `tools/call` dispatch | none (initialize only) |
-| 1 - Hyprland I/O + security scaffolding | wlr capture+input, hyprctl windowing; input sanitization | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`; `window_control`, `get_windows`, `get_active_window` |
+| 1 - Hyprland I/O + security scaffolding | wlr capture+input, Hyprland IPC windowing; input sanitization | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`; `window_control`, `get_windows`, `get_active_window` |
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
 | 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; in-process protocol capture) | no new tools - widens where existing ones work |
-| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard-rs), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
-| 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
-| 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); per-window capture via `ext-foreign-toplevel-image-capture-source` | `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
+| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard-rs), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` library on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
+| 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (historical `riverctl` focused-view rung, since removed), and GNOME Window Calls (`gnome-shell`) window providers; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
+| 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river uses the shared foreign-toplevel rung only (`riverctl` geometry removed); per-window capture via `ext-foreign-toplevel-image-capture-source` | `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
 
 Tools advertised in `tools/list` always reflect the *currently available*
 providers: a Phase-2 tool on a system without an AT-SPI bus is still listed

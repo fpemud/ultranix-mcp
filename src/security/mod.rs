@@ -1,8 +1,8 @@
 //! Security layer - the request-pipeline defenses from SECURITY.md:
 //! runtime access-control policy (`--readonly`, per-tool allow/deny lists)
-//! and input sanitization. Also holds the internal pinned-binary
-//! infrastructure that provider code uses to spawn desktop helpers
-//! (`hyprctl`/`kdotool`/`riverctl`) safely.
+//! and input sanitization. The pinned-binary infrastructure remains for
+//! tests/history, but its whitelist is empty: no provider spawns an
+//! external helper.
 
 use crate::security::policy::Policy;
 

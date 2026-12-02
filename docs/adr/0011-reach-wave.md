@@ -5,6 +5,8 @@
 - **Deciders:**ultranix-mcp maintainers
 - **Related:**ADR 0004 (backend ladder), ADR 0007 (compositor breadth),
   ADR 0009 (plugin tools), ADR 0010 (policy controls)
+- **Later change:**the `riverctl` rung described below was removed; river
+  now uses the shared `wlr-toplevel` rung only.
 
 ## Context
 

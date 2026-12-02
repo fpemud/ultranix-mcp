@@ -22,8 +22,8 @@ respectful, inclusive, and constructive.
   compositor with its own `HYPRLAND_INSTANCE_SIGNATURE`.
 - **AT-SPI2 accessibility bus**- `org.a11y.Bus` on the session bus
   (required for `get_ui_tree`, `find_element`, and friends)
-- **Session tools**used by backends: `hyprctl` (plus `kdotool` on KDE,
-  `riverctl` on river)
+- **Session tools**: none. Every backend uses an in-process protocol,
+  IPC socket or library (`kdotool` on Plasma 6).
 - **Optional**:
   - a data-control compositor - clipboard tools, in-process
     `wl-clipboard-rs`
@@ -75,7 +75,7 @@ each as `Option<Arc<dyn Trait>>`.
    mock counterpart in the same PR.
 3. **Unit tests inject mocks.**Construct the tool/server with mock
    providers and assert on recorded calls - no Wayland connection, no
-   `hyprctl`, no D-Bus.
+   IPC socket, no D-Bus.
 4. **Live tests are opt-in.**Put compositor/bus-dependent assertions behind
    `ULTRANIX_MCP_LIVE_TESTS=1` or a nested-compositor fixture.
 5. **Degradation is tested.**At least one test per provider covers the
@@ -204,10 +204,8 @@ ultranix-mcp/
 
 **Always:**sanitize tool input, respect the runtime access-control policy
 (`--readonly`/`--allow-tools`/`--deny-tools`, default role; denied calls
-return `-32018`/`-32019` with a `denial_reason`), and keep
-provider-internal helper binaries (`hyprctl`, `kdotool`, `riverctl`)
-pinned to absolute paths at startup and
-spawned only by provider code.
+return `-32018`/`-32019` with a `denial_reason`), and keep the
+pinned-binary whitelist empty - no provider spawns an external helper.
 
 **Never:**execute arbitrary shell commands, trust client input, expose
 stack traces to clients, commit API keys or state files, or disable

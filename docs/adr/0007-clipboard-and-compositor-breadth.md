@@ -4,6 +4,8 @@
 - **Date:**v1.2.0 wave
 - **Deciders:**ultranix-mcp maintainers
 - **Related:**ADR 0004 (fallback chains), ADR 0006 (tool categories)
+- **Later change:**the KDE rung now uses the `kdotool` library for the
+  active-window query only; no CLI enumeration/dispatch is available.
 
 ## Context
 

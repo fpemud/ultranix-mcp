@@ -15,8 +15,8 @@
 //! so the compositor has processed the batch before we return. Blocking
 //! roundtrips always run inside `spawn_blocking`, off the async executor.
 //!
-//! `cursor_position` prefers `hyprctl` (live on Hyprland); the virtual
-//! pointer protocol offers no read channel of its own.
+//! `cursor_position` prefers the Hyprland IPC socket (live on Hyprland);
+//! the virtual pointer protocol offers no read channel of its own.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -57,10 +57,9 @@ const AXIS_VALUE_PER_STEP: f64 = 15.0;
 /// `Send + Sync` and safe to share behind `Arc<dyn InputProvider>`.
 pub struct WlrInput {
     inner: Arc<Mutex<Inner>>,
-    /// Pinned `hyprctl` absolute path, when it was on `PATH` at
-    /// construction - the `cursor_position` helper (S-1). Spawned under
-    /// the scrubbed environment + timeout of [`crate::security::spawn`].
-    hyprctl: Option<std::path::PathBuf>,
+    /// Hyprland IPC socket, when a live Hyprland session was detected at
+    /// construction - the `cursor_position` helper.
+    hyprland_socket: Option<std::path::PathBuf>,
 }
 
 /// Compile-time contract: `InputProvider` requires `Send + Sync`.
@@ -728,9 +727,7 @@ impl WlrInput {
                 depressed: HashSet::new(),
                 shift_evdev,
             })),
-            hyprctl: crate::security::whitelist::resolve_binaries()
-                .get("hyprctl")
-                .map(std::path::Path::to_path_buf),
+            hyprland_socket: crate::providers::hyprctl::discover_socket(),
         })
     }
 }
@@ -807,9 +804,9 @@ impl InputProvider for WlrInput {
     }
 
     async fn cursor_position(&self) -> Result<(i32, i32)> {
-        match &self.hyprctl {
-            Some(bin) => hyprctl_cursorpos(bin).await,
-            None => Err(anyhow!("hyprctl unavailable (not pinned at startup)")),
+        match &self.hyprland_socket {
+            Some(socket) => hyprctl_cursorpos(socket).await,
+            None => Err(anyhow!("Hyprland IPC socket unavailable")),
         }
     }
 }

@@ -13,10 +13,7 @@ depends=(
   'gcc-libs'          # statically-linked ONNX Runtime pulls libstdc++/libgcc_s
 )
 optdepends=(
-  'wl-clipboard: Wayland clipboard tools (wl-copy/wl-paste) used by the clipboard backend'
   'at-spi2-core: semantic UI tree (a11y backend)'
-  'kdotool: KDE KWin window-management helper'
-  'river: riverctl for the river window rung (focused-view window_control only - no list IPC) - v1.4.0+'
 )
 provides=('ultranix-mcp')
 conflicts=('ultranix-mcp' 'ultranix-mcp-git')

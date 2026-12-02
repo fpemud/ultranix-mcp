@@ -82,12 +82,8 @@
             rustfmt
             clippy
             rust-analyzer
-            # Session tools the providers shell out to (optional at
-            # runtime - the whitelist resolves whatever is present).
-            hyprland
-            wl-clipboard
-            sway
-            kdotool
+            # No session helper packages: all backends are in-process.
+            # A compositor session is only needed for live integration tests.
           ];
         };
 

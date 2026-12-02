@@ -28,11 +28,11 @@ exit criteria gate the next.
 
 **Verified target environment:**CachyOS (Arch), Hyprland on Wayland,
 live AT-SPI2 bus, Rust 1.98.1.
-Installed session tool: `hyprctl`. Optional:
-Wayland data-control support (clipboard tools via in-process `wl-clipboard-rs`),
-`kdotool` (KDE window rung), `riverctl` (river window rung) - all
-provider-internal pins; the GNOME Window
-Calls extension enables the GNOME window rung. Not required:
+No external session binaries are installed or required.
+Optional: Wayland data-control support (clipboard tools via in-process
+`wl-clipboard-rs`); a Plasma 6 session (active-window query via the
+`kdotool` library); the GNOME Window Calls extension enables the GNOME
+window rung. Not required:
 `gdbus`/`busctl` - never used; D-Bus work is in-process via `zbus`. Absent by design:
 `wtype`, `ydotool`, `tesseract` - ultranix-mcp does not depend on them.
 
@@ -342,8 +342,8 @@ surface grew from 32 to **39 tools in 6 categories**:
       Wayfire, river, KDE, GNOME, Other; wlroots family shares the
       `wlr-*` rungs, KDE/GNOME keep only their window IPC rungs; `SwayWindow`
       (`sway-ipc` over `$SWAYSOCK`) is the sway window provider; a
-      `KdotoolWindow` (`kdotool` subprocess) is the KDE window provider -
-      it drives KWin on Wayland
+      `KdotoolWindow` uses the `kdotool` library on Plasma 6 for the
+      active-window query only (no CLI dispatch/enumeration)
 - [x] **Per-backend cargo features**- `wayland`/`a11y`/`vision`
       (all default-on);
       `--no-default-features` builds a lean core that reports
@@ -407,16 +407,11 @@ the tool surface grew from 39 to **40 tools in 6 categories**
       JSON): `list-views`, `get-focused-view`, `focus-view`,
       `close-view`, `configure-view`, `wm-actions/set-minimized`.
       Toplevel views only; `floating` honestly `None`.
-- [x] **river window backend (partial)**- `RiverWindow` (`riverctl`)
-      over the pinned `riverctl` subprocess: river genuinely has no
-      window-list IPC, so `get_windows`/`get_active_window` return
-      `ProviderUnavailable`, but `window_control` reaches the focused
-      view via `window:"focused"` or an omitted selector
-      (`focused_view_selector()` bypasses list/active resolution) -
-      `close`, and `move`/`resize` through the new relative `dx,dy`/
-      `dw,dh` params; `focus`/`minimize`/absolute geometry error
-      honestly (no riverctl form). `riverctl` is pin-only (no
-      `validate_command` arm - unreachable by `system_command`).
+- [x] **river window backend (partial, since removed)**- the historical
+      `RiverWindow` rung drove `riverctl` for focused-view
+      `close`/`move`/`resize` while foreign-toplevel supplied enumeration.
+      The `riverctl` subprocess and its verbs have since been removed;
+      river now uses only the shared `wlr-toplevel` rung.
 - ~~**Live streaming capture**~~ - shipped at v1.4.0 as `screen_stream`
   (vision) and **removed**; the tool no longer ships.
 - [x] **Dynamic tool registration**- manifest `tool` sections
@@ -450,11 +445,9 @@ share ([ADR 0012](docs/adr/0012-shared-wlroots-toplevel-rung.md)):
 - [x] **Shared fallback rung**- `WlrToplevel` behind the
       compositor-specific window rungs on Hyprland/sway/Wayfire/river,
       and the sole rung on unknown wlroots sessions (niri, labwc, ...).
-- [x] **river composite**- `RiverWindow` pairs `riverctl` (focused-view
-      `close`, relative `move`/`resize` deltas) with foreign-toplevel
-      (enumeration, `get_active_window`, per-window verbs on
-      `wlr-toplevel-N` ids); without the protocol it degrades to the
-      v1.4.0 focused-view posture.
+- [x] **river composite (since removed)**- historically paired `riverctl`
+      focused-view geometry with foreign-toplevel enumeration; the helper
+      and its verbs are gone, leaving the `wlr-toplevel` rung only.
 - ~~**`screen_stream` long-poll**~~ - shipped in the wlroots-breadth wave
   and **removed** with the tool (see [CHANGELOG.md](CHANGELOG.md)).
 - [x] **Stable toplevel identifiers**- `ext_foreign_toplevel_list_v1`
@@ -486,7 +479,8 @@ cleared most of the former list; honest residuals are noted inline.)
   only) and completed after via the wlroots foreign-toplevel composite -
   `get_windows`/`get_active_window` enumerate real windows and
   `window_control` addresses `wlr-toplevel-N` ids when the compositor
-  advertises the protocol.
+  advertises the protocol. The `riverctl` half has since been removed;
+  river relies on foreign-toplevel only.
 - **GPU EP acceleration**- CUDA/OpenVINO/ROCm features are wired
   (`ort/load-dynamic` + `ORT_DYLIB_PATH`); remaining work is validated
   EP-packaged ONNX Runtime builds in CI/packaging. The `oci.yml`

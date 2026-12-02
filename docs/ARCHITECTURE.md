@@ -18,9 +18,8 @@
 > the tool-call outcome vocabulary (ADR 0010). The v1.4.0 reach wave (ADR 0011)
 > closed the remaining compositor window rungs - `wayfire-ipc`
 > (`$WAYFIRE_SOCKET`, `ipc`/`ipc-rules` plugins), `riverctl` (river,
-> focused-view-only rung: no window-list IPC exists, so
-> `get_windows`/`get_active_window` return `isError` results while
-> `window_control` drives the focused view), and
+> focused-view-only rung; since removed - river now uses `wlr-toplevel`
+> only), and
 > `gnome-shell`
 > (the Window Calls Shell extension on session D-Bus) - shipped
 > the 32-tool catalog, added dynamic plugin tool registration (manifest
@@ -170,12 +169,11 @@ graph LR
   the `--readonly` / `--allow-tools=` / `--deny-tools=` CLI flags applies to
   every stdio caller; denied calls return `-32018`/`-32019` with a
   `denial_reason`. There is no policy file and no per-key scoping.
-- **Pinned-binary spawn**- provider-internal helpers (`kdotool`, `riverctl`,
-  `hyprctl`) are resolved to absolute
-  paths once at startup and pinned; only provider code spawns them, with a
-  scrubbed environment and bounded execution. There is no caller-visible
-  command-execution surface. `busctl`/`gdbus` are never used - D-Bus work
-  is in-process via `zbus`.
+- **No subprocess surface**- the pinned-binary whitelist is empty. All
+  capabilities are in-process: Wayland protocols, Hyprland/sway/Wayfire IPC
+  sockets, `kdotool` library, D-Bus via `zbus`/`atspi`. There is no binary
+  to hijack on `PATH`, no caller-visible command-execution surface, and
+  `busctl`/`gdbus` are never used.
 
 ### 3. Tool Execution Layer
 
@@ -215,7 +213,7 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 | `CaptureProvider` | Frame capture, region capture, output geometry | `WlrCapture` -> `None` |
 | `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `None` |
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
-| `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
+| `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland IPC socket), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on river and unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool` library, KDE - active-window query only) |
 | `VisionProvider` | OCR (`recognize_text`), zero-shot icon finding (`locate_icon`) | `OnnxVision` (ort: CPU EP; OpenVINO/CUDA/ROCm behind `vision-openvino`/`vision-cuda`/`vision-rocm` cargo features) |
 | `OverlayProvider` | Translucent highlight overlay (`screen_highlight`) | `Overlay` (`zwlr_layer_shell_v1`, Wayland-only) -> `None` on headless |
 | `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-clipboard-rs`, Wayland) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`
@@ -280,16 +278,16 @@ than restating it:
 | -------- | ----- |
 | Capture | Wayland (wlroots family and unknown compositors): `wlr-screencopy-unstable-v1` (in-process) -> `None`. KDE/GNOME Wayland: `None` |
 | Input | Wayland (wlroots family and unknown compositors): `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` (no root on Hyprland) -> `None`. KDE/GNOME Wayland: `None` |
-| Window | Hyprland: `hyprctl` IPC socket -> `wlr-toplevel` (`WlrToplevelWindow`, shared wlroots rung) -> `None`. Sway: `sway-ipc` on `$SWAYSOCK` (`SwayWindow`) -> `wlr-toplevel` -> `None`. Wayfire: `wayfire-ipc` on `$WAYFIRE_SOCKET` (`WayfireWindow`, `ipc`/`ipc-rules` plugins) -> `wlr-toplevel` -> `None`. river: `riverctl` (`RiverWindow` composite - enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` delegate to foreign-toplevel internally; `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry) -> `wlr-toplevel` -> `None`. Other Wayland (niri, labwc, ...): `wlr-toplevel` -> `None`. KDE-Wayland: `kdotool` (`KdotoolWindow`, gated on the KDE session marker + pinned binary) -> `None`. GNOME-Wayland: `gnome-shell` (`GnomeShellWindow`, Window Calls extension on session D-Bus - drops out without it) -> `None` |
+| Window | Hyprland: IPC socket -> `wlr-toplevel` (`WlrToplevelWindow`, shared wlroots rung) -> `None`. Sway: `sway-ipc` on `$SWAYSOCK` (`SwayWindow`) -> `wlr-toplevel` -> `None`. Wayfire: `wayfire-ipc` on `$WAYFIRE_SOCKET` (`WayfireWindow`, `ipc`/`ipc-rules` plugins) -> `wlr-toplevel` -> `None`. river and other Wayland (niri, labwc, ...): `wlr-toplevel` -> `None` (river focused-view `close`/`move`/`resize` intentionally unavailable without `riverctl`). KDE-Wayland: `kdotool` library (`KdotoolWindow`, Plasma 6, active-window query only) -> `None`. GNOME-Wayland: `gnome-shell` (`GnomeShellWindow`, Window Calls extension on session D-Bus - drops out without it) -> `None` |
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
 | UI Automation | AT-SPI2 via `atspi` crate -> `None` |
 | Vision | `ort` ONNX: CPU EP -> OpenVINO/CUDA/ROCm EPs behind `vision-openvino`/`vision-cuda`/`vision-rocm` features (`ort/load-dynamic` + `ORT_DYLIB_PATH`) -> `None` |
 | Clipboard | Wayland: `wl-clipboard-rs` in-process data-control (`WlClipboard`, needs `WAYLAND_DISPLAY` + data-control) -> `None` |
 
-**hyprctl IPC:**`WindowProvider` speaks JSON over the Unix socket at
+**Hyprland IPC:**`WindowProvider` speaks JSON over the Unix socket at
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` (the same wire
-protocol as `hyprctl -j`), avoiding process spawn on the hot path; the pinned
-`hyprctl` binary remains the fallback for provider-internal window ops.
+protocol as `hyprctl -j`), and so do the cursor/monitor read helpers in
+`providers/common.rs`. No `hyprctl` binary is spawned or pinned.
 
 **sway IPC (shipped at v1.2.0):**`SwayWindow` speaks sway's i3-flavoured
 binary wire protocol over `$SWAYSOCK` - `GET_TREE` for
@@ -310,25 +308,16 @@ the `sway_window.rs` shape. Only `toplevel` views are listed; `floating`
 reports `None` (Wayfire has no floating class - `tiled-edges` is a snap
 bitmask). Backend name `"wayfire-ipc"`.
 
-**riverctl + foreign-toplevel (river composite):**`RiverWindow` pairs
-the pinned `riverctl` subprocess with `zwlr_foreign_toplevel_manager_v1`
-- river exposes **no window-list IPC**, but as a wlroots compositor it
-advertises the toplevel protocol. Enumeration (`list_windows`,
+**river (foreign-toplevel only):**river exposes no window-list IPC of its
+own, but as a wlroots compositor it can advertise
+`zwlr_foreign_toplevel_manager_v1`. Enumeration (`list_windows`,
 `active_window`) and per-window verbs (`focus`, `close` on
 `wlr-toplevel-N` ids, `minimize`/`maximize`/`fullscreen` and the un-
-variants) delegate to the shared `WlrToplevelWindow` machinery when the
-protocol probes; `riverctl` keeps the geometry rung - `close` on the
-focused view, relative `move <dir> <delta>` and `resize <axis> <delta>`
-(deltas clamped ±8192, floating-view ops - no-op on tiled focus).
-Absolute `x,y`/`w,h` still have no riverctl form and error honestly, as
-does every verb when the protocol is absent. At the tool surface,
-`window_control` reaches the focused view through `window:"focused"` or
-an omitted selector (`RiverWindow::focused_view_selector()`), indexed
-windows through their `wlr-toplevel-N` id - with the expected
-title/app-id re-checked against a fresh enumeration before dispatch so
-index drift cannot retarget - and `move`/`resize` accept relative
-`dx,dy`/`dw,dh` params. `riverctl` is a provider-internal pin - only provider code spawns it. Backend name
-`"riverctl"`.
+variants) use the shared `WlrToplevelWindow` machinery. The historical
+`riverctl` composite - focused-view `close` and relative `move`/`resize`
+geometry - has been **removed**: focused-view geometry without a
+`wlr-toplevel-N` id is intentionally unavailable, and every verb errors
+honestly when foreign-toplevel is absent.
 
 **GNOME Window Calls (shipped at v1.4.0):**`GnomeShellWindow` talks to
 the community "Window Calls" GNOME Shell extension over session D-Bus
@@ -442,7 +431,7 @@ On KDE/GNOME Wayland there is no capture/input backend: those tools answer
 | **Wayland protocols**| `wayland-client` + `wayland-protocols-wlr` | wlr-screencopy-unstable-v1, zwlr_virtual_pointer_v1, virtual-keyboard-unstable-v1 |
 | **D-Bus**| `zbus` | AT-SPI2 accessibility bus; GNOME Shell Window Calls extension |
 | **Accessibility**| `atspi` | AT-SPI2 client |
-| **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
+| **Compositor IPC**| Unix socket JSON (Hyprland IPC wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
 | **Clipboard**| `wl-clipboard-rs` | in-process `ext-data-control-v1`/`wlr-data-control`; no manager gate |
 | **ML inference**| `ort` (ONNX Runtime) | EPs: CPU -> OpenVINO -> CUDA -> ROCm; OCR + OWL-ViT |
 | **Serialization**| `serde` / `serde_json` | schemas, manifests |
@@ -555,7 +544,7 @@ Rust 1.98.1):
 | `find_text_on_screen` (cached) | <1ms | OCR cache (10s TTL, blake3-keyed) | memoized `Detection`s; hit requires identical frame bytes |
 | `find_text_on_screen` (uncached) | **<2s**| ort CPU EP | OpenVINO/CUDA reduce further |
 | `find_icon` (OWL-ViT) | <2s | ort, EP-dependent | zero-shot, no retraining |
-| `get_windows` | <30ms | hyprctl IPC socket | JSON parse of `clients` |
+| `get_windows` | <30ms | Hyprland IPC socket | JSON parse of `clients` |
 
 ## Extension Points
 
@@ -587,8 +576,8 @@ impl WindowProvider for MyWindowBackend {
 }
 
 // detect.rs - insert into the window ladder's candidate list.
-// `KdotoolWindow` at src/providers/kdotool_window.rs (wired on the
-// `WindowBackend::Kdotool` rung for KDE sessions) and `SwayWindow` at
+// `KdotoolWindow` at src/providers/kdotool_window.rs (library-backed rung
+// for Plasma 6 sessions) and `SwayWindow` at
 // src/providers/sway_window.rs are the shipped examples of this
 // pattern.
 ```
@@ -598,7 +587,7 @@ impl WindowProvider for MyWindowBackend {
 | Phase | Scope | Exit criteria |
 | ----- | ----- | ------------- |
 | **0 - Scaffold + mocks**| Cargo workspace, rmcp stdio server skeleton, provider traits + mock providers (7 traits since the v1.2.0 `ClipboardProvider`), `tools/list`/`tools/call` golden | Server lists all tools with mocks (32 at v1.4.0); CI green |
-| **1 - Hyprland I/O + security scaffolding**| wlr-screencopy capture, virtual-pointer/keyboard input, hyprctl WindowProvider; input sanitization | Screenshot <50ms, click <10ms on real Hyprland |
+| **1 - Hyprland I/O + security scaffolding**| wlr-screencopy capture, virtual-pointer/keyboard input, Hyprland IPC WindowProvider; input sanitization | Screenshot <50ms, click <10ms on real Hyprland |
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
 | **3 - Vision**| ort OCR + OWL-ViT, model cache, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s |
 | **4 - Runtime access control**| `--readonly`/`--allow-tools`/`--deny-tools` default-role policy (ADR 0010) | Denied calls return `-32018`/`-32019` |

@@ -1,21 +1,20 @@
-//! Pinned-binary resolution - the internal desktop-helper command set
-//! resolved to absolute paths at startup and pinned so a later `PATH`
-//! hijack cannot substitute a trojan. Provider code (`hyprctl`,
-//! `riverctl`, `kdotool`) resolves-and-spawns these internally; there is
-//! no external command-execution surface. Capture and clipboard are
-//! in-process (`wlr-screencopy` / `wl-clipboard-rs`) and need no helper
-//! binary.
+//! Pinned-binary resolution - retained as the explicit statement that the
+//! server spawns **no** external helpers. Every desktop capability now uses
+//! an in-process protocol/D-Bus/IPC client (Wayland protocols,
+//! `wl-clipboard-rs`, Hyprland IPC socket, `kdotool` library). The set is
+//! empty by design: there is no binary to pin and no `PATH` surface to
+//! hijack.
 //!
 //! `busctl`/`gdbus` are deliberately absent - generic D-Bus clients are
 //! arbitrary-exec primitives; D-Bus work happens in-process via
-//! `zbus`/`atspi`.
+//! `zbus`/`dbus` inside the relevant crates.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Binaries that provider code may spawn internally, pinned to absolute
 /// paths at startup.
-pub const WHITELIST: &[&str] = &["hyprctl", "kdotool", "riverctl"];
+pub const WHITELIST: &[&str] = &[];
 
 /// The command set resolved to absolute paths, pinned at startup.
 ///
@@ -86,26 +85,13 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn resolve_in_pins_first_executable() {
-        let d1 = tempfile::tempdir().unwrap();
-        let d2 = tempfile::tempdir().unwrap();
-        // hyprctl only in d2; non-executable decoy in d1 must be skipped.
-        let decoy = d1.path().join("hyprctl");
-        fs::write(&decoy, b"not executable").unwrap();
-        fs::set_permissions(&decoy, fs::Permissions::from_mode(0o644)).unwrap();
-        let real = d2.path().join("hyprctl");
-        fs::write(&real, b"#!/bin/sh\n").unwrap();
-        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let pins = PinnedBins::resolve_in(&[d1.path().to_path_buf(), d2.path().to_path_buf()]);
-        assert_eq!(
-            pins.get("hyprctl").unwrap(),
-            real.canonicalize().unwrap().as_path()
-        );
+    fn whitelist_is_empty_by_design() {
+        assert!(WHITELIST.is_empty());
+        let pins = PinnedBins::resolve();
+        assert!(pins.get("hyprctl").is_none());
         assert!(!pins.is_available("kdotool"));
+        assert!(!pins.is_available("riverctl"));
     }
 }

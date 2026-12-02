@@ -57,14 +57,14 @@ family.
 ## 2. Landscape
 
 Axes: **Wayland-native**(works without XWayland, no root), **Hyprland IPC
-depth**(window/workspace ops via `hyprctl` socket), **security layers**
+depth**(window/workspace ops via the Hyprland IPC socket), **security layers**
 (auth, rate limit, sanitization, audit, encryption), **enterprise
 observability**(SIEM-able logs), **AT-SPI semantic UI**
 (deterministic element targeting vs pure-vision clicking).
 
 | Server / approach | Wayland-native | Hyprland IPC | Security layers | Observability | AT-SPI semantic UI | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | --- |
-| **ultranix-mcp**(this) | in-process wlr protocols | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/runtime access-control policy | | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 32 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
+| **ultranix-mcp**(this) | in-process wlr protocols | Hyprland IPC + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool` library (active-window only); river uses shared `wlr-toplevel` | sanitize/runtime access-control policy | | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 32 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
 | **ultramac-mcp**(macOS sibling) | n/a | n/a | `umcp_*`, rate limit, sanitize, AES-256-GCM, audit | Prometheus, Winston logs | macOS AX tree + OCR/icon-find | Proves the governance model; TypeScript/Bun |
 | **UltraWin-MCP**(Windows sibling) | n/a | n/a | `uwcp_*` keys, audit, encrypted history | metrics | UIA3 cached tree | Proves the Rust trait-provider architecture ultranix-mcp adopts |
 | **hypruse**(IlyasKhallouki/hypruse) | `zwlr_virtual_pointer` + `wtype` + `grim` | `hyprctl` IPC window ops | none - no auth, audit, rate limit, encryption | | AT-SPI via `busctl`, incl. `click_ui` element actions | **Direct incumbent on the Hyprland wedge**- PyPI-listed; already ships AT-SPI actions and cursor-position workarounds; Hyprland-only, no governance |
@@ -136,11 +136,9 @@ ladder architecture.
 - **Compositor coverage reality.**"Linux" is N compositors; the session
   detector resolves Hyprland/sway/Wayfire/river/KDE/GNOME with the wlroots
   `wlr-*` rungs shared across the family, and every compositor now has its
-  window rung: `hyprctl`, `sway-ipc`, `wayfire-ipc` (`$WAYFIRE_SOCKET`),
-  `riverctl` (river - focused-view-only rung: no list IPC, so
-  `get_windows`/`get_active_window` return `isError` results while
-  `window_control` drives the focused view), `gnome-shell` (Window Calls
-  extension required), `kdotool` on KDE -
+  window rung: Hyprland IPC, `sway-ipc`, `wayfire-ipc` (`$WAYFIRE_SOCKET`),
+  shared `wlr-toplevel` on river, `gnome-shell` (Window Calls extension
+  required), `kdotool` library on Plasma 6 (active-window query only) -
   capture/input are unavailable on KDE/GNOME Wayland. Still do
   not overclaim in launch messaging - non-Hyprland
   paths are implemented + hermetically tested; only Hyprland/wlr has live

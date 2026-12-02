@@ -5,6 +5,8 @@
 - **Deciders:**ultranix-mcp maintainers
 - **Related:**ADR 0004 (backend ladder), ADR 0007 (compositor breadth),
   ADR 0011 (reach wave)
+- **Later change:**`riverctl` was removed; river keeps only the shared
+  `wlr-toplevel` rung described here.
 
 ## Context
 

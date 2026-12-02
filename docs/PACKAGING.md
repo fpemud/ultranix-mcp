@@ -117,8 +117,6 @@ makedepends=('cargo' 'pkgconf' 'wayland' 'wayland-protocols')
 optdepends=(
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
-  'kdotool: window-management rung on KDE (Wayland) - v1.2.0+'
-  'river: riverctl for the river window rung (focused-view window_control only - no list IPC) - v1.4.0+'
 )
 install=ultranix-mcp.install
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/v${pkgver}.tar.gz")
@@ -190,8 +188,9 @@ setup steps inside `.install`; prompt the user.
   (`doCheck = false`, matching most Rust nixpkgs builds - the suite needs
   a live session).
 - `devShells.default` - Rust toolchain (`cargo`/`rustc`/`rustfmt`/
-  `clippy`/`rust-analyzer`) plus the session helpers the providers shell
-  out to (`hyprland`, `sway`, `kdotool`).
+  `clippy`/`rust-analyzer`) plus compositor sessions for integration
+  testing (Hyprland, sway, river, KDE, GNOME); the binary itself needs
+  no helper package.
 - `apps.default` - `nix run` straight at the built binary.
 
 > **Unverified:**nix is not in the maintainer toolchain - the flake was
@@ -252,10 +251,9 @@ file; no capture directory exists and nothing accumulates.
 
 There is **no caller-visible command execution**: `system_command` was
 removed, so no tool accepts a command string or an arbitrary binary path.
-The only binaries spawned by the server are provider-internal helpers,
-pinned to absolute paths at startup (`kdotool`, `riverctl`, `hyprctl`)
-and invoked only by provider code with a scrubbed environment and bounded
-execution. Capture and clipboard are fully in-process.
+The server spawns no external binaries. The pinned-binary whitelist is
+empty; all capabilities are in-process (Wayland protocols, Hyprland/sway/
+Wayfire IPC sockets, `kdotool` library, `zbus`/`atspi`).
 
 The runtime access-control policy is a single default `Role` resolved from
 the CLI flags `--readonly` / `--allow-tools=<csv>` / `--deny-tools=<csv>`.
@@ -354,7 +352,7 @@ Run in order on a live Hyprland session:
 
 - [ ] `ultranix-mcp --version` prints the release and build feature set.
 - [ ] `echo $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP` - non-empty; on Hyprland,
-      `hyprctl version` responds and `HYPRLAND_INSTANCE_SIGNATURE` is set.
+      `HYPRLAND_INSTANCE_SIGNATURE` is set and the IPC socket exists.
 - [ ] `ultranix-mcp` starts on stdio; an MCP `initialize` handshake succeeds
       and `tools/list` returns all 32 tools (unfiltered run).
 - [ ] Startup probe logs (`RUST_LOG=info`) show provider resolution -

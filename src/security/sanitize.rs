@@ -26,8 +26,8 @@ pub enum SanitizeError {
     #[error("argument contains forbidden shell metacharacter {0:?}")]
     Metacharacter(char),
     /// C0 control byte, DEL, or a C1 control character - includes NUL,
-    /// CR, LF, TAB. Newline injection is a `hyprctl dispatch` smuggling
-    /// vector (THREAT_MODEL.md "Tampering").
+    /// CR, LF, TAB. Newline injection is an IPC/dispatch smuggling vector
+    /// (THREAT_MODEL.md "Tampering").
     #[error("argument contains forbidden control character U+{0:04X}")]
     ControlChar(u32),
     /// Over the 64 KiB ceiling.
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn rejects_control_bytes() {
         for arg in [
-            "line1\nline2", // newline injection into `hyprctl dispatch`
+            "line1\nline2", // newline injection into an IPC dispatch payload
             "a\rb",
             "a\tb",
             "a\u{7f}b",
