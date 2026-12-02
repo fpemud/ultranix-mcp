@@ -68,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
     let providers = if cli.mock {
         Providers::all_mocks()
     } else {
-        detect_providers(&session)
+        detect_providers(session.as_ref())
     };
 
     let policy = Policy::from_cli(cli.readonly, &cli.allow_tools, &cli.deny_tools);

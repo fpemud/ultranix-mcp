@@ -6,8 +6,7 @@
 //!    (`XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`,
 //!    `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `WAYFIRE_SOCKET`,
 //!    `KDE_SESSION_VERSION`, `WAYLAND_DISPLAY`, `DISPLAY`), reduced to a
-//!    [`SessionKind`] compositor family plus a [`SessionType`]
-//!    transport.
+//!    [`SessionKind`] compositor family.
 //! 2. [`plan_backends`] - pure function mapping a `SessionInfo` onto the
 //!    ordered candidate list for each provider slot. This is the part the
 //!    unit tests exercise across the env matrix.
@@ -40,18 +39,8 @@ use crate::traits::{
     VisionProvider, WindowProvider,
 };
 
-/// Session class derived from `XDG_SESSION_TYPE`, with display-variable
-/// inference when that variable is unset or non-committal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionType {
-    Wayland,
-    /// tty / ssh / container / X11 - no Wayland display to automate.
-    Headless,
-}
-
-/// Compositor/desktop family the session signature resolves to -
-/// orthogonal to [`SessionType`] (a Plasma X11 session is still
-/// [`SessionKind::Kde`]). Detection precedence is signature-first:
+/// Compositor/desktop family the session signature resolves to - (a Plasma
+/// X11 session is still [`SessionKind::Kde`]). Detection precedence is signature-first:
 /// `HYPRLAND_INSTANCE_SIGNATURE` -> `SWAYSOCK`/`sway` ->
 /// `WAYFIRE_SOCKET`/`Wayfire` -> `river` -> `KDE_SESSION_VERSION`/`KDE` ->
 /// `GNOME`. Everything else is [`SessionKind::Other`].
@@ -92,9 +81,10 @@ impl SessionKind {
 }
 
 /// Snapshot of the session environment the fallback ladder keys off.
+/// Only constructed for usable Wayland sessions; `None` means the MCP
+/// server has nothing to automate (tty, ssh, container, X11, ...).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
-    pub session_type: SessionType,
     /// Resolved compositor family (see [`SessionKind`]).
     pub kind: SessionKind,
     /// Raw `XDG_CURRENT_DESKTOP` value (e.g. `"Hyprland"`, `"GNOME"`,
@@ -111,31 +101,24 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
-    /// Snapshot the real process environment.
-    pub fn detect() -> Self {
+    /// Snapshot the real process environment. Returns `None` when there
+    /// is no usable Wayland display to automate.
+    pub fn detect() -> Option<Self> {
         Self::from_env(|key| std::env::var(key).ok())
     }
 
     /// Build from an arbitrary env lookup - the unit-testable core.
-    /// Empty-string values are treated as unset throughout: a var that is
-    /// exported but empty carries no usable signal.
-    pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
+    /// Returns `None` when there is no usable Wayland display. Empty
+    /// string values are treated as unset throughout.
+    pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let non_empty = |key: &str| get(key).filter(|v| !v.is_empty());
 
-        let raw_type = non_empty("XDG_SESSION_TYPE");
         let wayland_display = non_empty("WAYLAND_DISPLAY");
-        let display = non_empty("DISPLAY");
-
-        let session_type = match raw_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
-            Some("wayland") => SessionType::Wayland,
-            // "tty", "unspecified", unset: infer from the Wayland display
-            // var before declaring the session headless - e.g. a Wayland
-            // session entered via `dbus-run-session` may lack
-            // XDG_SESSION_TYPE. X11-only sessions carry no Wayland
-            // display and resolve to Headless (nothing to automate).
-            _ if wayland_display.is_some() => SessionType::Wayland,
-            _ => SessionType::Headless,
-        };
+        // No Wayland display => nothing to automate, regardless of
+        // `XDG_SESSION_TYPE`.
+        if wayland_display.is_none() {
+            return None;
+        }
 
         let desktop = non_empty("XDG_CURRENT_DESKTOP");
         let dhas = |needle: &str| {
@@ -161,14 +144,13 @@ impl SessionInfo {
             SessionKind::Other
         };
 
-        Self {
-            session_type,
+        Some(Self {
             kind,
             desktop,
             is_hyprland,
             wayland_display,
             display,
-        }
+        })
     }
 
     /// Case-insensitive substring check against `XDG_CURRENT_DESKTOP`
@@ -178,11 +160,6 @@ impl SessionInfo {
             d.to_ascii_lowercase()
                 .contains(&needle.to_ascii_lowercase())
         })
-    }
-
-    /// Wayland transport (`XDG_SESSION_TYPE=wayland` or inferred).
-    pub fn is_wayland(&self) -> bool {
-        self.session_type == SessionType::Wayland
     }
 
     /// wlroots-family session - Hyprland, sway, Wayfire, river. These
@@ -278,7 +255,25 @@ pub struct DetectionPlan {
     pub clipboard: Vec<ClipboardBackend>,
 }
 
+impl DetectionPlan {
+    /// Every ladder empty - used when there is no usable Wayland session.
+    pub fn empty() -> Self {
+        Self {
+            capture: vec![],
+            input: vec![],
+            window: vec![],
+            ui_automation: vec![],
+            vision: vec![],
+            overlay: vec![],
+            clipboard: vec![],
+        }
+    }
+}
+
 /// Map a session snapshot onto the per-slot fallback ladders.
+///
+/// `None` means there is no usable Wayland session - every ladder is
+/// honest-empty and the MCP server has nothing to automate.
 ///
 /// Ladder policy (per spec):
 /// - capture: `Wlr -> None` on wlroots and unknown Wayland sessions;
@@ -299,28 +294,30 @@ pub struct DetectionPlan {
 /// - overlay: `WlrLayerShell -> None` on wlroots and unknown Wayland
 ///   (the layer-shell protocol has no KDE/GNOME implementation - those
 ///   sessions get an honest empty ladder).
-/// - ui_automation: `Atspi -> None` on any non-headless session - the
+/// - ui_automation: `Atspi -> None` on any Wayland session - the
 ///   accessibility bus is compositor-agnostic.
-/// - vision: `Onnx -> None` on any non-headless session - frames come
+/// - vision: `Onnx -> None` on any Wayland session - frames come
 ///   from the capture slot, which is empty headless anyway.
 /// - clipboard: `WlClipboard -> None` on Wayland.
-/// - headless: every ladder is empty - there is no display to automate.
-pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
-    // KDE/GNOME Wayland sessions expose no wlr-compatible capture,
-    // virtual-input or layer-shell protocol - see the ladder policy above.
-    let compositor_native =
-        session.is_wayland() && matches!(session.kind, SessionKind::Kde | SessionKind::Gnome);
-
-    let capture = match session.session_type {
-        SessionType::Wayland if compositor_native => vec![],
-        SessionType::Wayland => vec![CaptureBackend::Wlr],
-        SessionType::Headless => vec![],
+pub fn plan_backends(session: Option<&SessionInfo>) -> DetectionPlan {
+    let Some(session) = session else {
+        return DetectionPlan::empty();
     };
 
-    let input = match session.session_type {
-        SessionType::Wayland if compositor_native => vec![],
-        SessionType::Wayland => vec![InputBackend::Wlr],
-        SessionType::Headless => vec![],
+    // KDE/GNOME Wayland sessions expose no wlr-compatible capture,
+    // virtual-input or layer-shell protocol - see the ladder policy above.
+    let compositor_native = matches!(session.kind, SessionKind::Kde | SessionKind::Gnome);
+
+    let capture = if compositor_native {
+        vec![]
+    } else {
+        vec![CaptureBackend::Wlr]
+    };
+
+    let input = if compositor_native {
+        vec![]
+    } else {
+        vec![InputBackend::Wlr]
     };
 
     let window = match session.kind {
@@ -336,35 +333,24 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
             vec![WindowBackend::WayfireIpc, WindowBackend::WlrToplevel]
         }
         SessionKind::River => vec![WindowBackend::WlrToplevel],
-        SessionKind::Kde if session.is_wayland() => vec![WindowBackend::Kdotool],
+        SessionKind::Kde => vec![WindowBackend::Kdotool],
         // GNOME: the "Window Calls" Shell extension is the only real
         // window IPC.
-        SessionKind::Gnome if session.is_wayland() => vec![WindowBackend::GnomeShell],
+        SessionKind::Gnome => vec![WindowBackend::GnomeShell],
         // Unknown/other Wayland desktops (niri, labwc, ...) - most are
         // wlroots-based, so foreign-toplevel is probed as the only rung.
-        SessionKind::Other if session.is_wayland() => vec![WindowBackend::WlrToplevel],
-        SessionKind::Kde | SessionKind::Gnome | SessionKind::Other => vec![],
+        SessionKind::Other => vec![WindowBackend::WlrToplevel],
     };
 
-    let overlay = match session.session_type {
-        SessionType::Wayland if !compositor_native => vec![OverlayBackend::WlrLayerShell],
-        SessionType::Wayland | SessionType::Headless => vec![],
+    let overlay = if compositor_native {
+        vec![]
+    } else {
+        vec![OverlayBackend::WlrLayerShell]
     };
 
-    let ui_automation = match session.session_type {
-        SessionType::Wayland => vec![UiAutomationBackend::Atspi],
-        SessionType::Headless => vec![],
-    };
-
-    let vision = match session.session_type {
-        SessionType::Wayland => vec![VisionBackend::Onnx],
-        SessionType::Headless => vec![],
-    };
-
-    let clipboard = match session.session_type {
-        SessionType::Wayland => vec![ClipboardBackend::WlClipboard],
-        SessionType::Headless => vec![],
-    };
+    let ui_automation = vec![UiAutomationBackend::Atspi];
+    let vision = vec![VisionBackend::Onnx];
+    let clipboard = vec![ClipboardBackend::WlClipboard];
 
     DetectionPlan {
         capture,
@@ -382,19 +368,23 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
 /// For every slot, candidates are tried in order; the first backend whose
 /// constructor reports itself usable is registered and logged via
 /// `tracing::info!`. Slots with no working candidate stay `None`.
-pub fn detect_providers(session: &SessionInfo) -> Providers {
+pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
+    let Some(session) = session else {
+        tracing::info!("session probed: no usable Wayland session");
+        return Providers::default();
+    };
+
     tracing::info!(
-        session_type = ?session.session_type,
         session_kind = ?session.kind,
         desktop = session.desktop.as_deref().unwrap_or("<unset>"),
         is_hyprland = session.is_hyprland,
-        is_wlroots = session.is_wlroots(),
+        is_wlroots = session.kind.is_wlroots(),
         wayland_display = session.wayland_display.as_deref().unwrap_or("<unset>"),
         display = session.display.as_deref().unwrap_or("<unset>"),
         "session probed"
     );
 
-    let plan = plan_backends(session);
+    let plan = plan_backends(Some(session));
 
     let mut backend_names = Vec::new();
     let capture = detect_capture(&plan.capture);
@@ -625,15 +615,14 @@ mod tests {
             ("HYPRLAND_INSTANCE_SIGNATURE", "deadbeef_1700000000"),
             ("WAYLAND_DISPLAY", "wayland-1"),
             ("DISPLAY", ":1"),
-        ]));
-        assert_eq!(s.session_type, SessionType::Wayland);
+        ])).expect("hyprland should be a usable Wayland session");
         assert!(s.is_hyprland);
         assert_eq!(s.desktop.as_deref(), Some("Hyprland"));
         assert_eq!(s.wayland_display.as_deref(), Some("wayland-1"));
         assert_eq!(s.display.as_deref(), Some(":1"));
         assert!(s.desktop_contains("hyprland"));
 
-        let plan = plan_backends(&s);
+        let plan = plan_backends(Some(&s));
         assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
         assert_eq!(plan.input, vec![InputBackend::Wlr]);
         assert_eq!(
@@ -653,16 +642,14 @@ mod tests {
             ("XDG_SESSION_TYPE", "wayland"),
             ("XDG_CURRENT_DESKTOP", "LabWC"),
             ("WAYLAND_DISPLAY", "wayland-0"),
-        ]));
-        assert_eq!(s.session_type, SessionType::Wayland);
+        ])).expect("labwc wayland session should be usable");
         assert_eq!(s.kind, SessionKind::Other);
-        assert!(s.is_wayland());
         assert!(!s.is_hyprland);
-        assert!(!s.is_wlroots());
+        assert!(!s.kind.is_wlroots());
         assert!(s.desktop_contains("labwc"));
         assert!(!s.desktop_contains("kde"));
 
-        let plan = plan_backends(&s);
+        let plan = plan_backends(Some(&s));
         assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
         assert_eq!(plan.input, vec![InputBackend::Wlr]);
         // labwc is wlroots-based - foreign-toplevel is its window rung.
@@ -688,12 +675,12 @@ mod tests {
                 ("WAYLAND_DISPLAY", "wayland-1"),
             ]),
         ] {
-            let s = SessionInfo::from_env(env);
+            let s = SessionInfo::from_env(env).expect("sway should be a usable Wayland session");
             assert_eq!(s.kind, SessionKind::Sway);
-            assert!(s.is_wlroots());
+            assert!(s.kind.is_wlroots());
             assert!(!s.is_hyprland);
 
-            let plan = plan_backends(&s);
+            let plan = plan_backends(Some(&s));
             assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
             assert_eq!(plan.input, vec![InputBackend::Wlr]);
             assert_eq!(
@@ -719,11 +706,11 @@ mod tests {
                 ("WAYLAND_DISPLAY", "wayland-1"),
             ]),
         ] {
-            let s = SessionInfo::from_env(env);
+            let s = SessionInfo::from_env(env).expect("wayfire should be a usable Wayland session");
             assert_eq!(s.kind, SessionKind::Wayfire);
-            assert!(s.is_wlroots());
+            assert!(s.kind.is_wlroots());
 
-            let plan = plan_backends(&s);
+            let plan = plan_backends(Some(&s));
             assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
             assert_eq!(plan.input, vec![InputBackend::Wlr]);
             // Wayfire's `ipc` plugin exposes `list-views` + view ops over
@@ -742,11 +729,11 @@ mod tests {
             ("XDG_SESSION_TYPE", "wayland"),
             ("XDG_CURRENT_DESKTOP", "river"),
             ("WAYLAND_DISPLAY", "wayland-1"),
-        ]));
+        ])).expect("river should be a usable Wayland session");
         assert_eq!(s.kind, SessionKind::River);
-        assert!(s.is_wlroots());
+        assert!(s.kind.is_wlroots());
 
-        let plan = plan_backends(&s);
+        let plan = plan_backends(Some(&s));
         assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
         assert_eq!(plan.input, vec![InputBackend::Wlr]);
         // No riverctl helper: foreign-toplevel is the only rung, so
@@ -771,11 +758,11 @@ mod tests {
                 ("WAYLAND_DISPLAY", "wayland-0"),
             ]),
         ] {
-            let s = SessionInfo::from_env(env);
+            let s = SessionInfo::from_env(env).expect("KDE wayland should be a usable session");
             assert_eq!(s.kind, SessionKind::Kde);
-            assert!(!s.is_wlroots());
+            assert!(!s.kind.is_wlroots());
 
-            let plan = plan_backends(&s);
+            let plan = plan_backends(Some(&s));
             // No wlr-compatible capture/input protocol on KWin.
             assert!(plan.capture.is_empty());
             assert!(plan.input.is_empty());
@@ -790,20 +777,19 @@ mod tests {
 
     #[test]
     fn kde_x11_session_is_unsupported() {
-        // Plasma X11 carries no Wayland display, so the session resolves
-        // Headless and every ladder is honest-empty - X11 support was
-        // removed (Wayland only). kdotool still drives KWin, but only on
-        // a Wayland Plasma session (covered above).
+        // Plasma X11 carries no Wayland display, so from_env returns None
+        // and every ladder is honest-empty - X11 support was removed
+        // (Wayland only). kdotool still drives KWin, but only on a Wayland
+        // Plasma session (covered above).
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "x11"),
             ("XDG_CURRENT_DESKTOP", "KDE"),
             ("KDE_SESSION_VERSION", "5"),
             ("DISPLAY", ":0"),
         ]));
-        assert_eq!(s.session_type, SessionType::Headless);
-        assert_eq!(s.kind, SessionKind::Kde);
+        assert!(s.is_none());
 
-        let plan = plan_backends(&s);
+        let plan = plan_backends(None);
         assert!(plan.capture.is_empty());
         assert!(plan.input.is_empty());
         assert!(plan.window.is_empty());
@@ -816,11 +802,11 @@ mod tests {
             ("XDG_SESSION_TYPE", "wayland"),
             ("XDG_CURRENT_DESKTOP", "GNOME"),
             ("WAYLAND_DISPLAY", "wayland-0"),
-        ]));
+        ])).expect("gnome wayland should be a usable session");
         assert_eq!(s.kind, SessionKind::Gnome);
-        assert!(!s.is_wlroots());
+        assert!(!s.kind.is_wlroots());
 
-        let plan = plan_backends(&s);
+        let plan = plan_backends(Some(&s));
         assert!(plan.capture.is_empty());
         assert!(plan.input.is_empty());
         // The "Window Calls" Shell extension is the window rung -
@@ -836,15 +822,15 @@ mod tests {
         let wl = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "wayland"),
             ("WAYLAND_DISPLAY", "wayland-0"),
-        ]));
+        ])).expect("wayland session should be usable");
         assert_eq!(
-            plan_backends(&wl).clipboard,
+            plan_backends(Some(&wl)).clipboard,
             vec![ClipboardBackend::WlClipboard]
         );
 
-        // Headless: no display -> no clipboard.
-        let h = SessionInfo::from_env(fake_env(&[]));
-        assert!(plan_backends(&h).clipboard.is_empty());
+        // No display -> None -> no clipboard.
+        assert!(SessionInfo::from_env(fake_env(&[])).is_none());
+        assert!(plan_backends(None).clipboard.is_empty());
     }
 
     #[test]
@@ -856,7 +842,7 @@ mod tests {
             fake_env(&[("XDG_CURRENT_DESKTOP", "river")]),
         ];
         for env in wlroots {
-            assert!(SessionInfo::from_env(env).is_wlroots());
+            assert!(SessionInfo::from_env(env).expect("should be usable").kind.is_wlroots());
         }
         let not_wlroots = [
             fake_env(&[("XDG_CURRENT_DESKTOP", "KDE")]),
@@ -865,7 +851,7 @@ mod tests {
             fake_env(&[]),
         ];
         for env in not_wlroots {
-            assert!(!SessionInfo::from_env(env).is_wlroots());
+            assert!(SessionInfo::from_env(env).is_none());
         }
     }
 
@@ -877,30 +863,27 @@ mod tests {
             ("HYPRLAND_INSTANCE_SIGNATURE", "sig_1"),
             ("XDG_CURRENT_DESKTOP", "sway:Hyprland"),
             ("SWAYSOCK", "/tmp/sway.sock"),
-        ]));
+        ])).expect("should be usable");
         assert_eq!(s.kind, SessionKind::Hyprland);
 
         let s = SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "wayland"),
             ("SWAYSOCK", "/tmp/sway.sock"),
             ("XDG_CURRENT_DESKTOP", "GNOME"),
-        ]));
+        ])).expect("should be usable");
         assert_eq!(s.kind, SessionKind::Sway);
     }
 
     #[test]
     fn headless_kde_env_does_not_emit_kdotool() {
-        // Stale desktop vars on a tty must not produce a window rung -
-        // headless keeps every ladder empty except the signature-gated
-        // compositor rungs whose IPC socket is itself the proof of life.
-        let s = SessionInfo::from_env(fake_env(&[
+        // No Wayland display => from_env returns None and every ladder
+        // is empty.
+        assert!(SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "tty"),
             ("XDG_CURRENT_DESKTOP", "KDE"),
             ("KDE_SESSION_VERSION", "5"),
-        ]));
-        assert_eq!(s.session_type, SessionType::Headless);
-        assert_eq!(s.kind, SessionKind::Kde);
-        let plan = plan_backends(&s);
+        ])).is_none());
+        let plan = plan_backends(None);
         assert!(plan.capture.is_empty());
         assert!(plan.input.is_empty());
         assert!(plan.window.is_empty());
@@ -910,16 +893,13 @@ mod tests {
     #[test]
     fn x11_session_is_unsupported() {
         // An X11 session carries no Wayland display - Wayland-only
-        // support means every ladder is honest-empty.
-        let s = SessionInfo::from_env(fake_env(&[
+        // support means from_env returns None and every ladder is honest-empty.
+        assert!(SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "x11"),
             ("XDG_CURRENT_DESKTOP", "XFCE"),
             ("DISPLAY", ":0"),
-        ]));
-        assert_eq!(s.session_type, SessionType::Headless);
-        assert!(!s.is_hyprland);
-
-        let plan = plan_backends(&s);
+        ])).is_none());
+        let plan = plan_backends(None);
         assert!(plan.capture.is_empty());
         assert!(plan.input.is_empty());
         assert!(plan.window.is_empty());
@@ -928,15 +908,9 @@ mod tests {
 
     #[test]
     fn headless_session() {
-        let s = SessionInfo::from_env(fake_env(&[]));
-        assert_eq!(s.session_type, SessionType::Headless);
-        assert!(!s.is_hyprland);
-        assert_eq!(s.desktop, None);
-        assert_eq!(s.wayland_display, None);
-        assert_eq!(s.display, None);
-        assert!(!s.desktop_contains("anything"));
-
-        let plan = plan_backends(&s);
+        // Empty env => no Wayland display => from_env returns None.
+        assert!(SessionInfo::from_env(fake_env(&[])).is_none());
+        let plan = plan_backends(None);
         assert!(plan.capture.is_empty());
         assert!(plan.input.is_empty());
         assert!(plan.window.is_empty());
@@ -945,25 +919,22 @@ mod tests {
 
     #[test]
     fn tty_session_type_is_headless() {
-        let s = SessionInfo::from_env(fake_env(&[("XDG_SESSION_TYPE", "tty")]));
-        assert_eq!(s.session_type, SessionType::Headless);
+        // tty with no Wayland display => from_env returns None.
+        assert!(SessionInfo::from_env(fake_env(&[("XDG_SESSION_TYPE", "tty")])).is_none());
     }
 
     #[test]
     fn session_type_inferred_from_wayland_display() {
         // No XDG_SESSION_TYPE (e.g. dbus-run-session) but a live Wayland
         // socket name - still a Wayland session.
-        let s = SessionInfo::from_env(fake_env(&[("WAYLAND_DISPLAY", "wayland-0")]));
-        assert_eq!(s.session_type, SessionType::Wayland);
+        let s = SessionInfo::from_env(fake_env(&[("WAYLAND_DISPLAY", "wayland-0")]))
+            .expect("wayland display alone should be usable");
     }
 
     #[test]
     fn session_type_not_inferred_from_display_alone() {
-        // DISPLAY alone (XWayland or X11) no longer implies a usable
-        // transport - Wayland-only: without a Wayland display the session
-        // is headless from the automation point of view.
-        let s = SessionInfo::from_env(fake_env(&[("DISPLAY", ":0")]));
-        assert_eq!(s.session_type, SessionType::Headless);
+        // DISPLAY alone (XWayland or X11) - no Wayland display, so None.
+        assert!(SessionInfo::from_env(fake_env(&[("DISPLAY", ":0")])).is_none());
     }
 
     #[test]
@@ -971,29 +942,29 @@ mod tests {
         let s = SessionInfo::from_env(fake_env(&[
             ("WAYLAND_DISPLAY", "wayland-0"),
             ("DISPLAY", ":0"),
-        ]));
-        assert_eq!(s.session_type, SessionType::Wayland);
+        ])).expect("wayland display should be usable");
     }
 
     #[test]
     fn empty_env_values_are_treated_as_unset() {
-        let s = SessionInfo::from_env(fake_env(&[
+        // Empty WAYLAND_DISPLAY is treated as unset => None.
+        assert!(SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", ""),
             ("XDG_CURRENT_DESKTOP", ""),
             ("HYPRLAND_INSTANCE_SIGNATURE", ""),
             ("WAYLAND_DISPLAY", ""),
             ("DISPLAY", ":0"),
-        ]));
-        assert_eq!(s.session_type, SessionType::Headless);
-        assert!(!s.is_hyprland);
-        assert_eq!(s.desktop, None);
-        assert_eq!(s.wayland_display, None);
+        ])).is_none());
     }
 
     #[test]
     fn session_type_value_is_case_insensitive() {
-        let s = SessionInfo::from_env(fake_env(&[("XDG_SESSION_TYPE", "Wayland")]));
-        assert_eq!(s.session_type, SessionType::Wayland);
+        // `XDG_SESSION_TYPE` is no longer inspected - only `WAYLAND_DISPLAY`
+        // matters. Uppercase "Wayland" with a display is still usable.
+        let s = SessionInfo::from_env(fake_env(&[
+            ("XDG_SESSION_TYPE", "Wayland"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+        ])).expect("wayland display makes session usable regardless of XDG_SESSION_TYPE case");
     }
 
     #[test]
@@ -1007,40 +978,37 @@ mod tests {
         assert!(!s.is_hyprland);
         // Not hyprctl - but the session still looks wlroots-ish, so the
         // generic foreign-toplevel rung applies.
-        assert_eq!(plan_backends(&s).window, vec![WindowBackend::WlrToplevel]);
+        assert_eq!(plan_backends(None).window, vec![WindowBackend::WlrToplevel]);
     }
 
     #[test]
     fn session_wide_slots_follow_display_presence() {
         // ui_automation / vision ride along on any session
         // with a display - they are compositor-agnostic.
-        let wl = SessionInfo::from_env(fake_env(&[("WAYLAND_DISPLAY", "wayland-0")]));
-        let plan = plan_backends(&wl);
+        let wl = SessionInfo::from_env(fake_env(&[("WAYLAND_DISPLAY", "wayland-0")]))
+            .expect("wayland display should be usable");
+        let plan = plan_backends(Some(&wl));
         assert_eq!(plan.ui_automation, vec![UiAutomationBackend::Atspi]);
         assert_eq!(plan.vision, vec![VisionBackend::Onnx]);
 
-        // Headless: nothing to automate -> all three slots empty.
-        let h = SessionInfo::from_env(fake_env(&[]));
-        let plan = plan_backends(&h);
+        // No display => None => all slots empty.
+        assert!(SessionInfo::from_env(fake_env(&[])).is_none());
+        let plan = plan_backends(None);
         assert!(plan.ui_automation.is_empty());
         assert!(plan.vision.is_empty());
     }
 
     #[test]
     fn hyprland_signature_wins_even_on_unsupported_typed_session() {
-        // A session that reports `x11` but carries the instance
-        // signature still gets the hyprctl window backend - the signature
-        // check routes on `kind`, not `session_type`.
-        let s = SessionInfo::from_env(fake_env(&[
+        // No Wayland display => from_env returns None regardless of the
+        // signature.
+        assert!(SessionInfo::from_env(fake_env(&[
             ("XDG_SESSION_TYPE", "x11"),
             ("HYPRLAND_INSTANCE_SIGNATURE", "deadbeef_1700000000"),
             ("DISPLAY", ":0"),
-        ]));
-        assert!(s.is_hyprland);
-        assert_eq!(
-            plan_backends(&s).window,
-            vec![WindowBackend::Hyprctl, WindowBackend::WlrToplevel]
-        );
+        ])).is_none());
+        let plan = plan_backends(None);
+        assert!(plan.window.is_empty());
     }
 
     #[test]
@@ -1073,10 +1041,10 @@ mod tests {
 
     #[test]
     fn detect_providers_headless_yields_empty_registry() {
-        // Headless: no candidates on any ladder, so every slot is None -
+        // No Wayland display => from_env returns None => every slot is None -
         // guaranteed regardless of which provider modules are gated in.
-        let s = SessionInfo::from_env(fake_env(&[]));
-        let providers = detect_providers(&s);
+        assert!(SessionInfo::from_env(fake_env(&[])).is_none());
+        let providers = detect_providers(None);
         assert!(providers.capture.is_none());
         assert!(providers.input.is_none());
         assert!(providers.window.is_none());
