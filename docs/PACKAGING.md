@@ -7,7 +7,8 @@ submissions are pending (see
 **Applies to:**ultranix-mcp ≥ 1.0.0 (Rust 2024, `rmcp` SDK)
 **Primary target:**CachyOS / Arch Linux + Hyprland (wlroots), with native
 wlr protocols and `grim`/`slurp` covering other wlroots compositors. v1.2.0 added
-the clipboard helper providers (`wl-copy`/`wl-paste`), the `sway-ipc`
+the clipboard provider (`wl-clipboard-rs`, in-process data-control - no
+helper binary), the `sway-ipc`
 window provider, the per-backend cargo-feature split, and the Nix flake
 (**unverified** - see §4).
 
@@ -85,8 +86,8 @@ remaining features select optional `ort` execution providers:
 
 Backends that are unavailable at runtime simply don't register; the tools
 that need them report `ProviderUnavailable` rather than failing the build.
-The clipboard providers are unconditional (their helpers are optional
-runtime binaries, not build deps).
+The clipboard provider is unconditional (an in-process Wayland protocol
+client - no build dep, no helper binary).
 
 ---
 
@@ -114,7 +115,6 @@ depends=(
 )
 makedepends=('cargo' 'pkgconf' 'wayland' 'wayland-protocols')
 optdepends=(
-  'wl-clipboard: clipboard tools on Wayland (wl-copy/wl-paste) - v1.2.0+'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
   'grim: provider-internal capture helper (wlroots)'
@@ -193,7 +193,7 @@ setup steps inside `.install`; prompt the user.
   a live session).
 - `devShells.default` - Rust toolchain (`cargo`/`rustc`/`rustfmt`/
   `clippy`/`rust-analyzer`) plus the session helpers the providers shell
-  out to (`hyprland`, `grim`, `slurp`, `wl-clipboard`, `sway`, `kdotool`).
+  out to (`hyprland`, `grim`, `slurp`, `sway`, `kdotool`).
 - `apps.default` - `nix run` straight at the built binary.
 
 > **Unverified:**nix is not in the maintainer toolchain - the flake was
@@ -221,12 +221,12 @@ order; the permission requirements below are per-backend.
 | **AT-SPI2**| semantic UI tree, accessible-name targeting | Accessibility bus must be enabled; no extra privileges. | `at-spi2-core` installed; `org.a11y.Bus` reachable on the session bus (usually via `at-spi-bus-launcher` autostart or D-Bus activation). Under GNOME also: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`. Under Hyprland ensure `exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` so the a11y bus inherits the session. |
 | **hyprctl IPC**| window list/focus/move/resize | **None**- `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` is user-owned. | Hyprland session. |
 | **sway IPC**(v1.2.0+) | window list/focus/move/resize on sway | **None**- `$SWAYSOCK` is user-owned; `GET_TREE`/`RUN_COMMAND` over the i3-flavoured protocol. | sway session (`$SWAYSOCK` set). |
-| **Clipboard helpers**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; helpers spawned with scrubbed env, payload over stdin, bounded exec. | `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland. |
+| **Clipboard**(v1.2.0+) | `clipboard_get`/`clipboard_set`/`clipboard_clear` | Runs as the session user; in-process data-control via `wl-clipboard-rs`; backend gated on a running clipboard manager. | Wayland session (`WAYLAND_DISPLAY` + data-control + a clipboard manager running). |
 ### 5.1 Optional dependencies
 
 | Package | Needed for | Required? |
 | --- | --- | --- |
-| `wl-clipboard` (`wl-copy`/`wl-paste`) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland (v1.2.0+) | No - clipboard tools return `ProviderUnavailable` without it |
+| `wl-clipboard-rs` (in-process) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland | No - compiled in; needs a Wayland session with data-control + a running clipboard manager |
 | `grim` / `slurp` | provider-internal capture helpers on wlroots | Recommended |
 | `at-spi2-core` | AT-SPI2 backend | Recommended |
 | `onnxruntime` | system ONNX lib instead of bundled download | No |
@@ -258,8 +258,8 @@ there is no auto-prune needed and nothing accumulates.
 There is **no caller-visible command execution**: `system_command` was
 removed, so no tool accepts a command string or an arbitrary binary path.
 The only binaries spawned by the server are provider-internal helpers,
-pinned to absolute paths at startup (`wl-copy`, `wl-paste`, `kdotool`,
-`riverctl`, `grim`, `slurp`, `hyprctl`) and invoked only by provider code
+pinned to absolute paths at startup (`kdotool`, `riverctl`, `grim`,
+`slurp`, `hyprctl`) and invoked only by provider code
 with a scrubbed environment and bounded execution.
 
 The runtime access-control policy is a single default `Role` resolved from
@@ -375,8 +375,9 @@ Run in order on a live Hyprland session:
 - [ ] `~/.ultranix-mcp/` exists with `0700`; `models/`, `plugins/`, and
       `captures/` are the only state subdirectories.
 - [ ] `--category=mouse` run exposes only the 7 mouse tools via `tools/list`.
-- [ ] With `wl-clipboard` installed: `clipboard_set` -> `clipboard_get`
-      returns the payload. Without the helpers, the clipboard tools answer
+- [ ] On a Wayland session with data-control: `clipboard_set` ->
+      `clipboard_get` returns the payload; `clipboard_clear` empties it.
+      Without a data-control compositor the clipboard tools answer
       `ProviderUnavailable`.
 - [ ] `plugin_list` returns `[]` (or the manifests dropped into
       `~/.ultranix-mcp/plugins/`); `plugin_reload` reports

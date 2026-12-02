@@ -92,10 +92,11 @@ runtime policy (readonly/allow/deny)
 | Sanitization | Strip/reject shell metacharacters in any argument | Reject + `SanitizationRejected` | #### Pinned-binary spawn
 
 Provider-internal helpers are resolved to their **absolute path at startup
-and pinned**- a hijacked `PATH` cannot redirect execution. `wl-copy`,
-`wl-paste` (clipboard), `kdotool` (KDE window rung), and `riverctl` (river
+and pinned**- a hijacked `PATH` cannot redirect execution. `kdotool`
+(KDE window rung) and `riverctl` (river
 window rung, v1.4.0) are spawned only by provider code, with scrubbed
-environments and bounded execution. There is **no external
+environments and bounded execution. The clipboard is in-process
+(`wl-clipboard-rs`) - no helper binary. There is **no external
 command-execution surface**: no caller-visible shell-out.
 
 ### Backend privilege posture

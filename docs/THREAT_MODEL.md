@@ -232,9 +232,9 @@ address for an attacker's).
 - Text-first contract: only text MIME payloads cross the provider
   boundary; `mime: "list"` enumerates offered types without pulling
   binary blobs - image/binary data stays inside the helper process.
-- `clipboard_set` payload capped at 1 MiB UTF-8; fed to `wl-copy`
-  over stdin, never argv (the payload does not appear in `/proc/*/cmdline`
-  of the helper).
+- `clipboard_set` payload capped at 1 MiB UTF-8; fed to the serving
+  child over stdin, never argv (the payload does not appear in
+  `/proc/*/cmdline` of the child).
 - `clipboard_set`/`clipboard_clear` overwrite or clear the clipboard
   directly; `clipboard_get` is a read, matching the read-tools policy: the
   exposure is the ambient same-session readability of the clipboard.
@@ -334,8 +334,12 @@ reachable primitive:
   - arbitrary exec again, plus unrestricted reads of any bus-exported API.
   **Never used**: AT-SPI2 and GNOME Shell IPC happen in-process via `zbus`
   against known interfaces, never through a general-purpose D-Bus CLI.
-- **`wl-copy` / `wl-paste` / `kdotool`**(v1.2.0) -
-  pinned at startup for the clipboard providers and the KDE window rung
+- **`wl-clipboard-rs` (in-process, manager-gated) / `kdotool`** -
+  the clipboard speaks `ext-data-control-v1`/`wlr-data-control` in-process
+  and registers only while a clipboard manager is running (the manager owns
+  and persists the selection; without it the tools report
+  `ProviderUnavailable`);
+  `kdotool` is pinned at startup for the KDE window rung
   (`KdotoolWindow`), provider-internal only. Clipboard
   payloads travel over stdin (never argv), helpers run with a scrubbed
   environment and bounded execution; `kdotool` dispatches are built from
@@ -502,10 +506,11 @@ The following MUST hold in implementation and are candidates for CI tests:
 
 1. No tool executes a command on behalf of a caller - there is **no
    external command-execution surface**. Provider-internal helpers
-   (`wl-copy`, `wl-paste`, `kdotool`, `riverctl`, `grim`, `slurp`,
+   (`kdotool`, `riverctl`, `grim`, `slurp`,
    `hyprctl`) are resolved to absolute paths at startup and pinned;
    only provider code spawns them, with scrubbed environments and
-   bounded execution.
+   bounded execution. The clipboard is fully in-process
+   (`wl-clipboard-rs`) - no helper binary and no extra spawn at all.
 2. Temp screenshot files are created inside a fresh `mktemp`-dir
    (`~/.ultranix-mcp/captures/` preferred, `/tmp` fallback), opened
    `O_NOFOLLOW` at mode `0600`, and unlinked after use (including error

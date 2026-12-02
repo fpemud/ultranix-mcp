@@ -1,4 +1,4 @@
-//! Clipboard backend - in-process Wayland data-control.
+//! Clipboard backend - in-process Wayland data-control, manager-gated.
 //!
 //! [`WlClipboard`] speaks the `ext-data-control-v1` /
 //! `wlr-data-control-unstable-v1` protocols directly through
@@ -6,23 +6,24 @@
 //! helpers use - so no external clipboard package is needed and there is
 //! nothing to pin on `PATH`.
 //!
-//! Reads, MIME enumeration and clearing run in-process on a
-//! [`tokio::task::spawn_blocking`] thread, bounded by
-//! [`spawn::SUBPROCESS_TIMEOUT`] (the protocol itself has no timeout). Reads
-//! are text-first: `get_text` never surfaces binary payloads, and an
-//! empty/no-text selection maps to `Ok(None)` rather than an error.
+//! Wayland clipboard data is served by whatever process owns the
+//! selection, so a plain in-process copy would be lost the moment the MCP
+//! server exits. Persistence is the job of a **clipboard manager**
+//! (`wl-clip-persist`, `cliphist`, ...) - a daemon that grabs every new
+//! selection and keeps serving it after the copying app goes away. This
+//! backend therefore only registers when such a manager is detected
+//! running; otherwise the clipboard tools report `ProviderUnavailable` and
+//! the agent does not use them (same "environment not fulfilled -> tool
+//! unavailable" rule as every other backend).
 //!
-//! Writes re-exec the server binary in [`CLIPBOARD_DAEMON_FLAG`] mode: the
-//! child owns the selection and serves it until another client replaces it.
-//! That keeps the `wl-copy` behavior users expect - the copied text survives
-//! the MCP server exiting - while still speaking the protocol from this
-//! crate. The payload travels over a pipe, never argv, so copied secrets
-//! cannot leak via the process list.
+//! Reads, MIME enumeration, writes and clearing run in-process on a
+//! [`tokio::task::spawn_blocking`] thread, bounded by
+//! [`spawn::SUBPROCESS_TIMEOUT`] (the protocol itself has no timeout).
+//! Reads are text-first: `get_text` never surfaces binary payloads, and an
+//! empty/no-text selection maps to `Ok(None)` rather than an error.
 
-use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
-use std::process::{ChildStdout, Stdio};
-use std::time::{Duration, Instant};
+use std::io::Read;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -32,12 +33,20 @@ use wl_clipboard_rs::paste::{self, ClipboardType, Seat};
 use crate::security::spawn;
 use crate::traits::ClipboardProvider;
 
-/// Hidden argv flag that turns this binary into a selection-serving child.
-/// Kept out of `--help`; only [`reexec_copy`] passes it.
-pub const CLIPBOARD_DAEMON_FLAG: &str = "--clipboard-daemon";
+/// Clipboard managers that own and persist the Wayland selection. The
+/// backend is available only when one of these is running.
+const CLIPBOARD_MANAGERS: &[&str] = &[
+    "wl-clip-persist", // wlroots data-control persist daemon (recommended)
+    "cliphist",        // clipboard history daemon (serves the selection)
+    "greenclip",       // dmenu-driven clipboard manager
+    "clipman",         // CLI clipboard manager
+    "copyq",           // Qt clipboard manager
+    "parcellite",      // GTK clipboard manager
+    "clipit",          // fork of parcellite
+];
 
 /// Clipboard via in-process Wayland data-control (`wl-clipboard-rs`),
-/// Wayland-only.
+/// Wayland-only and gated on a running clipboard manager.
 pub struct WlClipboard;
 
 /// Compile-time contract: `ClipboardProvider` requires `Send + Sync`.
@@ -70,18 +79,15 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    let joined = match tokio::time::timeout(
-        spawn::SUBPROCESS_TIMEOUT,
-        tokio::task::spawn_blocking(f),
-    )
-    .await
-    {
-        Ok(joined) => joined,
-        Err(_) => bail!(
-            "clipboard {what} timed out after {:?}",
-            spawn::SUBPROCESS_TIMEOUT
-        ),
-    };
+    let joined =
+        match tokio::time::timeout(spawn::SUBPROCESS_TIMEOUT, tokio::task::spawn_blocking(f)).await
+        {
+            Ok(joined) => joined,
+            Err(_) => bail!(
+                "clipboard {what} timed out after {:?}",
+                spawn::SUBPROCESS_TIMEOUT
+            ),
+        };
     joined.with_context(|| format!("clipboard {what} worker failed"))?
 }
 
@@ -103,135 +109,73 @@ fn data_control_supported() -> bool {
     rx.recv_timeout(Duration::from_millis(750)).unwrap_or(false)
 }
 
+/// Does `/proc/<pid>/comm` name a known clipboard manager? `comm` is the
+/// truncated process name, so this only needs an exact match against the
+/// (all short) manager names.
+fn comm_is_manager(comm: &str) -> bool {
+    let comm = comm.trim_end_matches('\n').trim_end_matches('\0');
+    CLIPBOARD_MANAGERS.contains(&comm)
+}
+
+/// Does the raw NUL-separated `/proc/<pid>/cmdline` reference a known
+/// clipboard manager? Matches the basename of any argv token, so a manager
+/// running as `wl-clip-persist ...` or `wl-clip-persist watch ...` is seen
+/// even when its `comm` is generic.
+fn cmdline_has_manager(cmdline: &[u8]) -> bool {
+    cmdline
+        .split(|&b| b == 0)
+        .filter(|tok| !tok.is_empty())
+        .any(|tok| {
+            let tok = String::from_utf8_lossy(tok);
+            let base = tok.rsplit('/').next().unwrap_or(&tok);
+            CLIPBOARD_MANAGERS.contains(&base)
+        })
+}
+
+/// Detect a running clipboard manager by scanning `/proc`. Only a
+/// *running* manager makes the clipboard backend useful - without one,
+/// `clipboard_set` would not survive the MCP server exiting.
+fn clipboard_manager_running() -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            return false;
+        };
+        if pid == std::process::id() {
+            return false;
+        }
+        if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            && comm_is_manager(&comm)
+        {
+            return true;
+        }
+        if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+            return cmdline_has_manager(&cmdline);
+        }
+        false
+    })
+}
+
 impl WlClipboard {
-    /// Available iff `WAYLAND_DISPLAY` is set (non-empty) and the compositor
-    /// advertises data-control - the protocol the clipboard tools need.
+    /// Available iff `WAYLAND_DISPLAY` is set, a clipboard manager is
+    /// running (it is what keeps the selection alive after this server
+    /// exits), and the compositor advertises data-control. Without the
+    /// manager the backend does not register and the clipboard tools answer
+    /// `ProviderUnavailable` - the agent sees a missing capability instead
+    /// of a clipboard that silently loses content.
     pub fn new() -> Option<Self> {
         wayland_display()?;
+        if !clipboard_manager_running() {
+            tracing::info!(
+                "no clipboard manager ({} or similar) running; clipboard disabled",
+                CLIPBOARD_MANAGERS[0]
+            );
+            return None;
+        }
         data_control_supported().then_some(Self)
     }
-}
-
-/// Copy `bytes` in-process. Used by unit tests, where `current_exe()` is the
-/// test harness and cannot be re-exec'd as the clipboard daemon.
-fn copy_in_process(bytes: &[u8]) -> Result<()> {
-    Options::new()
-        .copy(Source::Bytes(bytes.into()), MimeType::Text)
-        .map_err(Into::into)
-}
-
-/// Spawn the server binary in daemon mode, hand it `bytes` over stdin, and
-/// wait until it reports that the selection is being served. The child
-/// outlives this process, exactly like the `wl-copy` helper did.
-fn reexec_copy(bytes: &[u8]) -> Result<()> {
-    let exe = std::env::current_exe().context("resolve ultranix-mcp executable")?;
-    let mut cmd = spawn::std_command(&exe, &[CLIPBOARD_DAEMON_FLAG]);
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("spawn {}", exe.display()))?;
-
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    let write = stdin
-        .write_all(bytes)
-        .context("write clipboard payload to daemon");
-    drop(stdin);
-    if let Err(err) = write {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(err);
-    }
-
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let ready = wait_ready(&mut stdout, spawn::SUBPROCESS_TIMEOUT);
-    match ready {
-        Ok(true) => {
-            // The daemon owns the selection now. Reap it off-thread so it
-            // does not linger as a zombie when another client takes over.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            Ok(())
-        }
-        other => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stderr.take() {
-                let _ = pipe.read_to_string(&mut stderr);
-            }
-            match other {
-                Err(err) => Err(err).context("wait for clipboard daemon"),
-                _ => bail!(
-                    "clipboard daemon did not start: {}",
-                    stderr.trim()
-                ),
-            }
-        }
-    }
-}
-
-/// Poll the daemon's status pipe until it writes `ready\n`, exits, or the
-/// deadline passes.
-fn wait_ready(stdout: &mut ChildStdout, dur: Duration) -> Result<bool> {
-    let deadline = Instant::now() + dur;
-    let mut buf = Vec::new();
-    loop {
-        if buf.windows(b"ready\n".len()).any(|w| w == b"ready\n") {
-            return Ok(true);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(false);
-        }
-        let mut pfd = libc::pollfd {
-            fd: stdout.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `pfd` points at one valid pollfd for the duration of the call.
-        let n = unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
-        if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(err.into());
-        }
-        if n == 0 {
-            return Ok(false);
-        }
-        let mut chunk = [0u8; 64];
-        let n = stdout.read(&mut chunk).context("read clipboard daemon status")?;
-        if n == 0 {
-            return Ok(false);
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if buf.len() > 256 {
-            return Ok(false);
-        }
-    }
-}
-
-/// Selection-serving child entrypoint (hidden `--clipboard-daemon` mode).
-///
-/// Reads the payload from stdin, then blocks serving it to the compositor
-/// until another client takes the clipboard. `ready\n` on stdout tells the
-/// parent that the copy was accepted; errors go to stderr and exit non-zero.
-pub fn serve_clipboard_stdin() -> Result<()> {
-    let mut opts = Options::new();
-    opts.foreground(true);
-    let prepared = opts.prepare_copy(Source::StdIn, MimeType::Text)?;
-
-    let mut out = std::io::stdout();
-    out.write_all(b"ready\n")?;
-    out.flush()?;
-    drop(out);
-
-    prepared.serve()?;
-    Ok(())
 }
 
 #[async_trait]
@@ -261,23 +205,21 @@ impl ClipboardProvider for WlClipboard {
     }
 
     /// Own the selection with `text` (offered as the common plain-text MIME
-    /// types). In production the selection is served by a re-exec'd child so
-    /// it survives this server exiting.
+    /// types). The running clipboard manager immediately grabs and keeps
+    /// serving it, so the content survives this server exiting.
     async fn set_text(&self, text: &str) -> Result<()> {
         let bytes: Box<[u8]> = text.as_bytes().into();
         blocking("set_text", move || {
-            // `cfg!(test)`: the test harness cannot re-exec itself as the
-            // daemon, so unit tests exercise the in-process copy path.
-            if cfg!(test) {
-                copy_in_process(&bytes)
-            } else {
-                reexec_copy(&bytes)
-            }
+            Options::new()
+                .copy(Source::Bytes(bytes), MimeType::Text)
+                .map_err(Into::into)
         })
         .await
     }
 
-    /// Drop the selection entirely.
+    /// Drop the selection entirely. Note: a clipboard manager that already
+    /// owns a previous selection may re-serve it after a clear - whether the
+    /// clipboard ends up empty is then up to the manager.
     async fn clear(&self) -> Result<()> {
         blocking("clear", || {
             copy::clear(copy::ClipboardType::Regular, copy::Seat::All).map_err(Into::into)
@@ -319,6 +261,20 @@ mod tests {
     }
 
     #[test]
+    fn manager_name_matching() {
+        // Exact `comm` names and argv basenames are recognized.
+        assert!(comm_is_manager("wl-clip-persist\n"));
+        assert!(comm_is_manager("cliphist"));
+        assert!(cmdline_has_manager(b"/usr/bin/wl-clip-persist\0watch\0"));
+        assert!(cmdline_has_manager(b"/opt/bin/cliphist\0store\0"));
+        // Other processes are not managers.
+        assert!(!comm_is_manager("wayfire\n"));
+        assert!(!comm_is_manager("wl-copy"));
+        assert!(!cmdline_has_manager(b"/usr/bin/wl-paste\0"));
+        assert!(!cmdline_has_manager(b""));
+    }
+
+    #[test]
     fn new_is_none_without_session_vars() {
         let _env = crate::test_env::lock();
         // SAFETY: test-only env mutation, restored before returning -
@@ -331,13 +287,14 @@ mod tests {
         }
     }
 
-    /// End-to-end against the live session. Ignored by default because it
-    /// replaces the developer's clipboard; run with
+    /// End-to-end against the live session with a running clipboard manager.
+    /// Ignored by default because it needs a manager and replaces the
+    /// developer's clipboard; run with
     /// `cargo test live_clipboard_roundtrip -- --ignored`.
     #[tokio::test]
-    #[ignore = "replaces the live Wayland clipboard"]
+    #[ignore = "needs a running clipboard manager + live Wayland session"]
     async fn live_clipboard_roundtrip() {
-        let cb = WlClipboard::new().expect("live Wayland session with data-control");
+        let cb = WlClipboard::new().expect("live session with manager + data-control");
         let payload = "ultranix-mcp clipboard roundtrip; $(not a shell) é";
         cb.set_text(payload).await.unwrap();
         assert_eq!(cb.get_text().await.unwrap().as_deref(), Some(payload));
@@ -346,8 +303,8 @@ mod tests {
             mimes.iter().any(|m| m.starts_with("text/plain")),
             "{mimes:?}"
         );
+        // A running manager may re-serve a previous selection after clear,
+        // so only assert that clear itself succeeds.
         cb.clear().await.unwrap();
-        assert_eq!(cb.get_text().await.unwrap(), None);
-        assert!(cb.list_mimes().await.unwrap().is_empty());
     }
 }

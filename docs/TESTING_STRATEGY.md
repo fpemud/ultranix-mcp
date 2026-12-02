@@ -81,7 +81,7 @@ fn handler_with(p: Providers) -> UltranixHandler { /* Option<Arc<dyn ..>> DI */ 
   `sway-ipc` -> `None` on sway, `kdotool` -> `None` on KDE (gated on the KDE
   session marker + pinned binary);
   AT-SPI2 -> `None`; CPU -> OpenVINO -> CUDA -> ROCm -> `None`; layer-shell ->
-  `None` for overlay; wl-clipboard -> `None` for clipboard).
+  `None` for overlay; wl-clipboard-rs -> `None` for clipboard).
 - **Negative-argument tests**per tool: missing required field, wrong type,
   out-of-range coordinates, oversized strings.
 
@@ -159,7 +159,7 @@ evidence remains Hyprland/wlr-only**(Tier 2.1); sway, KDE, GNOME,
 Wayfire/river, and clipboard-helper runs are implemented and unit-tested
 but not yet smoke-tested on real sessions - add Tier-2 jobs as seats
 become available (sway session on `$SWAYSOCK`; KDE/GNOME window-IPC sessions;
-a wl-clipboard-equipped Wayland seat).
+a data-control-equipped Wayland seat).
 
 ## CI Matrix
 

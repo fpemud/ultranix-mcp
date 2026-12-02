@@ -284,7 +284,7 @@ than restating it:
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
 | UI Automation | AT-SPI2 via `atspi` crate -> `None` |
 | Vision | `ort` ONNX: CPU EP -> OpenVINO/CUDA/ROCm EPs behind `vision-openvino`/`vision-cuda`/`vision-rocm` features (`ort/load-dynamic` + `ORT_DYLIB_PATH`) -> `None` |
-| Clipboard | Wayland: `wl-clipboard-rs` in-process data-control (`WlClipboard`, needs `WAYLAND_DISPLAY`) -> `None` |
+| Clipboard | Wayland: `wl-clipboard-rs` in-process data-control (`WlClipboard`, needs `WAYLAND_DISPLAY` + a running clipboard manager) -> `None` |
 
 **hyprctl IPC:**`WindowProvider` speaks JSON over the Unix socket at
 `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` (the same wire
@@ -341,14 +341,15 @@ it is an arbitrary-JS primitive and a security hazard.
 `floating`/`fullscreen` report `None` (not in the `List()` payload).
 Backend name `"gnome-shell"`.
 
-**Clipboard (in-process):**`WlClipboard` speaks `ext-data-control-v1` /
-`wlr-data-control-unstable-v1` directly through `wl-clipboard-rs` - no helper
-binary. Reads, MIME enumeration and clearing run on a `spawn_blocking`
-thread bounded by the subprocess budget. Writes re-exec the server binary in
-a hidden `--clipboard-daemon` mode that owns and serves the selection until
-another client takes it (the `wl-copy` persistence behavior), with the payload
-over a pipe, never argv. Reads are text-first - binary MIME payloads never
-cross the provider boundary.
+**Clipboard (in-process, manager-gated):**`WlClipboard` speaks
+`ext-data-control-v1` / `wlr-data-control-unstable-v1` directly through
+`wl-clipboard-rs` - no helper binary. Reads, MIME enumeration, writes and
+clearing run on a `spawn_blocking` thread bounded by the subprocess budget.
+The backend registers only while a clipboard manager (`wl-clip-persist`,
+`cliphist`, ...) is running: the manager is what keeps the selection alive
+after this server exits, so without it the clipboard tools report
+`ProviderUnavailable` and the agent does not use them. Reads are text-first -
+binary MIME payloads never cross the provider boundary.
 
 ### 6. Caching
 
@@ -444,7 +445,7 @@ On KDE/GNOME Wayland there is no capture/input backend: those tools answer
 | **D-Bus**| `zbus` | AT-SPI2 accessibility bus; GNOME Shell Window Calls extension |
 | **Accessibility**| `atspi` | AT-SPI2 client |
 | **Compositor IPC**| Unix socket JSON (hyprctl wire protocol); sway i3-flavoured binary IPC | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`; `$SWAYSOCK` |
-| **Clipboard**| `wl-clipboard-rs` | in-process `ext-data-control-v1`/`wlr-data-control`; writes self-reexec a serving child (pipe payload) |
+| **Clipboard**| `wl-clipboard-rs` | in-process `ext-data-control-v1`/`wlr-data-control`; backend gated on a running clipboard manager |
 | **ML inference**| `ort` (ONNX Runtime) | EPs: CPU -> OpenVINO -> CUDA -> ROCm; OCR + OWL-ViT |
 | **Serialization**| `serde` / `serde_json` | schemas, manifests |
 | **Logging**| `tracing` + `tracing-subscriber` | verbosity via `ULTRANIX_MCP_LOG_LEVEL` |

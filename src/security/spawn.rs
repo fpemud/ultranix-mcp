@@ -91,7 +91,7 @@ pub fn command(bin: &Path, args: &[&str]) -> tokio::process::Command {
 /// `cmd` spawned with both streams piped, drained *while* the child
 /// runs, and bounded by `dur`. Same contract as [`std_output_within`]:
 /// stdout and stderr are capped at [`MAX_STDOUT`] each (a giant
-/// `wl-paste` selection cannot OOM the server) but drained to EOF so
+/// a giant subprocess payload cannot OOM the server) but drained to EOF so
 /// the child never blocks on a full pipe and deadlocks the wait. On
 /// expiry the child is killed (`kill_on_drop`) and an error is
 /// returned.

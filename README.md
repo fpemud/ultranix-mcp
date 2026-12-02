@@ -102,7 +102,7 @@ tool surface testable without a Wayland session.
 | `WindowProvider` | Window list/focus/move/close | `hyprctl` IPC socket (new vs. ultrawin) |
 | `VisionProvider` | OCR, icon finding | `ort` (ONNX Runtime; CPU, OpenVINO, CUDA, ROCm EPs) |
 | `OverlayProvider` | `screen_highlight` overlay | `zwlr_layer_shell_v1` (Wayland-only) |
-| `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (Wayland) | **Backend priority ladder.**At startup the server detects the session via
+| `ClipboardProvider` | Clipboard read/write | `wl-clipboard-rs` (in-process Wayland data-control, manager-gated) | **Backend priority ladder.**At startup the server detects the session via
 `XDG_CURRENT_DESKTOP` plus compositor signatures
 (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `WAYFIRE_SOCKET`,
 `KDE_SESSION_VERSION`, ...) resolving Hyprland, sway, Wayfire, river, KDE,
@@ -258,8 +258,9 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 - Linux with a Wayland session - verified on **CachyOS (Arch) + Hyprland**
 - [Rust](https://rustup.rs/) 1.98+ (2024 edition; verified on 1.98.1)
 - Session tools used at runtime: `hyprctl`, `grim`, `slurp`
-- Optional: an AT-SPI2 accessibility bus (UI inspection), `wl-clipboard`
-  (`wl-copy`/`wl-paste` - clipboard tools on Wayland), `kdotool` (window
+- Optional: an AT-SPI2 accessibility bus (UI inspection), a running
+  clipboard manager (`wl-clip-persist`/`cliphist` - clipboard tools,
+  in-process `wl-clipboard-rs`), `kdotool` (window
   tools on KDE),
   `riverctl` (river focused-view geometry; enumeration and per-window
   control come from wlroots foreign-toplevel when advertised), the GNOME

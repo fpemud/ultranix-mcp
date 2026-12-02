@@ -61,7 +61,7 @@ canonical normative fallback-chain table lives in
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
 | `WindowProvider` | Window enumeration and control | `hyprctl` IPC (`hyprctl -j`) over `$XDG_RUNTIME_DIR/hypr/` sockets | sway IPC over `$SWAYSOCK` (`SwayWindow`, backend name `"sway-ipc"`) on sway sessions; wayfire `ipc`/`ipc-rules` socket over `$WAYFIRE_SOCKET` (`WayfireWindow`, backend name `"wayfire-ipc"`, v1.4.0) on Wayfire sessions; `riverctl` subprocess + `zwlr_foreign_toplevel_manager_v1` composite (`RiverWindow`, backend name `"riverctl"`, v1.4.0/composite later) on river sessions - `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry while foreign-toplevel supplies enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` via `wlr-toplevel-N` ids (without the protocol, `get_windows`/`get_active_window` keep their honest `isError` results and `window_control` is focused-view only; absolute `x,y`/`w,h` always error - river has no absolute form); `zwlr_foreign_toplevel_manager_v1` also serves directly as the shared `WlrToplevelWindow` fallback rung (backend name `"wlr-toplevel"`) behind the compositor-specific providers on Hyprland/sway/Wayfire and as the sole window rung on unknown wlroots sessions; GNOME "Window Calls" extension over D-Bus (`GnomeShellWindow`, backend name `"gnome-shell"`, v1.4.0) on GNOME sessions - requires the extension installed (`org.gnome.Shell.Extensions.Windows`); `kdotool` subprocess (`KdotoolWindow`, backend name `"kdotool"`) on KDE sessions (it drives KWin on Wayland); `None` elsewhere |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
-| `ClipboardProvider` | Clipboard read/write | `wl-copy`/`wl-paste` (`wl-clipboard`, backend name `"wl-clipboard"`) on Wayland | - |
+| `ClipboardProvider` | Clipboard read/write | `wl-clipboard-rs` in-process data-control (`ext-data-control-v1`/`wlr-data-control`, backend name `"wl-clipboard-rs"`) on Wayland, gated on a running clipboard manager | - |
 | Server core | Timing, session state, plugin macros | tokio timers, `~/.ultranix-mcp/` plugin store | - |
 
 ## Tool Summary
@@ -1430,19 +1430,22 @@ diagnostics, not to flush state. Shipped at v1.2.0.
 ## Clipboard Tools
 
 Clipboard tools read and write the desktop clipboard through
-`ClipboardProvider` (shipped at v1.2.0). The backend ladder is
-`wl-copy`/`wl-paste` (the `wl-clipboard` package) on Wayland sessions.
-Helpers are spawned through the pinned, env-scrubbed path
-(`wl-copy`, `wl-paste` are provider-internal pins); write
-payloads are fed over **stdin, never argv**, so copied secrets cannot leak
-through the process list.
+`ClipboardProvider` (shipped at v1.2.0, in-process since the clipboard
+migration). The backend is `wl-clipboard-rs` speaking
+`ext-data-control-v1`/`wlr-data-control-unstable-v1` directly on Wayland -
+no helper binary. Reads, MIME enumeration and clearing run on a
+`spawn_blocking` thread bounded by the subprocess budget. The backend only
+registers while a clipboard manager (`wl-clip-persist`, `cliphist`, ...) is
+running - it is what keeps the selection alive after this server exits.
+Without a manager the clipboard tools report `ProviderUnavailable`, so the
+agent does not use them.
 
 Reads are **text-first by design**: `clipboard_get` surfaces UTF-8 text
 only - binary MIME payloads never cross the provider boundary. A
 non-text or empty clipboard reads as `text: null`.
 
-When no clipboard backend resolved (headless session, or no helper pinned
-at startup) all three tools return `-32010 ProviderUnavailable` with
+When no clipboard backend resolved (headless session, or no clipboard
+manager running) all three tools return `-32010 ProviderUnavailable` with
 `data.provider = "ClipboardProvider"`.
 
 ### `clipboard_get`
@@ -1516,8 +1519,9 @@ report empty).
 **Returns**: `text` - `"Clipboard cleared"`.
 
 **Errors**: `ProviderUnavailable`. The Wayland clear
-primitive is `wl-copy --clear`; when the helper was absent at pin time the
-tool reports `ProviderUnavailable`.
+primitive is `wl-clipboard-rs` `copy::clear` (drops the selection so the
+compositor reports no owner); without data-control the tool reports
+`ProviderUnavailable`.
 
 ---
 
@@ -1673,7 +1677,7 @@ bypass:
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
 | 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; `grim`/`slurp` subprocess capture) | no new tools - widens where existing ones work |
-| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
+| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard-rs), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
 | 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
 | 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); per-window capture via `ext-foreign-toplevel-image-capture-source` | `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
 

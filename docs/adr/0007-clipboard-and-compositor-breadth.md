@@ -11,8 +11,9 @@ Three post-v1.1 roadmap items share one architectural seam - the provider
 registry and backend ladders:
 
 1. **Clipboard tools.**`ultramac`/`ultrawin` expose clipboard read/write;
-   Linux has no clipboard API - only `wl-clipboard` subprocesses or a raw
-   `wl_data_device` seat grab. Clipboard writes
+   Linux has no clipboard API - only a raw `wl_data_device` seat grab or,
+   on wlroots, a `wlr-data-control` client (originally the `wl-clipboard`
+   helpers, now the in-process `wl-clipboard-rs` crate). Clipboard writes
    silently replace user state, and clipboard reads can carry secrets, so
    payloads must be bounded.
 2. **Compositor breadth.**v1.1 detection ordered Hyprland -> generic wlroots
@@ -30,8 +31,11 @@ registry and backend ladders:
   `get_text`, `set_text`, `clear`, `list_mimes`. Text-first: binary
   clipboard payloads do not cross the provider boundary; text is capped at
   **1 MiB**.
-- **Clipboard ladder**(ADR 0004 extension): Wayland -> `wl-copy`/`wl-paste`
-  -> `None`.
+- **Clipboard ladder**(ADR 0004 extension): Wayland -> `wl-clipboard-rs`
+  (in-process data-control) -> `None`. *(Superseded by the in-process
+  migration: the backend registers only while a clipboard manager such as
+  `wl-clip-persist` is running - the manager keeps the selection alive after
+  the MCP server exits.)*
 - **`SessionKind` detection**expands to Hyprland, Sway, Wayfire, river,
   KDE, GNOME, Other - detected from instance signatures and socket env vars,
   not just `XDG_CURRENT_DESKTOP`. New rungs: `SwayWindow` over raw sway

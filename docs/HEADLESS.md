@@ -150,7 +150,8 @@ weston lacks `wlr-screencopy`: `screenshot`/`screen_info` honestly return
 Capture (wlr-screencopy -> real PNGs of the HEADLESS-1 output), input
 (wlr virtual pointer/keyboard -> real events to clients on the nested
 session), window (sway IPC / hyprctl), overlay (layer-shell), clipboard
-(wl-clipboard serves the nested session's selection), AT-SPI (tree is
+(`wl-clipboard-rs` in-process, when a clipboard manager is running),
+AT-SPI (tree is
 real but only contains apps you launch into the session), vision
 (ONNX on captured frames). Capture comes from the nested compositor's
 wlr protocols or `grim`; no session bus service beyond AT-SPI2 is needed.

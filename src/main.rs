@@ -45,22 +45,11 @@ struct Cli {
     /// Force mock providers regardless of detected backends (testing).
     #[arg(long)]
     mock: bool,
-
-    /// Internal: serve the clipboard payload on stdin until another client
-    /// takes the selection. Used by the clipboard backend's self-reexec.
-    #[arg(long, hide = true)]
-    clipboard_daemon: bool,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-
-    // Clipboard child: no logging/state bootstrap - stdout is the parent's
-    // readiness pipe and must stay clean.
-    if cli.clipboard_daemon {
-        return ultranix_mcp::providers::clipboard::serve_clipboard_stdin();
-    }
 
     // stdout is the JSON-RPC channel on stdio - diagnostics go to stderr.
     let base = tracing_subscriber::registry()

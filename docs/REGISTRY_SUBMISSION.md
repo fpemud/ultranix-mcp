@@ -77,7 +77,7 @@ ultranix-mcp
   extension (`gnome-shell`, v1.4.0 - extension install required); KDE/GNOME
   Wayland have no capture/input backend)
 - Optional: AT-SPI2 enabled for `get_ui_tree`/`find_element`;
-  `wl-clipboard` (`wl-copy`/`wl-paste`) for the
+  a data-control compositor (`wl-clipboard-rs`, in-process) for the
   clipboard tools; `riverctl` (ships with river) for the river window
   rung
 - No Node/Python dependency - single static Rust binary

@@ -44,7 +44,7 @@ Requirements:
   availability decides.
 - **Per-provider fallback chains:**
 
-  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-copy`/`wl-paste` (Wayland) -> `None` *(v1.2.0 - ADR 0007)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
+  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-clipboard-rs` (in-process data-control) -> `None` *(v1.2.0 - ADR 0007; in-process since the clipboard migration)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
   Detection & Fallback) - this ADR is the decision record; the architecture
   doc carries the live table.*
 

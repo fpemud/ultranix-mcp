@@ -25,8 +25,9 @@ respectful, inclusive, and constructive.
 - **Session tools**used by backends: `hyprctl`,
   `grim`, `slurp`
 - **Optional**:
-  - `wl-clipboard` (`wl-copy`/`wl-paste`) - clipboard tools on Wayland
-    (v1.2.0+)
+  - a data-control compositor + a running clipboard manager
+    (`wl-clip-persist`/`cliphist`) - clipboard tools, in-process
+    `wl-clipboard-rs`
   - `at-spi2-core` - accessibility tree backend
   - ONNX Runtime libraries - only when building with vision features
 
@@ -205,8 +206,8 @@ ultranix-mcp/
 **Always:**sanitize tool input, respect the runtime access-control policy
 (`--readonly`/`--allow-tools`/`--deny-tools`, default role; denied calls
 return `-32018`/`-32019` with a `denial_reason`), and keep
-provider-internal helper binaries (`grim`, `slurp`, `hyprctl`, `wl-copy`,
-`wl-paste`, `kdotool`, `riverctl`) pinned to absolute paths at startup and
+provider-internal helper binaries (`grim`, `slurp`, `hyprctl`,
+`kdotool`, `riverctl`) pinned to absolute paths at startup and
 spawned only by provider code.
 
 **Never:**execute arbitrary shell commands, trust client input, expose

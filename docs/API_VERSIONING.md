@@ -195,7 +195,7 @@ publishes an extension block:
         "ultranix": {
           "toolSurfaceVersion": "2.0",
           "categories": ["mouse", "keyboard", "vision", "automation", "admin", "clipboard"],
-          "providers": ["wlr-screencopy", "wlr-virtual-input", "atspi2", "hyprctl", "ort", "wl-clipboard"],
+          "providers": ["wlr-screencopy", "wlr-virtual-input", "atspi2", "hyprctl", "ort", "wl-clipboard-rs"],
           "features": {
             "spatialFocus": true,
             "imageContent": true
