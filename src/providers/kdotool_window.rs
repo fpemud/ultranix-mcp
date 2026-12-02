@@ -21,7 +21,7 @@
 //! Fields the library does not report (`workspace`, `floating`, `fullscreen`,
 //! `monitor`) keep their honest defaults rather than being guessed.
 //!
-//! [`WindowBackend::Kdotool`]: crate::backend::detect::WindowBackend::Kdotool
+//! [`WindowBackend::Kdotool`]: crate::backend::WindowBackend::Kdotool
 
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;

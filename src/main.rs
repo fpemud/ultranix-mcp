@@ -5,7 +5,7 @@ use clap::Parser;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
-use ultranix_mcp::backend::detect::{SessionInfo, detect_providers};
+use ultranix_mcp::backend::{SessionInfo, detect_providers};
 use ultranix_mcp::providers::Providers;
 use ultranix_mcp::security::SecurityContext;
 use ultranix_mcp::security::policy::Policy;
