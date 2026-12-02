@@ -1,9 +1,9 @@
 //! Runtime state directory - `~/.ultranix-mcp/` with XDG-aware overrides.
 //!
-//! Layout:
-//! ```text
-//! <root>/models/       ONNX vision models (Phase 3)
-//! ```
+//! ONNX vision models are not stored here - they are provided by the
+//! `sci-ml/onnx-vision-models` package at `/usr/share/onnx-vision-models`.
+//! The state root serves the plugin manifest directory and any other
+//! per-user runtime data.
 //!
 //! Root resolution precedence (spec-canonical - docs pin `~/.ultranix-mcp/`):
 //! 1. `ULTRANIX_MCP_STATE_DIR` - explicit override (tests, packaging)
@@ -17,8 +17,8 @@
 //! between two candidate locations.
 //!
 //! Every directory in the layout is created - or tightened, if it already
-//! exists - to mode `0700`: models are server-owned and must never be
-//! group/other-readable.
+//! exists - to mode `0700`: the state root is server-owned and must never
+//! be group/other-readable.
 
 use std::ffi::OsString;
 use std::fs;
@@ -27,7 +27,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 /// Subdirectories [`StateDir::bootstrap`] guarantees, all mode `0700`.
-pub const SUBDIRS: [&str; 1] = ["models"];
+/// The ONNX model slot moved to the system package; the state root is
+/// otherwise just the plugin manifest directory.
+pub const SUBDIRS: [&str; 0] = [];
 
 /// A resolved, bootstrapped runtime state root.
 #[derive(Debug, Clone)]
@@ -90,11 +92,6 @@ impl StateDir {
     /// The resolved state root.
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    /// `<root>/models` - ONNX vision models.
-    pub fn models_dir(&self) -> PathBuf {
-        self.root.join("models")
     }
 }
 
@@ -228,7 +225,7 @@ mod tests {
         let dir = StateDir::at(&root);
         dir.ensure_layout().unwrap();
         dir.ensure_layout().unwrap();
-        assert!(dir.models_dir().is_dir());
+        assert!(dir.root().is_dir());
         fs::remove_dir_all(&root).ok();
     }
 
@@ -237,12 +234,11 @@ mod tests {
     fn ensure_layout_tightens_loose_existing_dir() {
         use std::os::unix::fs::PermissionsExt;
         let root = temp_path("loose");
-        fs::create_dir_all(root.join("models")).unwrap();
+        fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
 
         StateDir::at(&root).ensure_layout().unwrap();
         assert_eq!(mode_of(&root), 0o700);
-        assert_eq!(mode_of(&root.join("models")), 0o700);
         fs::remove_dir_all(&root).ok();
     }
 
@@ -250,7 +246,6 @@ mod tests {
     fn path_accessors() {
         let dir = StateDir::at("/tmp/whatever");
         assert_eq!(dir.root(), Path::new("/tmp/whatever"));
-        assert_eq!(dir.models_dir(), Path::new("/tmp/whatever/models"));
     }
 
     #[test]
@@ -259,7 +254,7 @@ mod tests {
         let dir = StateDir::at(&root);
         dir.ensure_layout().unwrap();
 
-        let nested = root.join("models").join("deep").join("weight.bin");
+        let nested = root.join("deep").join("weight.bin");
         dir.ensure_parent(&nested).unwrap();
         #[cfg(unix)]
         assert_eq!(mode_of(nested.parent().unwrap()), 0o700);
@@ -285,7 +280,7 @@ mod tests {
         }
 
         assert_eq!(dir.root(), root.as_path());
-        assert!(dir.models_dir().is_dir());
+        assert!(dir.root().is_dir());
         fs::remove_dir_all(&root).ok();
     }
 
@@ -311,7 +306,7 @@ mod tests {
         }
 
         assert_eq!(dir.root(), home.join(".ultranix-mcp").as_path());
-        assert!(dir.models_dir().starts_with(home.join(".ultranix-mcp")));
+        assert!(dir.root().is_dir());
         fs::remove_dir_all(&home).ok();
     }
 

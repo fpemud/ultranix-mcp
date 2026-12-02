@@ -46,12 +46,11 @@
 //! (model downloads) must not run on a runtime worker thread.
 
 use std::fs;
-use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use dashmap::DashMap;
 use image::{ImageFormat, RgbImage, imageops::FilterType};
@@ -59,7 +58,6 @@ use ort::ep::ExecutionProviderDispatch;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
-use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
 use crate::traits::{Detection, Frame, Rect, VisionProvider};
@@ -81,8 +79,13 @@ struct ModelSpec {
     file_name: &'static str,
 }
 
-/// System model root - distro packages install weights here.
-const MODELS_DIR: &str = "/usr/share/ultranix-mcp/models";
+/// OCR model root - `rapidocr-onnx-models` package install prefix. Shared,
+/// distro-owned location (not ultranix-mcp-specific).
+const OCR_MODELS_DIR: &str = "/usr/share/rapidocr-onnx-models";
+
+/// OWL-ViT model root - `owlvit-onnx-models` package install prefix. Shared,
+/// distro-owned location (not ultranix-mcp-specific).
+const ICON_MODELS_DIR: &str = "/usr/share/owlvit-onnx-models";
 
 /// PP-OCRv4 text detector (DB head), dynamic HxW input `x`, output
 /// `sigmoid_0.tmp_0` - a `[1,1,H,W]` text-probability map.
@@ -177,7 +180,6 @@ const _: () = {
 };
 
 struct Inner {
-    state: StateDir,
     ocr: OnceLock<Result<OcrEngine, String>>,
     icon: OnceLock<Result<IconEngine, String>>,
     /// Detection-result cache (ARCHITECTURE §6): blake3-keyed, TTL
@@ -202,13 +204,11 @@ impl OnnxVision {
     /// and verifies ONNX Runtime can initialize, **without**downloading
     /// any model. `None` -> the `vision` slot stays unavailable.
     pub fn new() -> Option<Self> {
-        let state = StateDir::bootstrap().ok()?;
         if !ort_probe() {
             return None;
         }
         Some(Self {
             inner: Arc::new(Inner {
-                state,
                 ocr: OnceLock::new(),
                 icon: OnceLock::new(),
                 cache: DashMap::new(),
@@ -346,12 +346,11 @@ impl Inner {
     }
 
     fn init_ocr(&self) -> Result<OcrEngine> {
-        let dir = self.state.models_dir();
-        let det_path = ensure_model(&dir, &OCR_DET)?;
-        let rec_path = ensure_model(&dir, &OCR_REC)?;
-        let keys_path = ensure_model(&dir, &OCR_KEYS)?;
+        let det_path = ensure_model(OCR_MODELS_DIR, &OCR_DET)?;
+        let rec_path = ensure_model(OCR_MODELS_DIR, &OCR_REC)?;
+        let keys_path = ensure_model(OCR_MODELS_DIR, &OCR_KEYS)?;
         let keys = load_keys(&keys_path)?;
-        info!(?dir, "vision: loading OCR sessions");
+        info!(?OCR_MODELS_DIR, "vision: loading OCR sessions");
         Ok(OcrEngine {
             det: Mutex::new(build_session(&det_path)?),
             rec: Mutex::new(build_session(&rec_path)?),
@@ -367,12 +366,11 @@ impl Inner {
     }
 
     fn init_icon(&self) -> Result<IconEngine> {
-        let dir = self.state.models_dir();
-        let model = ensure_model(&dir, &OWL_MODEL)?;
-        let tok = ensure_model(&dir, &OWL_TOKENIZER)?;
+        let model = ensure_model(ICON_MODELS_DIR, &OWL_MODEL)?;
+        let tok = ensure_model(ICON_MODELS_DIR, &OWL_TOKENIZER)?;
         let tokenizer = tokenizers::Tokenizer::from_file(&tok)
             .map_err(|e| anyhow!("load OWL-ViT tokenizer: {e}"))?;
-        info!(?dir, "vision: loading OWL-ViT session");
+        info!(?ICON_MODELS_DIR, "vision: loading OWL-ViT session");
         Ok(IconEngine {
             session: Mutex::new(build_session(&model)?),
             tokenizer,
@@ -590,106 +588,18 @@ fn lock(s: &Mutex<Session>) -> Result<MutexGuard<'_, Session>> {
 // Model download + verification (runs on blocking threads only)
 // ---------------------------------------------------------------------------
 
-/// Ensure `<dir>/<spec.file_name>` exists with the pinned SHA-256 and `0600`
-/// perms, downloading first if missing or corrupted. Writes go to a temp
-/// file in the same directory and are renamed into place, so a killed
-/// download can never leave a half-written model behind.
-fn ensure_model(dir: &Path, spec: &ModelSpec) -> Result<PathBuf> {
-    let dest = dir.join(spec.file_name);
+/// Ensure `<dir>/<spec.file_name>` exists. Models are system-installed by a
+/// distro package; ultranix-mcp never downloads anything. Returns the
+/// absolute path to the installed artifact.
+fn ensure_model(dir: &str, spec: &ModelSpec) -> Result<PathBuf> {
+    let dest = Path::new(dir).join(spec.file_name);
     if dest.is_file() {
-        match sha256_file(&dest) {
-            Ok(h) if h == spec.sha256 => return Ok(dest),
-            Ok(h) => {
-                warn!(file = spec.file_name, got = %h, "vision: checksum mismatch, re-downloading");
-                fs::remove_file(&dest).ok();
-            }
-            Err(e) => {
-                warn!(
-                    file = spec.file_name,
-                    "vision: unreadable cache entry ({e:#}), re-downloading"
-                );
-                fs::remove_file(&dest).ok();
-            }
-        }
+        return Ok(dest);
     }
-
-    fs::create_dir_all(dir).with_context(|| format!("creating models dir {}", dir.display()))?;
-    let tmp = dir.join(format!(".{}.part", spec.file_name));
-    info!(
-        url = spec.url,
-        file = spec.file_name,
-        "vision: downloading model"
+    bail!(
+        "vision model not installed: {} (install the distro model package)",
+        dest.display()
     );
-    fetch_to(spec.url, &tmp).with_context(|| format!("downloading {}", spec.url))?;
-
-    let got = sha256_file(&tmp).context("hash downloaded model")?;
-    if got != spec.sha256 {
-        fs::remove_file(&tmp).ok();
-        bail!(
-            "checksum mismatch for {}: expected {}, got {}",
-            spec.file_name,
-            spec.sha256,
-            got
-        );
-    }
-    set_private_file(&tmp)?;
-    fs::rename(&tmp, &dest)
-        .with_context(|| format!("rename {} -> {}", tmp.display(), dest.display()))?;
-    Ok(dest)
-}
-
-/// Fetch `url` into `path`. `file://` is supported for hermetic tests;
-/// everything else goes through `reqwest::blocking`.
-fn fetch_to(url: &str, path: &Path) -> Result<()> {
-    if let Some(src) = url.strip_prefix("file://") {
-        fs::copy(src, path).with_context(|| format!("copy {src}"))?;
-        return Ok(());
-    }
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        // Total request budget - a stalled download must not wedge the
-        // engine's OnceLock init forever.
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-        .context("build http client")?;
-    let mut resp = client
-        .get(url)
-        .send()
-        .and_then(|r| r.error_for_status())
-        .with_context(|| format!("GET {url}"))?;
-    let mut out = fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
-    resp.copy_to(&mut out)
-        .with_context(|| format!("stream {url}"))?;
-    out.flush().ok();
-    Ok(())
-}
-
-/// Streaming SHA-256 of a file -> lowercase hex.
-fn sha256_file(path: &Path) -> Result<String> {
-    let f = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut reader = BufReader::with_capacity(1 << 16, f);
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1 << 16];
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
-#[cfg(unix)]
-fn set_private_file(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("chmod 0600 {}", path.display()))
-}
-
-#[cfg(not(unix))]
-fn set_private_file(_path: &Path) -> Result<()> {
-    Ok(())
 }
 
 /// Load the CTC dictionary - one character per line; a line containing a
@@ -983,16 +893,6 @@ fn nms(mut dets: Vec<Detection>, thresh: f32) -> Vec<Detection> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn spec(file_name: &'static str, url: String, sha256: String) -> ModelSpec {
-        // Test-only constructor: ModelSpec holds &'static str for the consts;
-        // leaking the test strings keeps the struct simple.
-        ModelSpec {
-            file_name,
-            url: Box::leak(url.into_boxed_str()),
-            sha256: Box::leak(sha256.into_boxed_str()),
-        }
-    }
 
     fn tmp_dir(tag: &str) -> PathBuf {
         let dir =
@@ -1317,81 +1217,6 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    // --- download / verification (file:// only - no network in tests) ---
-
-    #[test]
-    fn sha256_file_matches_content() {
-        let dir = tmp_dir("sha");
-        let p = dir.join("x.bin");
-        fs::write(&p, b"hello").unwrap();
-        let h = sha256_file(&p).unwrap();
-        assert_eq!(h, format!("{:x}", Sha256::digest(b"hello")));
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn ensure_model_copies_verifies_and_locks_perms() {
-        let dir = tmp_dir("model-ok");
-        let src = dir.join("src.onnx");
-        let bytes = b"fake onnx bytes";
-        fs::write(&src, bytes).unwrap();
-        let hash = format!("{:x}", Sha256::digest(bytes));
-        let s = spec("m.onnx", format!("file://{}", src.display()), hash);
-
-        let dest = ensure_model(&dir.join("models"), &s).unwrap();
-        assert!(dest.is_file());
-        assert_eq!(fs::read(&dest).unwrap(), bytes);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
-        // Second call is a cache hit - same path, no re-copy needed.
-        assert_eq!(ensure_model(&dir.join("models"), &s).unwrap(), dest);
-        // Temp file cleaned up.
-        assert!(!dir.join("models").join(".m.onnx.part").exists());
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn ensure_model_rejects_checksum_mismatch() {
-        let dir = tmp_dir("model-bad");
-        let src = dir.join("src.onnx");
-        fs::write(&src, b"tampered").unwrap();
-        let s = spec(
-            "m.onnx",
-            format!("file://{}", src.display()),
-            "0".repeat(64),
-        );
-        let err = ensure_model(&dir.join("models"), &s).unwrap_err();
-        assert!(err.to_string().contains("checksum mismatch"));
-        assert!(!dir.join("models").join("m.onnx").exists());
-        assert!(!dir.join("models").join(".m.onnx.part").exists());
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn fetch_to_supports_file_urls() {
-        let dir = tmp_dir("fetch");
-        let src = dir.join("src.bin");
-        fs::write(&src, b"payload").unwrap();
-        let dest = dir.join("out.bin");
-        fetch_to(&format!("file://{}", src.display()), &dest).unwrap();
-        assert_eq!(fs::read(&dest).unwrap(), b"payload");
-        // A missing source errors rather than creating a partial file.
-        assert!(
-            fetch_to(
-                &format!("file://{}/missing.bin", dir.display()),
-                &dir.join("nope.bin"),
-            )
-            .is_err()
-        );
-        fs::remove_dir_all(&dir).ok();
-    }
-
     #[test]
     fn ort_probe_is_panic_free() {
         // The probe is `catch_unwind`-guarded: it must return a bool
@@ -1411,27 +1236,6 @@ mod tests {
         let garbage = dir.join("g.onnx");
         fs::write(&garbage, b"this is not an onnx model").unwrap();
         assert!(build_session(&garbage).is_err());
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn ensure_model_redownloads_corrupted_cache() {
-        let dir = tmp_dir("model-fix");
-        let models = dir.join("models");
-        fs::create_dir_all(&models).unwrap();
-        let dest = models.join("m.onnx");
-        fs::write(&dest, b"corrupt").unwrap();
-
-        let src = dir.join("src.onnx");
-        let bytes = b"good bytes";
-        fs::write(&src, bytes).unwrap();
-        let s = spec(
-            "m.onnx",
-            format!("file://{}", src.display()),
-            format!("{:x}", Sha256::digest(bytes)),
-        );
-        ensure_model(&models, &s).unwrap();
-        assert_eq!(fs::read(&dest).unwrap(), bytes);
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -1530,7 +1334,6 @@ mod tests {
         // the OnceLocks stay untouched and no model is fetched.
         let dir = tmp_dir("cache-hit");
         let inner = Inner {
-            state: StateDir::at(dir.join("state")),
             ocr: OnceLock::new(),
             icon: OnceLock::new(),
             cache: DashMap::new(),
@@ -1581,7 +1384,6 @@ mod tests {
         let dir = tmp_dir("live");
         let vision = OnnxVision {
             inner: Arc::new(Inner {
-                state: StateDir::at(dir.join("state")),
                 ocr: OnceLock::new(),
                 icon: OnceLock::new(),
                 cache: DashMap::new(),
