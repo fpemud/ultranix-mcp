@@ -52,9 +52,9 @@ fn set_session(his: Option<&str>, runtime: Option<&std::path::Path>) {
     }
 }
 
-const CLIENTS: &str = r#"[{"pid":123,"class":"Alacritty","title":"term","x":10,"y":20,"width":800,"height":600,"workspace":2,"floating":false,"fullscreen":false,"monitor":0},{"pid":456,"class":"Firefox","title":"web","x":0,"y":0,"width":1920,"height":1080,"workspace":1,"floating":false,"fullscreen":true,"monitor":1}]"#;
+const CLIENTS: &str = r#"[{"address":"0x55a1","pid":123,"class":"Alacritty","title":"term","at":[10,20],"size":[800,600],"workspace":{"id":2,"name":"2"},"floating":false,"fullscreen":0,"monitor":0,"focusHistoryID":0},{"address":"0x55a2","pid":456,"class":"Firefox","title":"web","at":[0,0],"size":[1920,1080],"workspace":{"id":1,"name":"1"},"floating":false,"fullscreen":1,"monitor":1,"focusHistoryID":1}]"#;
 
-const ACTIVE: &str = r#"{"pid":123,"class":"Alacritty","title":"term","x":10,"y":20,"width":800,"height":600,"workspace":2,"floating":false,"fullscreen":false,"monitor":0}"#;
+const ACTIVE: &str = r#"{"address":"0x55a1","pid":123,"class":"Alacritty","title":"term","at":[10,20],"size":[800,600],"workspace":{"id":2,"name":"2"},"floating":false,"fullscreen":0,"monitor":0,"focusHistoryID":0}"#;
 
 #[tokio::test]
 async fn hyprctl_new_requires_instance_signature() {
@@ -166,7 +166,7 @@ async fn hyprctl_dispatch_rejects_bad_window_id() {
         .dispatch("close", "0xdeadbeef;touch /tmp/pwn", &serde_json::json!({}))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("bad window id"), "{err}");
+    assert!(err.to_string().contains("invalid window id"), "{err}");
 }
 
 #[tokio::test]
@@ -186,7 +186,7 @@ async fn hyprctl_socket_error_paths() {
     // `listener` above already handled one request; bind a second socket
     // by swapping HIS so the provider re-discovers it.
     let his2 = unique_his();
-    let sock = dir.join("hypr").join(&his2).join(".socket.sock");
+    let sock = dir.path().join("hypr").join(&his2).join(".socket.sock");
     std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
     drop(listener2);
     let listener2 = UnixListener::bind(&sock).unwrap();
@@ -206,7 +206,7 @@ async fn malformed_socket_reply_is_an_error() {
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
 
-    serve_once(listener, "[{\"class\":123}]");
+    serve_once(listener, "{\"foo\":1}");
     let p = HyprctlWindow::new().unwrap();
     assert!(p.list_windows().await.is_err());
 }

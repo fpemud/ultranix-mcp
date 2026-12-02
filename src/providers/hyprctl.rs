@@ -136,9 +136,21 @@ pub(crate) fn discover_socket() -> Option<PathBuf> {
     if !valid_instance_signature(&his) {
         return None;
     }
+    // Pick the first candidate that is actually a socket. A connect probe
+    // is deliberately avoided here: it would open a real connection to a
+    // fresh listener (consuming the single accept a hermetic test server
+    // sets up) and is a side effect for the session compositor too. The
+    // request path fails cleanly if the socket turns out to be stale.
     socket_candidates(&his)
         .into_iter()
-        .find(|p| std::os::unix::net::UnixStream::connect(p).is_ok())
+        .find(|p| {
+            std::fs::metadata(p)
+                .map(|m| {
+                    use std::os::unix::fs::FileTypeExt;
+                    m.file_type().is_socket()
+                })
+                .unwrap_or(false)
+        })
 }
 
 /// One socket round-trip: connect, write the request verbatim, half-close,

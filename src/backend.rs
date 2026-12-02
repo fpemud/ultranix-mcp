@@ -822,30 +822,31 @@ mod tests {
     #[test]
     fn is_wlroots_covers_all_four_compositors() {
         let wlroots = [
-            fake_env(&[("HYPRLAND_INSTANCE_SIGNATURE", "sig_1")]),
-            fake_env(&[("SWAYSOCK", "/tmp/sway.sock")]),
-            fake_env(&[("XDG_CURRENT_DESKTOP", "Wayfire")]),
-            fake_env(&[("XDG_CURRENT_DESKTOP", "river")]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("HYPRLAND_INSTANCE_SIGNATURE", "sig_1")]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("SWAYSOCK", "/tmp/sway.sock")]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "Wayfire")]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "river")]),
         ];
         for env in wlroots {
             assert!(SessionInfo::from_env(env).expect("should be usable").kind.is_wlroots());
         }
         let not_wlroots = [
-            fake_env(&[("XDG_CURRENT_DESKTOP", "KDE")]),
-            fake_env(&[("XDG_CURRENT_DESKTOP", "GNOME")]),
-            fake_env(&[("XDG_CURRENT_DESKTOP", "XFCE")]),
-            fake_env(&[]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "KDE")]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "GNOME")]),
+            fake_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "XFCE")]),
         ];
         for env in not_wlroots {
-            assert!(SessionInfo::from_env(env).is_none());
+            assert!(!SessionInfo::from_env(env).expect("should be usable").kind.is_wlroots());
         }
+        // No display at all -> unusable.
+        assert!(SessionInfo::from_env(fake_env(&[])).is_none());
     }
 
     #[test]
     fn kind_detection_precedence() {
         // Signature beats desktop name; SWAYSOCK beats a stale desktop.
         let s = SessionInfo::from_env(fake_env(&[
-            ("XDG_SESSION_TYPE", "wayland"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
             ("HYPRLAND_INSTANCE_SIGNATURE", "sig_1"),
             ("XDG_CURRENT_DESKTOP", "sway:Hyprland"),
             ("SWAYSOCK", "/tmp/sway.sock"),
@@ -853,7 +854,7 @@ mod tests {
         assert_eq!(s.kind, SessionKind::Hyprland);
 
         let s = SessionInfo::from_env(fake_env(&[
-            ("XDG_SESSION_TYPE", "wayland"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
             ("SWAYSOCK", "/tmp/sway.sock"),
             ("XDG_CURRENT_DESKTOP", "GNOME"),
         ])).expect("should be usable");
@@ -958,13 +959,15 @@ mod tests {
         // XDG_CURRENT_DESKTOP=Hyprland without the instance signature
         // (e.g. stale env in a nested session) must not gate hyprctl on.
         let s = SessionInfo::from_env(fake_env(&[
-            ("XDG_SESSION_TYPE", "wayland"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
             ("XDG_CURRENT_DESKTOP", "Hyprland"),
-        ]));
+        ]))
+        .expect("a display makes the session usable");
         assert_ne!(s.kind, SessionKind::Hyprland);
+        assert_eq!(s.kind, SessionKind::Other);
         // Not hyprctl - but the session still looks wlroots-ish, so the
         // generic foreign-toplevel rung applies.
-        assert_eq!(plan_backends(None).window, vec![WindowBackend::WlrToplevel]);
+        assert_eq!(plan_backends(Some(&s)).window, vec![WindowBackend::WlrToplevel]);
     }
 
     #[test]
