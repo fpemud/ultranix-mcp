@@ -508,7 +508,6 @@ mod tests {
 
     #[test]
     fn with_pins_rejects_hostile_signature() {
-        let _env = crate::test_env::lock();
         // Socket-only: a path-traversal signature must be rejected before
         // it can escape the `.../hypr/<HIS>/` join.
         let pins = crate::security::whitelist::PinnedBins::default();

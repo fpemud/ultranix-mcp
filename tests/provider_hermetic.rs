@@ -10,10 +10,6 @@ use std::thread;
 use ultranix_mcp::providers::hyprctl::HyprctlWindow;
 use ultranix_mcp::traits::WindowProvider;
 
-fn lock_env() -> ultranix_mcp::test_env::EnvMutexGuard {
-    ultranix_mcp::test_env::lock()
-}
-
 fn unique_his() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -62,7 +58,6 @@ const ACTIVE: &str = r#"{"pid":123,"class":"Alacritty","title":"term","x":10,"y"
 
 #[tokio::test]
 async fn hyprctl_new_requires_instance_signature() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     // No socket and no binary: absence of the session marker alone
     // disqualifies the rung.
@@ -72,7 +67,6 @@ async fn hyprctl_new_requires_instance_signature() {
 
 #[tokio::test]
 async fn hyprctl_new_returns_none_without_socket() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     set_session(Some(&unique_his()), Some(dir.path()));
     // No binary fallback exists any more: the socket is mandatory.
@@ -81,7 +75,6 @@ async fn hyprctl_new_returns_none_without_socket() {
 
 #[tokio::test]
 async fn hyprctl_socket_list_windows_roundtrip() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
@@ -103,7 +96,6 @@ async fn hyprctl_socket_list_windows_roundtrip() {
 
 #[tokio::test]
 async fn hyprctl_socket_active_window_roundtrip() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
@@ -120,7 +112,6 @@ async fn hyprctl_socket_active_window_roundtrip() {
 
 #[tokio::test]
 async fn hyprctl_socket_dispatch_roundtrip() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
@@ -137,7 +128,6 @@ async fn hyprctl_socket_dispatch_roundtrip() {
 
 #[tokio::test]
 async fn hyprctl_dispatch_rejects_unknown_action_before_ipc() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
@@ -166,7 +156,6 @@ async fn hyprctl_dispatch_rejects_unknown_action_before_ipc() {
 
 #[tokio::test]
 async fn hyprctl_dispatch_rejects_bad_window_id() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
@@ -182,7 +171,6 @@ async fn hyprctl_dispatch_rejects_bad_window_id() {
 
 #[tokio::test]
 async fn hyprctl_socket_error_paths() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));
@@ -214,7 +202,6 @@ async fn hyprctl_socket_error_paths() {
 
 #[tokio::test]
 async fn malformed_socket_reply_is_an_error() {
-    let _g = lock_env();
     let dir = tempfile::tempdir().unwrap();
     let (his, listener) = fake_hyprland(dir.path());
     set_session(Some(&his), Some(dir.path()));

@@ -150,7 +150,6 @@ mod tests {
 
     #[test]
     fn new_requires_plasma_6() {
-        let _env = crate::test_env::lock();
         let saved = std::env::var_os("KDE_SESSION_VERSION");
         unsafe { std::env::set_var("KDE_SESSION_VERSION", "5") };
         assert!(KdotoolWindow::new().is_none());

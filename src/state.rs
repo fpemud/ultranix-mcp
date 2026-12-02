@@ -261,14 +261,13 @@ mod tests {
         fs::remove_dir_all(&root).ok();
     }
 
-    // --- env-mutating bootstrap tests (serialized via test_env::lock) ---
+    // --- env-mutating bootstrap tests ---
 
     #[test]
     fn bootstrap_honors_state_dir_override() {
-        let _env = crate::test_env::lock();
         let root = temp_path("env-override");
 
-        // SAFETY: serialized by test_env::lock; vars restored before unlock.
+        // SAFETY: env vars restored before the test ends.
         unsafe {
             std::env::set_var("ULTRANIX_MCP_STATE_DIR", &root);
             std::env::remove_var("XDG_STATE_HOME");
@@ -286,12 +285,11 @@ mod tests {
 
     #[test]
     fn bootstrap_falls_back_to_home() {
-        let _env = crate::test_env::lock();
         let home = temp_path("env-home");
         fs::create_dir_all(&home).unwrap();
 
         let saved_home = std::env::var_os("HOME");
-        // SAFETY: serialized by test_env::lock; HOME restored before unlock.
+        // SAFETY: HOME restored before the test ends.
         unsafe {
             std::env::remove_var("ULTRANIX_MCP_STATE_DIR");
             std::env::remove_var("XDG_STATE_HOME");
@@ -312,7 +310,6 @@ mod tests {
 
     #[test]
     fn bootstrap_ignores_xdg_state_home() {
-        let _env = crate::test_env::lock();
         let xdg = temp_path("env-xdg");
         let home = temp_path("env-home-xdg");
         fs::create_dir_all(&xdg).unwrap();
@@ -320,7 +317,7 @@ mod tests {
 
         let saved_xdg = std::env::var_os("XDG_STATE_HOME");
         let saved_home = std::env::var_os("HOME");
-        // SAFETY: serialized by test_env::lock; vars restored before unlock.
+        // SAFETY: env vars restored before the test ends.
         unsafe {
             std::env::remove_var("ULTRANIX_MCP_STATE_DIR");
             std::env::set_var("XDG_STATE_HOME", &xdg);

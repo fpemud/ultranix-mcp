@@ -1,0 +1,11 @@
+# Force the test harness to a single thread.
+#
+# Several tests mutate process-global environment variables
+# (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, XDG_CURRENT_DESKTOP,
+# ULTRANIX_MCP_STATE_DIR, ...). The lib test harness runs tests on parallel
+# threads by default, so without serialization one test's set_var could
+# leak into another's assertions. The RUST_TEST_THREADS env var (read by the
+# standard test harness) is the cargo-config way to pin this without a
+# command-line flag on every `cargo test`.
+[env]
+RUST_TEST_THREADS = "1"

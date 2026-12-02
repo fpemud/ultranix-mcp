@@ -944,7 +944,6 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_lock)] // env must stay pinned for the whole call
     async fn secured_dispatch_routes_exposed_tool_by_name() {
-        let _env = crate::test_env::lock();
         // End-to-end through call_tool_secured: the ambient store is
         // the registry - pin ULTRANIX_MCP_STATE_DIR to this test's
         // root. The env is process-wide, so keep the window tight and

@@ -188,7 +188,6 @@ mod tests {
 
     #[test]
     fn new_is_none_without_session_vars() {
-        let _env = crate::test_env::lock();
         // SAFETY: test-only env mutation, restored before returning -
         // the same pattern the sibling gate tests in wlr_capture.rs use.
         let saved_w = std::env::var_os("WAYLAND_DISPLAY");

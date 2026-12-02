@@ -1136,7 +1136,6 @@ mod tests {
 
     #[test]
     fn new_is_none_without_wayland_display() {
-        let _env = crate::test_env::lock();
         // SAFETY: test-only env mutation. No other test in this crate reads
         // WAYLAND_DISPLAY concurrently (live compositor tests are #[ignore]d),
         // and the variable is restored before returning.

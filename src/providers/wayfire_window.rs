@@ -924,7 +924,6 @@ mod tests {
 
     #[test]
     fn new_accepts_env_socket() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let dir = tempfile::tempdir().unwrap();
         // Bound but never accepted - the connect-probe succeeds on the
@@ -941,7 +940,6 @@ mod tests {
 
     #[test]
     fn new_rejects_env_socket_outside_socket_root() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let dir = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
@@ -958,7 +956,6 @@ mod tests {
 
     #[test]
     fn new_rejects_non_socket_env_path() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let dir = tempfile::tempdir().unwrap();
         let regular = dir.path().join("regular.sock");
@@ -979,7 +976,6 @@ mod tests {
 
     #[test]
     fn new_guesses_socket_under_runtime_dir() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         let _listener =

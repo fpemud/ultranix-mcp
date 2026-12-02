@@ -855,7 +855,6 @@ mod tests {
 
     #[test]
     fn new_accepts_socket_under_runtime_dir() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         // Bound but never accepted - the connect-probe succeeds on the
@@ -871,7 +870,6 @@ mod tests {
 
     #[test]
     fn new_rejects_socket_outside_runtime_dir() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
@@ -886,7 +884,6 @@ mod tests {
 
     #[test]
     fn new_rejects_non_socket_paths() {
-        let _env_lock = crate::test_env::lock();
         let _env = SavedEnv::capture();
         let rt = tempfile::tempdir().unwrap();
         let regular = rt.path().join("regular.sock");
