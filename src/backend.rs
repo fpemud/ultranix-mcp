@@ -90,10 +90,6 @@ pub struct SessionInfo {
     /// Raw `XDG_CURRENT_DESKTOP` value (e.g. `"Hyprland"`, `"GNOME"`,
     /// `"sway:wlroots"`). `None` when unset or empty.
     pub desktop: Option<String>,
-    /// `HYPRLAND_INSTANCE_SIGNATURE` is present and non-empty - the
-    /// authoritative Hyprland signal (also gates the hyprctl window
-    /// backend, whose IPC socket lives under `$XDG_RUNTIME_DIR/hypr/<sig>`).
-    pub is_hyprland: bool,
     /// `WAYLAND_DISPLAY` (e.g. `"wayland-1"`), `None` when unset/empty.
     pub wayland_display: Option<String>,
 }
@@ -125,8 +121,7 @@ impl SessionInfo {
                     .contains(&needle.to_ascii_lowercase())
             })
         };
-        let is_hyprland = non_empty("HYPRLAND_INSTANCE_SIGNATURE").is_some();
-        let kind = if is_hyprland {
+        let kind = if non_empty("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             SessionKind::Hyprland
         } else if non_empty("SWAYSOCK").is_some() || dhas("sway") {
             SessionKind::Sway
@@ -145,7 +140,6 @@ impl SessionInfo {
         Some(Self {
             kind,
             desktop,
-            is_hyprland,
             wayland_display,
         })
     }
@@ -374,7 +368,6 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
     tracing::info!(
         session_kind = ?session.kind,
         desktop = session.desktop.as_deref().unwrap_or("<unset>"),
-        is_hyprland = session.is_hyprland,
         is_wlroots = session.kind.is_wlroots(),
         wayland_display = session.wayland_display.as_deref().unwrap_or("<unset>"),
         "session probed"
@@ -612,7 +605,7 @@ mod tests {
             ("WAYLAND_DISPLAY", "wayland-1"),
             ("DISPLAY", ":1"),
         ])).expect("hyprland should be a usable Wayland session");
-        assert!(s.is_hyprland);
+        assert_eq!(s.kind, SessionKind::Hyprland);
         assert_eq!(s.desktop.as_deref(), Some("Hyprland"));
         assert_eq!(s.wayland_display.as_deref(), Some("wayland-1"));
         assert!(s.desktop_contains("hyprland"));
@@ -639,7 +632,6 @@ mod tests {
             ("WAYLAND_DISPLAY", "wayland-0"),
         ])).expect("labwc wayland session should be usable");
         assert_eq!(s.kind, SessionKind::Other);
-        assert!(!s.is_hyprland);
         assert!(!s.kind.is_wlroots());
         assert!(s.desktop_contains("labwc"));
         assert!(!s.desktop_contains("kde"));
@@ -673,7 +665,6 @@ mod tests {
             let s = SessionInfo::from_env(env).expect("sway should be a usable Wayland session");
             assert_eq!(s.kind, SessionKind::Sway);
             assert!(s.kind.is_wlroots());
-            assert!(!s.is_hyprland);
 
             let plan = plan_backends(Some(&s));
             assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
@@ -970,7 +961,7 @@ mod tests {
             ("XDG_SESSION_TYPE", "wayland"),
             ("XDG_CURRENT_DESKTOP", "Hyprland"),
         ]));
-        assert!(!s.is_hyprland);
+        assert_ne!(s.kind, SessionKind::Hyprland);
         // Not hyprctl - but the session still looks wlroots-ish, so the
         // generic foreign-toplevel rung applies.
         assert_eq!(plan_backends(None).window, vec![WindowBackend::WlrToplevel]);
