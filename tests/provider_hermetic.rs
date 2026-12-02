@@ -1,5 +1,5 @@
-//! Hermetic provider tests - fake `grim`/`slurp`/`hyprctl` executables on a
-//! tempdir `PATH` plus a fake Hyprland IPC socket bound under a tempdir
+//! Hermetic provider tests - fake `hyprctl` executables on a tempdir
+//! `PATH` plus a fake Hyprland IPC socket bound under a tempdir
 //! `XDG_RUNTIME_DIR`, so neither the real compositor nor the real binaries
 //! are required.
 //!
@@ -25,7 +25,6 @@
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::PermissionsExt;
@@ -35,10 +34,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::json;
-use ultranix_mcp::providers::grim_capture::GrimCapture;
 use ultranix_mcp::providers::hyprctl::HyprctlWindow;
 use ultranix_mcp::security::whitelist::PinnedBins;
-use ultranix_mcp::traits::{CaptureProvider, Rect, WindowProvider};
+use ultranix_mcp::traits::{Rect, WindowProvider};
 
 /// Serializes every env/PATH-mutating test in this binary. Non-mutating
 /// tests could skip it, but keeping the rule uniform avoids a future test
@@ -98,43 +96,6 @@ impl Drop for EnvGuard {
 // Fixtures
 // ---------------------------------------------------------------------------
 
-/// Canonical 1×1 RGBA PNG, base64-embedded so the test file stays
-/// self-contained (70 bytes decoded).
-const PNG_1X1_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-
-/// Minimal base64 decoder (no dev-dep just for one fixture).
-fn b64decode(s: &str) -> Vec<u8> {
-    let mut acc = 0u32;
-    let mut nbits = 0u32;
-    let mut out = Vec::new();
-    for b in s.bytes() {
-        if b == b'=' {
-            break;
-        }
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            other => panic!("bad base64 byte {other:#x}"),
-        };
-        acc = (acc << 6) | u32::from(v);
-        nbits += 6;
-        if nbits >= 8 {
-            nbits -= 8;
-            out.push((acc >> nbits) as u8);
-        }
-    }
-    out
-}
-
-fn png_1x1() -> Vec<u8> {
-    let png = b64decode(PNG_1X1_B64);
-    assert_eq!(&png[..4], b"\x89PNG");
-    png
-}
-
 /// Write `body` as an executable file named `name` inside `dir`.
 fn write_exe(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::io::Write;
@@ -164,30 +125,6 @@ fn path_with(dir: &Path) -> OsString {
         p.push(rest);
     }
     p
-}
-
-/// A `grim [-g geom] <out.png>` lookalike: writes the PNG fixture to its
-/// last argv. Builtins only (`while`/`shift`/`printf`), so it works even
-/// with a stripped-down `PATH`.
-fn grim_script() -> String {
-    // PNG bytes as a `printf` format string: printable bytes verbatim,
-    // the rest as fixed-width octal escapes (always 3 digits so a trailing
-    // literal digit can't merge into an escape).
-    let mut fmt = String::new();
-    for b in png_1x1() {
-        match b {
-            b'%' => fmt.push_str("%%"),
-            b'\\' => fmt.push_str("\\\\"),
-            b'\'' => fmt.push_str("'\\''"),
-            0x20..=0x7e => fmt.push(b as char),
-            _ => write!(fmt, "\\{b:03o}").unwrap(),
-        }
-    }
-    format!(
-        "#!/bin/sh\n\
-         while [ $# -gt 1 ]; do shift; done\n\
-         printf '{fmt}' > \"$1\"\n"
-    )
 }
 
 /// Fake `hyprctl`: `hyprctl -j <sub>` prints `<dir>/reply-<sub>`; any other
@@ -289,166 +226,6 @@ fn stop_hyprland(sock: &Path, server: std::thread::JoinHandle<()>) {
     s.write_all(b"bye").unwrap();
     s.shutdown(Shutdown::Write).unwrap();
     server.join().unwrap();
-}
-
-// ---------------------------------------------------------------------------
-// grim
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn grim_full_capture_returns_real_png() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap();
-    write_exe(dir.path(), "grim", &grim_script());
-    env.set("PATH", path_with(dir.path()));
-
-    let cap =
-        GrimCapture::with_pins(&PinnedBins::resolve()).expect("fake grim must resolve on PATH");
-    let frame = cap.capture_frame(None).await.unwrap();
-    assert_eq!(&frame.png[..4], b"\x89PNG");
-    assert_eq!((frame.width, frame.height), (1, 1));
-    // The bytes are the fixture verbatim - a real decode happened.
-    assert_eq!(frame.png, png_1x1());
-}
-
-#[tokio::test]
-async fn grim_region_capture_pipes_slurp_geometry_into_grim() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap();
-    // slurp supplies the `-g` geometry; grim still writes the fixture to
-    // its last argv, so an end-to-end success proves both spawns ran.
-    write_exe(dir.path(), "grim", &grim_script());
-    write_exe(dir.path(), "slurp", "#!/bin/sh\necho '0,0 2x2'\n");
-    env.set("PATH", path_with(dir.path()));
-
-    let cap = GrimCapture::with_pins(&PinnedBins::resolve()).unwrap();
-    let frame = cap
-        .capture_frame(Some(Rect {
-            x: 5,
-            y: 6,
-            w: 7,
-            h: 8,
-        }))
-        .await
-        .unwrap();
-    assert_eq!((frame.width, frame.height), (1, 1));
-}
-
-#[tokio::test]
-async fn grim_region_capture_fails_with_slurp() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap();
-    write_exe(dir.path(), "grim", &grim_script());
-    write_exe(dir.path(), "slurp", "#!/bin/sh\nexit 1\n");
-    env.set("PATH", path_with(dir.path()));
-
-    let cap = GrimCapture::with_pins(&PinnedBins::resolve()).unwrap();
-    let rect = Rect {
-        x: 0,
-        y: 0,
-        w: 10,
-        h: 10,
-    };
-    let err = cap.capture_frame(Some(rect)).await.unwrap_err();
-    assert!(
-        err.to_string().contains("slurp cancelled or failed"),
-        "{err}"
-    );
-
-    // Empty stdout from a "successful" slurp is also an error.
-    write_exe(dir.path(), "slurp", "#!/bin/sh\nprintf '\\n'\n");
-    let err = cap.capture_frame(Some(rect)).await.unwrap_err();
-    assert!(err.to_string().contains("empty geometry"), "{err}");
-}
-
-#[tokio::test]
-async fn grim_failure_and_garbage_output_are_errors() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap();
-    env.set("PATH", path_with(dir.path()));
-
-    write_exe(dir.path(), "grim", "#!/bin/sh\nexit 1\n");
-    let cap = GrimCapture::with_pins(&PinnedBins::resolve()).unwrap();
-    let err = cap.capture_frame(None).await.unwrap_err();
-    assert!(err.to_string().contains("grim exited"), "{err}");
-
-    // Exit 0 but not a PNG - the decode guard must reject it.
-    write_exe(
-        dir.path(),
-        "grim",
-        "#!/bin/sh\nwhile [ $# -gt 1 ]; do shift; done\necho nope > \"$1\"\n",
-    );
-    let err = cap.capture_frame(None).await.unwrap_err();
-    assert!(err.to_string().contains("not a PNG"), "{err}");
-}
-
-#[tokio::test]
-async fn grim_without_extras_uses_rect_geometry_and_reports_no_cursor() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap();
-    write_exe(dir.path(), "grim", &grim_script());
-    // PATH is only the tempdir: grim resolves, slurp/hyprctl can't - and
-    // the builtin-only grim script still runs.
-    env.set("PATH", dir.path());
-
-    let cap = GrimCapture::with_pins(&PinnedBins::resolve()).unwrap();
-    // No slurp -> the requested rect goes verbatim to `grim -g`.
-    let frame = cap
-        .capture_frame(Some(Rect {
-            x: 1,
-            y: 2,
-            w: 3,
-            h: 4,
-        }))
-        .await
-        .unwrap();
-    assert_eq!((frame.width, frame.height), (1, 1));
-
-    let err = cap.cursor_position().await.unwrap_err();
-    assert!(err.to_string().contains("hyprctl not on PATH"), "{err}");
-    let err = cap.screen_info().await.unwrap_err();
-    assert!(err.to_string().contains("hyprctl not on PATH"), "{err}");
-}
-
-#[tokio::test]
-async fn grim_cursor_and_screen_info_via_fake_hyprctl() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap();
-    write_exe(dir.path(), "grim", &grim_script());
-    write_exe(dir.path(), "hyprctl", &hyprctl_script(dir.path()));
-    write_reply(dir.path(), "cursorpos", "{\"x\":11,\"y\":22}");
-    write_reply(
-        dir.path(),
-        "monitors",
-        r#"[{"name":"eDP-1","width":1920,"height":1080}]"#,
-    );
-    env.set("PATH", path_with(dir.path()));
-
-    let cap = GrimCapture::with_pins(&PinnedBins::resolve()).unwrap();
-    assert_eq!(cap.cursor_position().await.unwrap(), (11, 22));
-    let info = cap.screen_info().await.unwrap();
-    assert_eq!(info[0]["name"], json!("eDP-1"));
-
-    // Non-zero exit / unparseable replies surface as errors.
-    write_reply(dir.path(), "cursorpos", "garbage");
-    assert!(cap.cursor_position().await.is_err());
-    std::fs::write(dir.path().join("fail"), "").unwrap();
-    assert!(cap.screen_info().await.is_err());
-}
-
-#[test]
-fn grim_new_returns_none_when_absent_from_path() {
-    let _env = env_guard();
-    let mut env = EnvGuard::new();
-    let dir = tempfile::tempdir().unwrap(); // empty - no grim anywhere
-    env.set("PATH", dir.path());
-    assert!(GrimCapture::with_pins(&PinnedBins::resolve()).is_none());
 }
 
 // ---------------------------------------------------------------------------

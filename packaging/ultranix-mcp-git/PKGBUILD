@@ -16,8 +16,6 @@ optdepends=(
   'wl-clipboard: Wayland clipboard tools (wl-copy/wl-paste) used by the clipboard backend'
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
-  'grim: whitelisted system_command capture helper (wlroots)'
-  'slurp: whitelisted system_command region-picker (wlroots)'
   'kdotool: KDE KWin window-management helper'
 )
 provides=('ultranix-mcp')

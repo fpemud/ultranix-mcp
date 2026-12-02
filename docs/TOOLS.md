@@ -16,9 +16,8 @@ manifest `tool` sections that register first-class entries in `tools/list`
   stdin/stdout. There is no listener or client credential.
 - **Naming**: all tools are `snake_case`; category prefixes (`mouse_*`,
   `key_*`, `screen_*`, `get_*`) are part of the stable public contract
-- **State directory**: `~/.ultranix-mcp/` - model files (`models/`),
-  plugin manifests (`plugins/*.json`), and screenshot/grim scratch frames
-  (`captures/`, unlinked after use).
+- **State directory**: `~/.ultranix-mcp/` - model files (`models/`) and
+  plugin manifests (`plugins/*.json`).
 
 ---
 
@@ -55,7 +54,7 @@ canonical normative fallback-chain table lives in
 
 | Provider | Responsibility | Primary mechanism | Fallback chain |
 | --- | --- | --- | --- |
-| `CaptureProvider` | Screenshots, pixel reads | `wlr-screencopy` | `grim`/`slurp` -> `None` |
+| `CaptureProvider` | Screenshots, pixel reads | `wlr-screencopy` | `None` |
 | `OverlayProvider` | Highlight overlays | `wlr-layer-shell` (`zwlr_layer_shell_v1`, `overlay` layer) | - (returns `ProviderUnavailable` when the compositor lacks layer-shell) |
 | `InputProvider` | Pointer and keyboard injection | `wlr-virtual-pointer` + `virtual-keyboard` (zwlr_virtual_pointer_manager_v1 / virtual-keyboard-unstable-v1) | `None` |
 | `UIAutomationProvider` | Accessibility tree, element search, AT-SPI action invocation | AT-SPI2 via the `atspi` crate over D-Bus | - (returns `ProviderUnavailable` when the AT-SPI bus is absent) |
@@ -214,20 +213,11 @@ at the exact keystroke.
 
 ### Capture Output Writes
 
-Capture tools and capture-adjacent helper binaries (`grim`, `slurp`)
-never write to a caller-chosen path directly. The server creates a
-**fresh `mktemp`-style directory**(mode `0700`) per capture under
-`~/.ultranix-mcp/captures/` (preferred) - falling back to `/tmp` (also
-`0700`) when the state directory is unavailable - and passes the spawned
-binary a path inside that directory. Because the directory is freshly
-created, unpredictable, and owner-only, a same-UID attacker cannot
-pre-place a symlink inside it: this closes the canonicalize-then-write
-TOCTOU window that spawned binaries cannot close themselves (`O_NOFOLLOW`
-applies to server-side opens only). When the server itself opens the file
-(e.g. to return image content), it uses `O_NOFOLLOW` and mode `0600`.
-Files are unlinked after the tool returns, including on error paths;
-systemd `PrivateTmp=yes` is recommended on top (see
-[THREAT_MODEL.md §4.6](THREAT_MODEL.md)).
+Capture tools never write to a caller-chosen path. Frames are copied into
+an anonymous, unlinked temp file used as a `wl_shm` pool backing store and
+decoded in memory; no helper binary is spawned and no capture directory
+exists. systemd `PrivateTmp=yes` is still recommended as defense in depth
+(see [THREAT_MODEL.md §4.6](THREAT_MODEL.md)).
 
 
 ### Destructive-Action Consent
@@ -1674,7 +1664,7 @@ bypass:
 | 1 - Hyprland I/O + security scaffolding | wlr capture+input, hyprctl windowing; input sanitization | all mouse & keyboard tools; `screenshot`, `screen_info`, `color_at`; `sleep`, `mouse_move_path`; `window_control`, `get_windows`, `get_active_window` |
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
-| 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; `grim`/`slurp` subprocess capture) | no new tools - widens where existing ones work |
+| 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; in-process protocol capture) | no new tools - widens where existing ones work |
 | 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard-rs), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` window provider on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
 | 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (`riverctl`, focused-view-only rung - `window_control` on `"focused"`/`close` + relative deltas), and GNOME Window Calls (`gnome-shell`) window providers; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
 | 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river composite provider (foreign-toplevel enumeration + `riverctl` geometry); per-window capture via `ext-foreign-toplevel-image-capture-source` | `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |

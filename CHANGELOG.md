@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`grim`/`slurp` capture fallback removed.** Screenshot capture is now
+  always in-process (`wlr-screencopy`); the `GrimCapture` provider, the
+  `CaptureBackend::Grim` rung, the `captures/` scratch directory and its
+  `~/.ultranix-mcp/captures/` state entry are gone. The provider-internal
+  pinned-binary set is now `hyprctl`, `kdotool`, `riverctl`.
 - Removed enterprise/governance features: audit log (audit.jsonl +
   ULTRANIX_MCP_AUDIT_SECRET), encrypted action history (history.json +
   ULTRANIX_MCP_HISTORY_SECRET), consent gate (consent_token / -32015),
@@ -21,8 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   streaming capture session (`copy_with_damage`), and the `notify`
   server-initiated per-frame notification path are gone. `screenshot`
   remains and still supports `{window}` single-frame capture
-  (ext-image-copy-capture); the `captures/` state directory remains as
-  the screenshot/grim scratch dir. The `ulid` dependency is removed;
+  (ext-image-copy-capture). The `ulid` dependency is removed;
   `blake3`/`sha2` remain for ONNX model hashing. Tool surface reduced
   from 34 to **32 tools in 6 categories** (vision 12).
 - **Streamable HTTP transport** - the server is now stdio-only. The

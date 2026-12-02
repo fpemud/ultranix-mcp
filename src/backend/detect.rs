@@ -15,8 +15,8 @@
 //!    `pub fn new() -> Option<Self>` runtime availability check, and
 //!    registers (with `tracing::info!`) the first one that says yes.
 //!
-//! Live rungs: `providers::wlr_capture`, `providers::grim_capture`,
-//! `providers::hyprctl`, `providers::sway_window`,
+//! Live rungs: `providers::wlr_capture`, `providers::hyprctl`,
+//! `providers::sway_window`,
 //! `providers::kdotool_window` and `providers::wlr_input` are all wired
 //! below. Each backend's `pub fn new() -> Option<Self>` performs its own
 //! runtime availability probe (protocol advertisement, IPC socket,
@@ -197,8 +197,6 @@ impl SessionInfo {
 pub enum CaptureBackend {
     /// wlr-screencopy-unstable-v1 (wayland-rs protocol backend).
     Wlr,
-    /// `grim`/`slurp` subprocess fallback for wlroots compositors.
-    Grim,
 }
 
 /// Ordered candidates for the input slot.
@@ -285,10 +283,8 @@ pub struct DetectionPlan {
 /// Map a session snapshot onto the per-slot fallback ladders.
 ///
 /// Ladder policy (per spec):
-/// - capture: `Wlr -> Grim -> None` on wlroots and unknown Wayland
-///   sessions; empty on KDE/GNOME Wayland (they implement neither
-///   wlr-screencopy nor grim-compatible protocols, so probing those
-///   rungs could never succeed).
+/// - capture: `Wlr -> None` on wlroots and unknown Wayland sessions;
+///   empty on KDE/GNOME Wayland (they do not implement wlr-screencopy).
 /// - input: `Wlr -> None` on wlroots and unknown Wayland; empty on
 ///   KDE/GNOME Wayland.
 /// - window: `Hyprctl -> WlrToplevel -> None` on Hyprland; `SwayIpc ->
@@ -319,7 +315,7 @@ pub fn plan_backends(session: &SessionInfo) -> DetectionPlan {
 
     let capture = match session.session_type {
         SessionType::Wayland if compositor_native => vec![],
-        SessionType::Wayland => vec![CaptureBackend::Wlr, CaptureBackend::Grim],
+        SessionType::Wayland => vec![CaptureBackend::Wlr],
         SessionType::Headless => vec![],
     };
 
@@ -456,7 +452,7 @@ pub fn detect_providers(session: &SessionInfo) -> Providers {
     providers
 }
 
-/// Walk the capture ladder: `Wlr -> Grim -> None`.
+/// Walk the capture ladder: `Wlr -> None`.
 fn detect_capture(
     candidates: &[CaptureBackend],
 ) -> Option<(Arc<dyn CaptureProvider>, &'static str)> {
@@ -466,12 +462,6 @@ fn detect_capture(
                 if let Some(p) = crate::providers::wlr_capture::WlrCapture::new() {
                     tracing::info!(backend = "wlr-screencopy", "capture provider registered");
                     return Some((Arc::new(p), "wlr-screencopy"));
-                }
-            }
-            CaptureBackend::Grim => {
-                if let Some(p) = crate::providers::grim_capture::GrimCapture::new() {
-                    tracing::info!(backend = "grim", "capture provider registered");
-                    return Some((Arc::new(p), "grim"));
                 }
             }
         }
@@ -651,17 +641,8 @@ mod tests {
         assert!(s.desktop_contains("hyprland"));
 
         let plan = plan_backends(&s);
-        assert_eq!(
-            plan.capture,
-            vec![
-                CaptureBackend::Wlr,
-                CaptureBackend::Grim,
-            ]
-        );
-        assert_eq!(
-            plan.input,
-            vec![InputBackend::Wlr]
-        );
+        assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
+        assert_eq!(plan.input, vec![InputBackend::Wlr]);
         assert_eq!(
             plan.window,
             vec![WindowBackend::Hyprctl, WindowBackend::WlrToplevel]
@@ -689,17 +670,8 @@ mod tests {
         assert!(!s.desktop_contains("kde"));
 
         let plan = plan_backends(&s);
-        assert_eq!(
-            plan.capture,
-            vec![
-                CaptureBackend::Wlr,
-                CaptureBackend::Grim,
-            ]
-        );
-        assert_eq!(
-            plan.input,
-            vec![InputBackend::Wlr]
-        );
+        assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
+        assert_eq!(plan.input, vec![InputBackend::Wlr]);
         // labwc is wlroots-based - foreign-toplevel is its window rung.
         assert_eq!(plan.window, vec![WindowBackend::WlrToplevel]);
         assert_eq!(plan.overlay, vec![OverlayBackend::WlrLayerShell]);
@@ -729,17 +701,8 @@ mod tests {
             assert!(!s.is_hyprland);
 
             let plan = plan_backends(&s);
-            assert_eq!(
-                plan.capture,
-                vec![
-                    CaptureBackend::Wlr,
-                    CaptureBackend::Grim,
-                ]
-            );
-            assert_eq!(
-                plan.input,
-                vec![InputBackend::Wlr]
-            );
+            assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
+            assert_eq!(plan.input, vec![InputBackend::Wlr]);
             assert_eq!(
                 plan.window,
                 vec![WindowBackend::SwayIpc, WindowBackend::WlrToplevel]
@@ -768,17 +731,8 @@ mod tests {
             assert!(s.is_wlroots());
 
             let plan = plan_backends(&s);
-            assert_eq!(
-                plan.capture,
-                vec![
-                    CaptureBackend::Wlr,
-                    CaptureBackend::Grim,
-                ]
-            );
-            assert_eq!(
-                plan.input,
-                vec![InputBackend::Wlr]
-            );
+            assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
+            assert_eq!(plan.input, vec![InputBackend::Wlr]);
             // Wayfire's `ipc` plugin exposes `list-views` + view ops over
             // `$WAYFIRE_SOCKET` - a real window rung.
             assert_eq!(
@@ -800,17 +754,8 @@ mod tests {
         assert!(s.is_wlroots());
 
         let plan = plan_backends(&s);
-        assert_eq!(
-            plan.capture,
-            vec![
-                CaptureBackend::Wlr,
-                CaptureBackend::Grim,
-            ]
-        );
-        assert_eq!(
-            plan.input,
-            vec![InputBackend::Wlr]
-        );
+        assert_eq!(plan.capture, vec![CaptureBackend::Wlr,]);
+        assert_eq!(plan.input, vec![InputBackend::Wlr]);
         // riverctl manages the *focused* view - a partial rung; list/
         // active window calls error honestly at the provider.
         assert_eq!(

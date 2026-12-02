@@ -270,8 +270,8 @@ impl Dispatch<wl_shm::WlShm, ()> for State {
 // event. `WlBuffer` has one: `release`, which compositors send once they
 // are done reading SHM contents. Wayfire does this routinely; a panic here
 // would abort mid-roundtrip and abandon the frame without `destroy()`,
-// wedging the compositor's screencopy slot (grim then hangs session-wide
-// until a compositor restart). Swallow the events instead.
+// wedging the compositor's screencopy slot until a restart. Swallow the
+// events instead.
 delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore ZwlrScreencopyManagerV1);

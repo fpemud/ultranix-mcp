@@ -36,8 +36,6 @@ product, together with the tools that used it:
   with no `notify` and no streaming session.
 - `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`
   remain.
-- The `<state>/captures/` dir remains as the screenshot/grim scratch dir
-  (single-shot `capture-<rand>` dirs, unlinked after use).
 - Stable toplevel ids via `ext_foreign_toplevel_list_v1` remain in the
   window rung (`wlr-toplevel-<identifier>`), independent of the removed
   streaming session.

@@ -28,7 +28,7 @@ exit criteria gate the next.
 
 **Verified target environment:**CachyOS (Arch), Hyprland on Wayland,
 live AT-SPI2 bus, Rust 1.98.1.
-Installed session tools: `hyprctl`, `grim`, `slurp`. Optional:
+Installed session tool: `hyprctl`. Optional:
 Wayland data-control support (clipboard tools via in-process `wl-clipboard-rs`),
 `kdotool` (KDE window rung), `riverctl` (river window rung) - all
 provider-internal pins; the GNOME Window
@@ -95,8 +95,6 @@ root, no privileged helpers.
 
 - [x] `wayland-client` integration with `wlr-screencopy-unstable-v1` for
       in-process frame capture (`screenshot`, `screen_info`, `color_at`)
-- [x] `grim`/`slurp` fallback capture path for region selection and compositor
-      edge cases
 - [x] `InputProvider` on `zwlr_virtual_pointer_v1` (pointer motion, buttons,
       scroll) and `virtual-keyboard-unstable-v1` (text, key states,
       modifiers, keymap upload) - powers all `mouse_*`, `type_text`,
@@ -104,13 +102,13 @@ root, no privileged helpers.
 - [x] `WindowProvider` on the `hyprctl` IPC socket, parsing `hyprctl -j`
       JSON (`clients`, `activewindow`, `dispatch`, `workspaces`) for
       `get_windows`, `get_active_window`, `window_control`
-- [x] Backend-selection logic implementing the wlroots-native ->
-      `grim`/`slurp` -> `None` priority ladder
+- [x] Backend-selection logic implementing the wlroots-native -> `None`
+      priority ladder
 - [x] Security scaffolding - the server ships protected from day one:
       input sanitization (shell-metacharacter stripping, identifier
       length/charset validation); arg-constrained, absolute-path-pinned
-      command whitelist for `system_command` (`grim`, `slurp`,
-      `hyprctl` without `dispatch exec`/`exec-once`); narrowed path
+      command whitelist for provider-internal helpers (`hyprctl` without
+      `dispatch exec`/`exec-once`); narrowed path
       whitelist (`$XDG_RUNTIME_DIR`, `/tmp`,
       `~/.ultranix-mcp/**`); JSONL audit skeleton (`key_id`, `args_hash`,
       `prev_hash` chaining); and the destructive-tool consent gate
@@ -286,7 +284,7 @@ Off-Hyprland fallback paths and real distribution.
 ### Exit criteria
 
 - Server runs end-to-end on a non-Hyprland wlroots compositor via the
-  wlr/`grim` path
+  in-process wlr path
 - AUR package builds in a clean chroot; `cargo install ultranix-mcp` works
 - Integration tests pass in a nested compositor on CI
 

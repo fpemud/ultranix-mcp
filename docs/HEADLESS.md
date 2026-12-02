@@ -154,7 +154,7 @@ session), window (sway IPC / hyprctl), overlay (layer-shell), clipboard
 AT-SPI (tree is
 real but only contains apps you launch into the session), vision
 (ONNX on captured frames). Capture comes from the nested compositor's
-wlr protocols or `grim`; no session bus service beyond AT-SPI2 is needed.
+wlr protocols; no session bus service beyond AT-SPI2 is needed.
 
 ---
 

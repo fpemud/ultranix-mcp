@@ -6,7 +6,6 @@ pub mod atspi;
 pub mod clipboard;
 pub(crate) mod common;
 pub mod gnome_window;
-pub mod grim_capture;
 pub mod hyprctl;
 pub mod kdotool_window;
 pub mod mock;

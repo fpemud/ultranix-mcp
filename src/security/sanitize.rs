@@ -112,7 +112,7 @@ mod tests {
             "héllo wörld - ünïcode ok",
             "50%",
             "name@instance",
-            "/usr/bin/grim", // paths are fine as *strings*; no separate path policy
+            "/usr/bin/hyprctl", // paths are fine as *strings*; no separate path policy
         ] {
             assert_eq!(sanitize_arg(arg).unwrap(), arg, "should accept {arg:?}");
         }

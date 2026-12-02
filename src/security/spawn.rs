@@ -9,7 +9,7 @@
 //!   reach a child's environment.
 //! - **Bounded wait**- [`output_within`] / [`std_output_within`] wrap
 //!   the wait in a timeout and kill the child on expiry, so a wedged
-//!   `grim`/`hyprctl` cannot hang a tool call.
+//!   `hyprctl` cannot hang a tool call.
 
 use std::path::Path;
 use std::process::{Output, Stdio};
@@ -17,14 +17,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-/// Default subprocess budget - a healthy `grim`/`hyprctl` answers in
+/// Default subprocess budget - a healthy `hyprctl`/`kdotool` answers in
 /// milliseconds; five seconds bounds a wedged child without false
 /// positives.
 pub const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Budget for interactive helpers - `slurp` blocks on a user
-/// region-drag, so it gets a longer (still bounded) window.
-pub const INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `exec` fails `ETXTBSY` while the target is open for writing - a
 /// just-installed or mid-upgrade pinned helper, or a test fixture the
@@ -63,7 +59,7 @@ const PASS_ENV: &[&str] = &[
     // Resolution of relative helper names + per-user runtime paths.
     "PATH",
     "HOME",
-    // Wayland/compositor session for grim/slurp/hyprctl.
+    // Wayland/compositor session for hyprctl.
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",

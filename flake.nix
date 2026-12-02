@@ -85,8 +85,6 @@
             # Session tools the providers shell out to (optional at
             # runtime - the whitelist resolves whatever is present).
             hyprland
-            grim
-            slurp
             wl-clipboard
             sway
             kdotool

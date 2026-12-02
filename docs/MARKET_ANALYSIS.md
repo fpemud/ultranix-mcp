@@ -48,7 +48,7 @@ family.
   cross-compositor capability-probed fallback ladder, a runtime
   access-control policy, and a tri-OS sibling tool
   contract**- compositor protocols where they exist (Hyprland needs *zero*
-  privilege), `grim`/`slurp` capture on other wlroots sessions, AT-SPI2 for
+  privilege), in-process protocol capture on other wlroots sessions, AT-SPI2 for
   deterministic semantic targeting (`invoke_element` ships at v1.0.0), and
   input sanitization plus CLI-driven tool access control.
 
@@ -64,7 +64,7 @@ observability**(SIEM-able logs), **AT-SPI semantic UI**
 
 | Server / approach | Wayland-native | Hyprland IPC | Security layers | Observability | AT-SPI semantic UI | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | --- |
-| **ultranix-mcp**(this) | wlr protocols + grim/slurp | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/runtime access-control policy | | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 32 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
+| **ultranix-mcp**(this) | in-process wlr protocols | `hyprctl` + `sway-ipc` + `wayfire-ipc` + `gnome-shell` (Window Calls) + `kdotool`, window/workspace control (river is a focused-view-only rung - no list IPC) | sanitize/runtime access-control policy | | AT-SPI2 (Phase 2, incl. `invoke_element`) + ONNX vision fallback | Rust 2024, `rmcp`, 32 snake_case tools in 6 categories (+ dynamic plugin-exposed tools), stdio only |
 | **ultramac-mcp**(macOS sibling) | n/a | n/a | `umcp_*`, rate limit, sanitize, AES-256-GCM, audit | Prometheus, Winston logs | macOS AX tree + OCR/icon-find | Proves the governance model; TypeScript/Bun |
 | **UltraWin-MCP**(Windows sibling) | n/a | n/a | `uwcp_*` keys, audit, encrypted history | metrics | UIA3 cached tree | Proves the Rust trait-provider architecture ultranix-mcp adopts |
 | **hypruse**(IlyasKhallouki/hypruse) | `zwlr_virtual_pointer` + `wtype` + `grim` | `hyprctl` IPC window ops | none - no auth, audit, rate limit, encryption | | AT-SPI via `busctl`, incl. `click_ui` element actions | **Direct incumbent on the Hyprland wedge**- PyPI-listed; already ships AT-SPI actions and cursor-position workarounds; Hyprland-only, no governance |
@@ -100,7 +100,7 @@ ladder architecture.
    "Linux desktop automation" repos are quietly X11-fossils; their MCP
    wrappers inherit the limitation.
 2. **Fragmentation tax.**Correct Linux coverage needs a *ladder*:
-   wlr protocols -> grim/slurp - plus per-compositor
+   wlr protocols - plus per-compositor
    IPC. That is
    real engineering (a trait-provider architecture like UltraWin's), not a
    weekend wrapper - which is why the servers that *did* ship

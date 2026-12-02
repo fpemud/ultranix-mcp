@@ -22,8 +22,8 @@ respectful, inclusive, and constructive.
   compositor with its own `HYPRLAND_INSTANCE_SIGNATURE`.
 - **AT-SPI2 accessibility bus**- `org.a11y.Bus` on the session bus
   (required for `get_ui_tree`, `find_element`, and friends)
-- **Session tools**used by backends: `hyprctl`,
-  `grim`, `slurp`
+- **Session tools**used by backends: `hyprctl` (plus `kdotool` on KDE,
+  `riverctl` on river)
 - **Optional**:
   - a data-control compositor - clipboard tools, in-process
     `wl-clipboard-rs`
@@ -105,7 +105,7 @@ improvements
 ### 3. Architecture Decision Records
 
 Non-trivial design decisions get an ADR under `docs/adr/`. **Required**
-for: changes to the backend priority ladder (wlr-native -> `grim`/`slurp` -> `None`),
+for: changes to the backend priority ladder (wlr-native -> `None`),
 the provider-trait surface, the tool schema, or the security
 model (auth, whitelists, encryption).
 
@@ -159,10 +159,10 @@ Scopes: `traits` `providers` `tools` `security` `server` `docs`.
 Example:
 
 ```bash
-git commit -m "feat(providers): add grim capture fallback
+git commit -m "feat(providers): add a wlroots capture rung
 
-- Implement CaptureProvider over the whitelisted grim helper
-- Gate on pinned binary availability; document degraded behavior
+- Implement CaptureProvider over an in-process Wayland protocol
+- Gate on protocol advertisement; document degraded behavior
 - Add MockCaptureProvider coverage for None path
 
 Closes #42"
@@ -190,7 +190,7 @@ ultranix-mcp/
 │   ├── main.rs            # binary entry: transports, CLI flags, bootstrap
 │   ├── server.rs          # rmcp server wiring, tool dispatch
 │   ├── traits.rs          # the eight provider traits
-│   ├── providers/         # backend implementations (wlroots, grim, IPC...)
+│   ├── providers/         # backend implementations (wlroots, IPC...)
 │   ├── tools/             # one module per tool category (+ clipboard, plugin, record)
 │   ├── plugins.rs         # plugin tool-macro manifest store (v1.2.0)
 │   └── security/          # policy, sanitization, consent, audit, history
@@ -205,8 +205,8 @@ ultranix-mcp/
 **Always:**sanitize tool input, respect the runtime access-control policy
 (`--readonly`/`--allow-tools`/`--deny-tools`, default role; denied calls
 return `-32018`/`-32019` with a `denial_reason`), and keep
-provider-internal helper binaries (`grim`, `slurp`, `hyprctl`,
-`kdotool`, `riverctl`) pinned to absolute paths at startup and
+provider-internal helper binaries (`hyprctl`, `kdotool`, `riverctl`)
+pinned to absolute paths at startup and
 spawned only by provider code.
 
 **Never:**execute arbitrary shell commands, trust client input, expose

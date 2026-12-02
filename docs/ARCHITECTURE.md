@@ -42,7 +42,7 @@ substrate to the official `rmcp` Rust SDK.
 - **MCP SDK:**`rmcp` (official `modelcontextprotocol/rust-sdk`)
 - **Transport:**stdio only (the MCP client spawns and owns the process)
 - **Primary target:**Hyprland on Wayland (verified on CachyOS + AT-SPI2),
-  with graceful degradation to generic wlroots compositors via `grim`/`slurp`.
+  with in-process protocol capture on generic wlroots compositors.
 
 ## System Design
 
@@ -171,7 +171,7 @@ graph LR
   every stdio caller; denied calls return `-32018`/`-32019` with a
   `denial_reason`. There is no policy file and no per-key scoping.
 - **Pinned-binary spawn**- provider-internal helpers (`kdotool`, `riverctl`,
-  `grim`, `slurp`, `hyprctl`) are resolved to absolute
+  `hyprctl`) are resolved to absolute
   paths once at startup and pinned; only provider code spawns them, with a
   scrubbed environment and bounded execution. There is no caller-visible
   command-execution surface. `busctl`/`gdbus` are never used - D-Bus work
@@ -212,7 +212,7 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 
 | Trait | Responsibility | Implementations (priority order - summary; the canonical fallback-chain table is in §5) |
 | ----- | -------------- | -------------------------------- |
-| `CaptureProvider` | Frame capture, region capture, output geometry | `WlrCapture` -> `GrimCapture` -> `None` |
+| `CaptureProvider` | Frame capture, region capture, output geometry | `WlrCapture` -> `None` |
 | `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `None` |
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
 | `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `RiverWindow` (`riverctl` + foreign-toplevel composite, river), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool`, KDE) |
@@ -278,7 +278,7 @@ than restating it:
 
 | Provider | Chain (as shipped at v1.4.0; `WlrToplevel` rung added after) |
 | -------- | ----- |
-| Capture | Wayland (wlroots family and unknown compositors): `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> `None`. KDE/GNOME Wayland: `None` |
+| Capture | Wayland (wlroots family and unknown compositors): `wlr-screencopy-unstable-v1` (in-process) -> `None`. KDE/GNOME Wayland: `None` |
 | Input | Wayland (wlroots family and unknown compositors): `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` (no root on Hyprland) -> `None`. KDE/GNOME Wayland: `None` |
 | Window | Hyprland: `hyprctl` IPC socket -> `wlr-toplevel` (`WlrToplevelWindow`, shared wlroots rung) -> `None`. Sway: `sway-ipc` on `$SWAYSOCK` (`SwayWindow`) -> `wlr-toplevel` -> `None`. Wayfire: `wayfire-ipc` on `$WAYFIRE_SOCKET` (`WayfireWindow`, `ipc`/`ipc-rules` plugins) -> `wlr-toplevel` -> `None`. river: `riverctl` (`RiverWindow` composite - enumeration and per-window `focus`/`close`/`min`/`max`/`fullscreen` delegate to foreign-toplevel internally; `riverctl` keeps focused-view `close` and relative `dx,dy`/`dw,dh` geometry) -> `wlr-toplevel` -> `None`. Other Wayland (niri, labwc, ...): `wlr-toplevel` -> `None`. KDE-Wayland: `kdotool` (`KdotoolWindow`, gated on the KDE session marker + pinned binary) -> `None`. GNOME-Wayland: `gnome-shell` (`GnomeShellWindow`, Window Calls extension on session D-Bus - drops out without it) -> `None` |
 | Overlay | `zwlr_layer_shell_v1` (`Overlay`, Wayland-only) -> `None` |
@@ -386,8 +386,8 @@ graph LR
 
 Tool diagnostics go through `tracing` + `tracing-subscriber` (verbosity via
 `ULTRANIX_MCP_LOG_LEVEL`). There is **no audit log and no persisted action
-history**; runtime state under `~/.ultranix-mcp/` is limited to `models/`,
-`captures/`, and `plugins/`.
+history**; runtime state under `~/.ultranix-mcp/` is limited to `models/`
+and `plugins/`.
 
 ## Data Flow
 
@@ -602,7 +602,7 @@ impl WindowProvider for MyWindowBackend {
 | **2 - AT-SPI2**| `AtspiUi` provider: tree, focus, multi-match `find_element`, AT-SPI action invocation (`invoke_element`); `set_spatial_focus` shipped process-scoped; `screen_highlight` draws a real `zwlr_layer_shell_v1` overlay (the layer-shell `Overlay` backend landed at v1.1.0) | `get_ui_tree` <500ms on live session |
 | **3 - Vision**| ort OCR + OWL-ViT, model cache, blake3-keyed OCR/icon result cache (v1.1.0) | `find_text_on_screen` <2s |
 | **4 - Runtime access control**| `--readonly`/`--allow-tools`/`--deny-tools` default-role policy (ADR 0010) | Denied calls return `-32018`/`-32019` |
-| **5 - Portability + packaging**| session-agnostic detection, `grim`/`slurp` subprocess fallback, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
+| **5 - Portability + packaging**| session-agnostic detection, in-process protocol capture, packaging, `server.json` registry manifest | Boots and degrades cleanly on non-Hyprland Wayland | ## References
 
 - [Model Context Protocol spec](https://modelcontextprotocol.io)
 - [rmcp - official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)

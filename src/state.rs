@@ -3,7 +3,6 @@
 //! Layout:
 //! ```text
 //! <root>/models/       ONNX vision models (Phase 3)
-//! <root>/captures/     saved frames from the capture tools
 //! ```
 //!
 //! Root resolution precedence (spec-canonical - docs pin `~/.ultranix-mcp/`):
@@ -18,8 +17,8 @@
 //! between two candidate locations.
 //!
 //! Every directory in the layout is created - or tightened, if it already
-//! exists - to mode `0700`: models and captures are server-owned and must
-//! never be group/other-readable.
+//! exists - to mode `0700`: models are server-owned and must never be
+//! group/other-readable.
 
 use std::ffi::OsString;
 use std::fs;
@@ -28,7 +27,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 /// Subdirectories [`StateDir::bootstrap`] guarantees, all mode `0700`.
-pub const SUBDIRS: [&str; 2] = ["models", "captures"];
+pub const SUBDIRS: [&str; 1] = ["models"];
 
 /// A resolved, bootstrapped runtime state root.
 #[derive(Debug, Clone)]
@@ -96,11 +95,6 @@ impl StateDir {
     /// `<root>/models` - ONNX vision models.
     pub fn models_dir(&self) -> PathBuf {
         self.root.join("models")
-    }
-
-    /// `<root>/captures` - saved capture frames.
-    pub fn captures_dir(&self) -> PathBuf {
-        self.root.join("captures")
     }
 }
 
@@ -257,7 +251,6 @@ mod tests {
         let dir = StateDir::at("/tmp/whatever");
         assert_eq!(dir.root(), Path::new("/tmp/whatever"));
         assert_eq!(dir.models_dir(), Path::new("/tmp/whatever/models"));
-        assert_eq!(dir.captures_dir(), Path::new("/tmp/whatever/captures"));
     }
 
     #[test]
@@ -266,7 +259,7 @@ mod tests {
         let dir = StateDir::at(&root);
         dir.ensure_layout().unwrap();
 
-        let nested = root.join("captures").join("deep").join("frame.png");
+        let nested = root.join("models").join("deep").join("weight.bin");
         dir.ensure_parent(&nested).unwrap();
         #[cfg(unix)]
         assert_eq!(mode_of(nested.parent().unwrap()), 0o700);
@@ -292,7 +285,7 @@ mod tests {
         }
 
         assert_eq!(dir.root(), root.as_path());
-        assert!(dir.captures_dir().is_dir());
+        assert!(dir.models_dir().is_dir());
         fs::remove_dir_all(&root).ok();
     }
 
@@ -318,7 +311,7 @@ mod tests {
         }
 
         assert_eq!(dir.root(), home.join(".ultranix-mcp").as_path());
-        assert!(dir.captures_dir().starts_with(home.join(".ultranix-mcp")));
+        assert!(dir.models_dir().starts_with(home.join(".ultranix-mcp")));
         fs::remove_dir_all(&home).ok();
     }
 

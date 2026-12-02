@@ -6,7 +6,7 @@ submissions are pending (see
 [REGISTRY_SUBMISSION.md](REGISTRY_SUBMISSION.md)).
 **Applies to:**ultranix-mcp ≥ 1.0.0 (Rust 2024, `rmcp` SDK)
 **Primary target:**CachyOS / Arch Linux + Hyprland (wlroots), with native
-wlr protocols and `grim`/`slurp` covering other wlroots compositors. v1.2.0 added
+wlr protocols covering other wlroots compositors too. v1.2.0 added
 the clipboard provider (`wl-clipboard-rs`, in-process data-control - no
 helper binary), the `sway-ipc`
 window provider, the per-backend cargo-feature split, and the Nix flake
@@ -117,8 +117,6 @@ makedepends=('cargo' 'pkgconf' 'wayland' 'wayland-protocols')
 optdepends=(
   'at-spi2-core: semantic UI tree (a11y backend)'
   'onnxruntime: system ONNX Runtime for ORT_STRATEGY=system builds'
-  'grim: provider-internal capture helper (wlroots)'
-  'slurp: provider-internal region-picker (wlroots)'
   'kdotool: window-management rung on KDE (Wayland) - v1.2.0+'
   'river: riverctl for the river window rung (focused-view window_control only - no list IPC) - v1.4.0+'
 )
@@ -193,7 +191,7 @@ setup steps inside `.install`; prompt the user.
   a live session).
 - `devShells.default` - Rust toolchain (`cargo`/`rustc`/`rustfmt`/
   `clippy`/`rust-analyzer`) plus the session helpers the providers shell
-  out to (`hyprland`, `grim`, `slurp`, `sway`, `kdotool`).
+  out to (`hyprland`, `sway`, `kdotool`).
 - `apps.default` - `nix run` straight at the built binary.
 
 > **Unverified:**nix is not in the maintainer toolchain - the flake was
@@ -227,7 +225,6 @@ order; the permission requirements below are per-backend.
 | Package | Needed for | Required? |
 | --- | --- | --- |
 | `wl-clipboard-rs` (in-process) | `clipboard_get`/`clipboard_set`/`clipboard_clear` on Wayland | No - compiled in; needs a Wayland session with data-control |
-| `grim` / `slurp` | provider-internal capture helpers on wlroots | Recommended |
 | `at-spi2-core` | AT-SPI2 backend | Recommended |
 | `onnxruntime` | system ONNX lib instead of bundled download | No |
 ### 5.3 Environment & data directory
@@ -245,22 +242,20 @@ ONNX models are *not* packaged: the vision provider lazily downloads
 SHA-256-pinned weights into `~/.ultranix-mcp/models/` on the first vision
 call (see `docs/ARCHITECTURE.md` §6), so packages must not ship model blobs.
 
-All state lives under `~/.ultranix-mcp/`: `models/` (ONNX), `plugins/`
-(declarative tool-macro manifests for `plugin_*` tools, v1.2.0+), and
-`captures/` (screenshot/grim scratch frames - single-shot dirs, v1.2.0+,
-falling back to a `0700` `/tmp` dir when the state dir is unusable).
+All state lives under `~/.ultranix-mcp/`: `models/` (ONNX) and `plugins/`
+(declarative tool-macro manifests for `plugin_*` tools, v1.2.0+).
 Permissions are created `0700`/file `0600` at first run.
-Scratch dirs under `captures/` are **unlinked after the capture call** -
-there is no auto-prune needed and nothing accumulates.
+Capture frames are held in memory plus an anonymous unlinked SHM backing
+file; no capture directory exists and nothing accumulates.
 
 ### 5.4 Runtime access control & pinned helpers
 
 There is **no caller-visible command execution**: `system_command` was
 removed, so no tool accepts a command string or an arbitrary binary path.
 The only binaries spawned by the server are provider-internal helpers,
-pinned to absolute paths at startup (`kdotool`, `riverctl`, `grim`,
-`slurp`, `hyprctl`) and invoked only by provider code
-with a scrubbed environment and bounded execution.
+pinned to absolute paths at startup (`kdotool`, `riverctl`, `hyprctl`)
+and invoked only by provider code with a scrubbed environment and bounded
+execution. Capture and clipboard are fully in-process.
 
 The runtime access-control policy is a single default `Role` resolved from
 the CLI flags `--readonly` / `--allow-tools=<csv>` / `--deny-tools=<csv>`.
@@ -372,8 +367,8 @@ Run in order on a live Hyprland session:
 - [ ] `mouse_move` + `type_text` round-trip into a test window; `get_windows`
       returns live clients via the hyprctl socket.
 - [ ] AT-SPI: `busctl --user introspect org.a11y.Bus /org/a11y/bus` responds.
-- [ ] `~/.ultranix-mcp/` exists with `0700`; `models/`, `plugins/`, and
-      `captures/` are the only state subdirectories.
+- [ ] `~/.ultranix-mcp/` exists with `0700`; `models/` and `plugins/` are
+      the only state subdirectories.
 - [ ] `--category=mouse` run exposes only the 7 mouse tools via `tools/list`.
 - [ ] On a Wayland session with data-control: `clipboard_set` ->
       `clipboard_get` returns the payload; `clipboard_clear` empties it.

@@ -1,12 +1,11 @@
 //! Security layer - the request-pipeline defenses from SECURITY.md:
 //! runtime access-control policy (`--readonly`, per-tool allow/deny lists)
-//! and input sanitization. Also holds the internal pinned-binary and
-//! capture-scratch-dir infrastructure that provider code uses to spawn
-//! desktop helpers (`grim`/`slurp`/`hyprctl`) safely.
+//! and input sanitization. Also holds the internal pinned-binary
+//! infrastructure that provider code uses to spawn desktop helpers
+//! (`hyprctl`/`kdotool`/`riverctl`) safely.
 
 use crate::security::policy::Policy;
 
-pub mod captures;
 pub mod policy;
 pub mod sanitize;
 pub mod spawn;

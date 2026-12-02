@@ -78,7 +78,7 @@ pub trait StreamCapture: Send {
     fn next_frame(&mut self, wait: std::time::Duration) -> Result<Option<Frame>>;
 }
 
-/// Screen capture (wlr-screencopy / grim).
+/// Screen capture (in-process Wayland protocols).
 #[async_trait]
 pub trait CaptureProvider: Send + Sync {
     /// Capture the full compositor output, or `region` when given.

@@ -31,7 +31,7 @@ Requirements:
   resolved.
 - Backend choice must be **capability-based**, not just env-name-based: a
   wlroots session missing `wlr-screencopy` globals must fall through to
-  `grim`/`slurp` or `None`, not crash.
+  `None`, not crash.
 - Degradation must be **visible and structured**: startup logs report which
   providers are `Some`, and tools on `None` providers return a typed
   capability-unavailable MCP error.
@@ -44,7 +44,7 @@ Requirements:
   availability decides.
 - **Per-provider fallback chains:**
 
-  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `grim`/`slurp` -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-clipboard-rs` (in-process data-control) -> `None` *(v1.2.0 - ADR 0007; in-process since the clipboard migration)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
+  | Provider | Chain | | -------- | ----- | | Capture | `wlr-screencopy-unstable-v1` (in-process) -> `None` | | Input | `zwlr_virtual_pointer_v1` + `virtual-keyboard-unstable-v1` -> `None` | | Window | `hyprctl` IPC socket (Hyprland) -> `sway-ipc` on `$SWAYSOCK` *(v1.2.0, Sway)* -> `kdotool` (`KdotoolWindow`, KDE Wayland) -> `None` | | UI Automation | AT-SPI2 via `atspi` -> `None` | | Vision | `ort` ONNX: CPU EP -> OpenVINO EP -> CUDA EP -> ROCm EP *(v1.2.0)* -> `None` | | Overlay | `zwlr_layer_shell_v1` (in-process, wlroots) -> `None` | | Clipboard | `wl-clipboard-rs` (in-process data-control) -> `None` *(v1.2.0 - ADR 0007; in-process since the clipboard migration)* | *Canonical chain table: [ARCHITECTURE.md](../ARCHITECTURE.md) §5 (Backend
   Detection & Fallback) - this ADR is the decision record; the architecture
   doc carries the live table.*
 
@@ -60,7 +60,7 @@ Requirements:
 **Positive:**
 
 - **Maximum reach:**one binary serves Hyprland fast paths and generic wlroots
-  sessions via the `grim`/`slurp` fallback.
+  sessions via in-process wlr protocols.
 - **Honest failure modes:** `None` surfaces as a structured MCP error plus a
   startup log line, so agents and operators can see exactly which capabilities a
   session offers - no half-working tools.

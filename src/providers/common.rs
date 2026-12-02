@@ -5,8 +5,8 @@
 //!
 //! - **`hyprctl` degraded-read helpers**(`parse_cursorpos`,
 //!   [`hyprctl_cursorpos`], [`hyprctl_monitors`], [`hyprctl_screen_size`]):
-//!   backends without their own read channel (e.g. `grim`) reuse
-//!   Hyprland's IPC for cursor position / monitor inventory. The binary is
+//!   backends without their own read channel reuse Hyprland's IPC for
+//!   cursor position / monitor inventory. The binary is
 //!   always the canonicalized path pinned by
 //!   [`crate::security::whitelist`] at construction and spawned under the
 //!   scrubbed env + timeouts of [`crate::security::spawn`].

@@ -112,8 +112,8 @@ GNOME, or Other - then binds each provider to the best available backend:
 
 1. **wlroots-native**- in-process Wayland protocols (Hyprland, sway,
    Wayfire, river, and most unknown wlroots compositors; no root)
-2. **`grim`/`slurp` (capture)**- pinned helper binaries for
-   wlroots-family sessions
+2. Capture is part of the same in-process rung (`wlr-screencopy`);
+   no capture helper binary is spawned.
 
 KDE/GNOME Wayland sessions keep their native window IPC rungs but implement
 neither wlr-screencopy nor the wlr virtual-input protocols, so their capture
@@ -219,7 +219,7 @@ Default: all.
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **Linux-native automation**(mouse/keyboard/windows) | Wayland-only | (Hyprland only) | - (macOS only) | X11 only | single-DE |
 | **Compositor-protocol input**(no root) | wlr virtual-pointer + virtual-keyboard | wlr protocols | n/a | - | - |
-| **Graceful backend fallback**(wlr -> grim) | | - (Hyprland-only) | - | - | - |
+| **Graceful backend fallback**(wlr only) | | - (Hyprland-only) | - | - | - |
 | **Window management via compositor IPC**| `hyprctl` - sway IPC - Wayfire IPC - `riverctl` - GNOME Window Calls - `kdotool` | `hyprctl` | | partial (`wmctrl`) | partial (KWin scripts / Shell) |
 | **Accessibility tree**| AT-SPI2 | AT-SPI via `busctl` (incl. `click_ui`) | macOS AX | - | partial |
 | **OCR + vision / icon finding**(local ONNX) | | partial | partial | - | - |
@@ -259,7 +259,7 @@ providers; see [docs/HEADLESS.md](docs/HEADLESS.md)).
 
 - Linux with a Wayland session - verified on **CachyOS (Arch) + Hyprland**
 - [Rust](https://rustup.rs/) 1.98+ (2024 edition; verified on 1.98.1)
-- Session tools used at runtime: `hyprctl`, `grim`, `slurp`
+- Session tool used at runtime: `hyprctl` (plus `kdotool` on KDE, `riverctl` on river)
 - Optional: an AT-SPI2 accessibility bus (UI inspection), Wayland
   data-control support (clipboard tools via in-process `wl-clipboard-rs`),
   `kdotool` (window tools on KDE),
@@ -368,7 +368,6 @@ supported:
 | Path | Contents |
 | :--- | :--- |
 | `~/.ultranix-mcp/models/` | ONNX vision models downloaded at build/first run |
-| `~/.ultranix-mcp/captures/` | Screenshot/grim scratch frames (single-shot dirs, unlinked after use) |
 | `~/.ultranix-mcp/plugins/` | Declarative plugin tool-macros (`*.json`) |
 
 ## Session Requirements & Security

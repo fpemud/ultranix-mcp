@@ -73,7 +73,7 @@ ultranix-mcp
 - Linux, Wayland session; **Hyprland**for full functionality (other wlroots
   sessions get sway `sway-ipc`, Wayfire `wayfire-ipc` (v1.4.0), river the
   focused-view-only `riverctl` rung (v1.4.0), shared `wlr-toplevel`, and
-  `grim`/`slurp` capture; KDE `kdotool`, GNOME the Window Calls Shell
+  in-process `wlr-screencopy` capture; KDE `kdotool`, GNOME the Window Calls Shell
   extension (`gnome-shell`, v1.4.0 - extension install required); KDE/GNOME
   Wayland have no capture/input backend)
 - Optional: AT-SPI2 enabled for `get_ui_tree`/`find_element`;

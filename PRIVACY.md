@@ -38,7 +38,6 @@ third-party SDKs phoning home - unless you turn one on.
 | Data | Contents | Location | At-rest protection | Retention |
 | ---- | -------- | -------- | ------------------ | --------- |
 | **Screenshots**| Raw frame data requested by capture tools | In-memory; `/tmp` only if a tool needs a file | `mktemp` + `0600` + explicit cleanup | Lifetime of the request |
-| **Capture scratch**| Single-shot frame dirs used by capture helpers (`grim`/`slurp`) | `~/.ultranix-mcp/captures/` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; frames opened `0600`/`O_NOFOLLOW` | **Scratch only** - unlinked after the call |
 | **Clipboard contents**(v1.2.0) | Whatever `clipboard_get` reads; payload given to `clipboard_set` | In-memory (returned to client) / helper stdin | Text-only, ≤1 MiB; never written to disk by the server | Lifetime of the request |
 | **Plugin manifests**(v1.2.0) | Declarative tool-macro JSON you (or your agent) install | `~/.ultranix-mcp/plugins/*.json` | State dir `0700`; read-only scan per call | Until deleted |
 | **ONNX models**| Local vision/inference models | `~/.ultranix-mcp/models/` | SHA-256-verified at download | Until deleted |
@@ -46,14 +45,11 @@ third-party SDKs phoning home - unless you turn one on.
 ### Notes on the sensitive items
 
 - **Screenshots are the crown jewels.**Frame data is processed in memory and
-  returned directly to the requesting client. A file under `/tmp` is only
-  created when an external pinned helper (e.g. `grim`) requires a
-  path argument - it is then created via `mktemp` with mode `0600` and
-  removed after the call completes.
+  returned directly to the requesting client. Capture uses in-process
+  `wlr-screencopy`; the SHM pool is an anonymous unlinked temp file, never
+  a caller-visible path.
 - **No capture tool persists frames.**`screenshot`/`color_at` frames live
-  only in memory (or a `0600` temp file deleted after the call).
-  `~/.ultranix-mcp/captures/` is a scratch directory for single-shot
-  capture frames, unlinked after use - nothing accumulates there.
+  only in memory. Nothing accumulates on disk.
   (`screen_record` and `screen_stream` were removed; they were the only
   capture tools that wrote kept output.)
 - **Clipboard reads surface ambient exposure.**`clipboard_get` returns
@@ -94,7 +90,6 @@ persistent data the server writes is downloaded ONNX models and any
 plugin manifests you install - all under `~/.ultranix-mcp/`.
 
 ```bash
-ls ~/.ultranix-mcp/captures/     # capture scratch dir (frames unlinked after use)
 ls ~/.ultranix-mcp/models/       # downloaded ONNX models
 ls ~/.ultranix-mcp/plugins/      # plugin tool-macro manifests (v1.2.0)
 ```
@@ -103,7 +98,6 @@ ls ~/.ultranix-mcp/plugins/      # plugin tool-macro manifests (v1.2.0)
 
 ```bash
 rm -rf ~/.ultranix-mcp/models/      # downloaded ONNX models
-rm -rf ~/.ultranix-mcp/captures/    # capture scratch dir (safe to clear)
 rm -rf ~/.ultranix-mcp/plugins/     # plugin tool-macro manifests (v1.2.0)
 ```
 

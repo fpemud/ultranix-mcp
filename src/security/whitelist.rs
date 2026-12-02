@@ -1,9 +1,10 @@
 //! Pinned-binary resolution - the internal desktop-helper command set
 //! resolved to absolute paths at startup and pinned so a later `PATH`
-//! hijack cannot substitute a trojan. Provider code (`hyprctl`, `grim`,
-//! `slurp`, `riverctl`, `kdotool`) resolves-and-spawns these internally;
-//! there is no external command-execution surface. The clipboard is
-//! in-process (`wl-clipboard-rs`) and needs no helper binary.
+//! hijack cannot substitute a trojan. Provider code (`hyprctl`,
+//! `riverctl`, `kdotool`) resolves-and-spawns these internally; there is
+//! no external command-execution surface. Capture and clipboard are
+//! in-process (`wlr-screencopy` / `wl-clipboard-rs`) and need no helper
+//! binary.
 //!
 //! `busctl`/`gdbus` are deliberately absent - generic D-Bus clients are
 //! arbitrary-exec primitives; D-Bus work happens in-process via
@@ -14,8 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// Binaries that provider code may spawn internally, pinned to absolute
 /// paths at startup.
-pub const WHITELIST: &[&str] =
-    &["grim", "slurp", "hyprctl", "kdotool", "riverctl"];
+pub const WHITELIST: &[&str] = &["hyprctl", "kdotool", "riverctl"];
 
 /// The command set resolved to absolute paths, pinned at startup.
 ///
@@ -93,19 +93,19 @@ mod tests {
     fn resolve_in_pins_first_executable() {
         let d1 = tempfile::tempdir().unwrap();
         let d2 = tempfile::tempdir().unwrap();
-        // grim only in d2; non-executable grim in d1 must be skipped.
-        let decoy = d1.path().join("grim");
+        // hyprctl only in d2; non-executable decoy in d1 must be skipped.
+        let decoy = d1.path().join("hyprctl");
         fs::write(&decoy, b"not executable").unwrap();
         fs::set_permissions(&decoy, fs::Permissions::from_mode(0o644)).unwrap();
-        let real = d2.path().join("grim");
+        let real = d2.path().join("hyprctl");
         fs::write(&real, b"#!/bin/sh\n").unwrap();
         fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
 
         let pins = PinnedBins::resolve_in(&[d1.path().to_path_buf(), d2.path().to_path_buf()]);
         assert_eq!(
-            pins.get("grim").unwrap(),
+            pins.get("hyprctl").unwrap(),
             real.canonicalize().unwrap().as_path()
         );
-        assert!(!pins.is_available("slurp"));
+        assert!(!pins.is_available("kdotool"));
     }
 }

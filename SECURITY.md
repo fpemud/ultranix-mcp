@@ -110,8 +110,8 @@ preference order:
    sessions without these protocols get `ProviderUnavailable`. See
    [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#4-linux-specific-attack-surfaces-detailed).
 
-Screen capture uses **wlr-screencopy**where the compositor supports it, falling
-back to the pinned `grim`/`slurp` helpers. Compositor control goes
+Screen capture uses in-process **wlr-screencopy** where the compositor supports
+it; there is no capture helper binary. Compositor control goes
 through the **hyprctl IPC socket**(or **sway's `$SWAYSOCK`**on sway
 sessions, v1.2.0+; **Wayfire's `$WAYFIRE_SOCKET`**`ipc`/`ipc-rules`
 plugins, the pinned **`riverctl`**subprocess on river - a
@@ -129,8 +129,7 @@ for the accessibility tree.
 | Artifact | Location | Protection |
 | -------- | -------- | ---------- |
 | Plugin manifests | `~/.ultranix-mcp/plugins/*.json` | Declarative tool-macros (no code); strict validation; state dir `0700`; fresh read-only scan per call. A `tool` section (v1.4.0) registers the plugin as a `tools/list` entry - calls route through `plugin_run`'s secured dispatch with dual policy (the tool's own name **and**`plugin_run` must be allowed) |
-| Capture scratch | `~/.ultranix-mcp/captures/` (or `0700` `/tmp` dir fallback) | Server-owned `0700` dirs; single-shot frames opened `0600`/`O_NOFOLLOW`, unlinked after use |
-| Screenshots | In-memory; tmp files only when required | `mktemp` + mode `0600` + explicit cleanup |
+| Screenshots | In-memory plus anonymous unlinked SHM backing file | No on-disk capture path; no helper binary |
 | ONNX models | `~/.ultranix-mcp/models/` | SHA-256 checksum verified at download | ### Supply chain
 
 - `Cargo.lock` committed; releases built with `--locked`.

@@ -45,7 +45,6 @@ importantly - says plainly what we do **not**protect against.
                 ┌───────v───────────────v────────────────v───────┐
                 │        ~/.ultranix-mcp/  (storage)             │
                 │  models/ - plugins/*.json                      │
-                │  captures/ (screenshot/grim scratch frames)    │
                 └────────────────────────────────────────────────┘
 ```
 
@@ -201,23 +200,16 @@ UX. Documented, not overclaimed.
 
 ### 4.6 `/tmp` screenshot leakage
 
-**Risk.**Tools like `grim` write to a path. A predictable filename in
-world-readable `/tmp` lets any local UID steal frames (CVE-classic:
-`/tmp/screenshot.png` squatting).
+**Risk.**A capture helper that writes to a predictable path lets a local UID
+squat `/tmp/screenshot.png` and steal frames (CVE-classic).
 
 **Mitigations.**
 
-- `mktemp`-style unique creation, mode `0600`, under the captures root.
-- TOCTOU hardening per TOOLS.md *Capture Output Writes*: capture output is
-  written inside a fresh `mktemp`-dir under `~/.ultranix-mcp/captures/`
-  (preferred) or `/tmp`, opened with `O_NOFOLLOW` at mode `0600` - the
-  unpredictable directory plus the no-follow open closes the
-  check-then-write symlink-swap race.
-- Explicit `remove_file` after the tool returns; cleanup also on error paths.
-- systemd `PrivateTmp=yes` recommended - makes `/tmp` per-service outright.
-- Capture paths are never caller-chosen: the server supplies a path inside
-  a fresh server-owned `0700` dir, so a capture tool cannot be turned into
-  a dotfile-overwrite or persistence vector.
+- No capture helper exists: frames are copied in-process via `wlr-screencopy`.
+- The SHM pool is an anonymous, unlinked temp file; there is no path for a
+  caller or a same-UID attacker to choose or pre-place.
+- Frame bytes are decoded in memory and returned directly to the caller.
+- systemd `PrivateTmp=yes` remains recommended as defense in depth.
 
 ### 4.8 Clipboard tools (v1.2.0) - read exposure & write exposure
 
@@ -505,15 +497,13 @@ The following MUST hold in implementation and are candidates for CI tests:
 
 1. No tool executes a command on behalf of a caller - there is **no
    external command-execution surface**. Provider-internal helpers
-   (`kdotool`, `riverctl`, `grim`, `slurp`,
-   `hyprctl`) are resolved to absolute paths at startup and pinned;
-   only provider code spawns them, with scrubbed environments and
-   bounded execution. The clipboard is fully in-process
-   (`wl-clipboard-rs`) - no helper binary and no extra spawn at all.
-2. Temp screenshot files are created inside a fresh `mktemp`-dir
-   (`~/.ultranix-mcp/captures/` preferred, `/tmp` fallback), opened
-   `O_NOFOLLOW` at mode `0600`, and unlinked after use (including error
-   paths).
+   (`kdotool`, `riverctl`, `hyprctl`) are resolved to absolute paths at
+   startup and pinned; only provider code spawns them, with scrubbed
+   environments and bounded execution. Capture (`wlr-screencopy`) and the
+   clipboard (`wl-clipboard-rs`) are fully in-process - no helper binary
+   and no extra spawn at all.
+2. Screenshots live only in memory plus an anonymous unlinked SHM backing
+   file; no capture path is created on disk.
 3. `~/.ultranix-mcp/` is created `0700`; key material is never persisted by
    the server.
 4. `plugin_run` never escapes the security pipeline: manifests are
@@ -523,10 +513,8 @@ The following MUST hold in implementation and are candidates for CI tests:
    plugin-exposed tools (v1.4.0): calling one is `plugin_run` under a
    different name, and policy must pass for *both* the tool's own name
    and `plugin_run`.
-5. Capture tools write only beneath a fresh server-owned `0700` scratch
-   dir under the captures root (or `/tmp` fallback), opened `O_NOFOLLOW`
-   at `0600`, and unlinked after use - no caller-chosen path is ever
-   written.
+5. Capture tools never write to a caller-chosen path; the only file
+   backing a frame is an anonymous, unlinked SHM temp file.
 6. Every `tools/call` - including plugin steps - passes the runtime policy
    check **before**provider lookup or side effects; a denied tool is
    absent from that caller's `tools/list` and returns `-32018`/`-32019`

@@ -76,8 +76,8 @@ fn handler_with(p: Providers) -> UltranixHandler { /* Option<Arc<dyn ..>> DI */ 
 - **Every tool**has a `None`-provider test asserting the structured
   capability-unavailable error (ADR 0004) - not a panic, not a transport error.
 - **Every provider fallback chain**has a selection unit test: stub the probe
-  results, assert the chosen implementation order (wlr -> grim/slurp ->
-  `None`; wlr-input -> `None`; hyprctl -> `None` on Hyprland,
+  results, assert the chosen implementation order (wlr -> `None`;
+  wlr-input -> `None`; hyprctl -> `None` on Hyprland,
   `sway-ipc` -> `None` on sway, `kdotool` -> `None` on KDE (gated on the KDE
   session marker + pinned binary);
   AT-SPI2 -> `None`; CPU -> OpenVINO -> CUDA -> ROCm -> `None`; layer-shell ->
@@ -199,7 +199,7 @@ Executed on the verified environment before tagging:
 - [ ] Non-Hyprland Wayland session (GNOME/KDE): window IPC resolves; capture/input tools return `ProviderUnavailable` per spec
 - [ ] Model cache: `find_icon` downloads once to `~/.ultranix-mcp/models/`; second boot reuses; digest mismatch re-fetches
 - [ ] `--category=vision` serves exactly the 12 vision tools; `--category` omitted serves all 32
-- [ ] Upgrade path: stop the client session -> replace binary -> restart; state under `~/.ultranix-mcp/` (`models/`, `plugins/`, `captures/`) is preserved
+- [ ] Upgrade path: stop the client session -> replace binary -> restart; state under `~/.ultranix-mcp/` (`models/`, `plugins/`) is preserved
 
 ## Phase-to-Test Mapping
 

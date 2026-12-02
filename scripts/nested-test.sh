@@ -361,7 +361,7 @@ export ULTRANIX_NESTED_TIMEOUT="${TIMEOUT}"
 #
 # Step expectations are mode-aware: the window provider exists under
 # Hyprland (hyprctl IPC) and sway (sway IPC); capture works where
-# wlr-screencopy/grim can work (hyprland, sway). Under weston those calls
+# wlr-screencopy can work (hyprland, sway). Under weston those calls
 # must still fail *cleanly* - structured -32010 or an isError result, never
 # a transport failure. get_ui_tree is informational: AT-SPI2 availability
 # depends on the session bus, not the compositor.
