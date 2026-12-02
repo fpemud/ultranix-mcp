@@ -13,7 +13,7 @@
 //!
 //! Reads, MIME enumeration, writes and clearing run in-process on a
 //! [`tokio::task::spawn_blocking`] thread, bounded by
-//! [`spawn::SUBPROCESS_TIMEOUT`] (the protocol itself has no timeout).
+//! [`CLIPBOARD_BLOCKING_TIMEOUT`] (the protocol itself has no timeout).
 //! Reads are text-first: `get_text` never surfaces binary payloads, and an
 //! empty/no-text selection maps to `Ok(None)` rather than an error.
 
@@ -25,7 +25,6 @@ use async_trait::async_trait;
 use wl_clipboard_rs::copy::{self, MimeType, Options, Source};
 use wl_clipboard_rs::paste::{self, ClipboardType, Seat};
 
-use crate::security::spawn;
 use crate::traits::ClipboardProvider;
 
 /// Clipboard via in-process Wayland data-control (`wl-clipboard-rs`),
@@ -53,6 +52,11 @@ fn is_empty_selection(err: &paste::Error) -> bool {
     )
 }
 
+/// Budget for a blocking clipboard exchange. The name is historical: no
+/// subprocess is actually spawned - this bounds the `spawn_blocking` task
+/// so a wedged compositor cannot hang the server.
+const CLIPBOARD_BLOCKING_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Run one blocking data-control exchange on the blocking pool, bounded by
 /// the subprocess budget. `spawn_blocking` tasks cannot be cancelled, so a
 /// wedged compositor leaves the worker behind - but the tool call still
@@ -63,12 +67,12 @@ where
     T: Send + 'static,
 {
     let joined =
-        match tokio::time::timeout(spawn::SUBPROCESS_TIMEOUT, tokio::task::spawn_blocking(f)).await
+        match tokio::time::timeout(CLIPBOARD_BLOCKING_TIMEOUT, tokio::task::spawn_blocking(f)).await
         {
             Ok(joined) => joined,
             Err(_) => bail!(
                 "clipboard {what} timed out after {:?}",
-                spawn::SUBPROCESS_TIMEOUT
+                CLIPBOARD_BLOCKING_TIMEOUT
             ),
         };
     joined.with_context(|| format!("clipboard {what} worker failed"))?

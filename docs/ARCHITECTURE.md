@@ -555,8 +555,8 @@ Rust 1.98.1):
 #[tool(description = "Describe for the AI agent")]
 async fn my_custom_tool(&self, args: MyCustomArgs) -> Result<CallToolResult, ErrorData> {
     // 1. args arrive schema-validated (serde + rmcp macro)
-    // 2. sanitize string fields via security::sanitize
-    // 3. dispatch to a provider: self.providers.input.mouse_move(..)
+    // 2. dispatch to a provider: self.providers.input.mouse_move(..)
+    //    (no separate sanitize step: no external helper is spawned)
 }
 ```
 

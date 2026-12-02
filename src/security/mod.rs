@@ -1,14 +1,12 @@
 //! Security layer - the request-pipeline defenses from SECURITY.md:
-//! runtime access-control policy (`--readonly`, per-tool allow/deny lists)
-//! and input sanitization. The pinned-binary infrastructure remains for
-//! tests/history, but its whitelist is empty: no provider spawns an
-//! external helper.
+//! runtime access-control policy (`--readonly`, per-tool allow/deny lists).
+//! The pinned-binary infrastructure remains for tests/history, but its
+//! whitelist is empty: no provider spawns an external helper, so the
+//! dedicated spawned-argument sanitizer (`sanitize`) was removed.
 
 use crate::security::policy::Policy;
 
 pub mod policy;
-pub mod sanitize;
-pub mod spawn;
 pub mod whitelist;
 
 /// The security subsystem, built once at startup and shared by every tool
