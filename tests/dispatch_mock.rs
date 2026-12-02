@@ -1,5 +1,5 @@
 //! `tools/call` dispatch against `Providers::all_mocks()`: every one of the
-//! 29 tools accepts schema-valid arguments (deterministic success or an
+//! 34 tools accepts schema-valid arguments (deterministic success or an
 //! isError-free result) and rejects schema-invalid arguments with
 //! `-32602 InvalidParams`.
 
@@ -34,7 +34,7 @@ async fn all_tools_valid_args_succeed_with_mocks() {
         assert_success(&res, name);
     }
     // The flexible list must not drift from the catalog.
-    assert_eq!(ALL_TOOL_NAMES.len(), 29);
+    assert_eq!(ALL_TOOL_NAMES.len(), 34);
 }
 
 /// With a mock AT-SPI tree `invoke_element` finds no match: per spec a

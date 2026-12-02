@@ -188,6 +188,100 @@ pub trait OverlayProvider: Send + Sync {
     /// remove it. Purely visual - implementations must not affect
     /// capture or input.
     async fn highlight(&self, rect: Rect, duration_ms: u64) -> Result<()>;
+
+    /// Draw a text banner for `duration_ms`, then remove it. Purely
+    /// visual - implementations must not affect capture or input.
+    async fn banner(&self, banner: Banner) -> Result<()>;
+}
+
+/// A short-lived on-screen text banner ([`OverlayProvider::banner`]).
+#[derive(Debug, Clone)]
+pub struct Banner {
+    /// Text to render. Lowercase renders as uppercase; characters
+    /// without a glyph render as a hollow box (never dropped).
+    pub text: String,
+    /// Top-left of the banner in logical layout coordinates. `None`
+    /// centres the banner horizontally near the top of the first output.
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    /// How long the banner stays visible, in milliseconds.
+    pub duration_ms: u64,
+    /// Integer glyph scale (1 = 5×7 px cells).
+    pub scale: u32,
+    /// Banner background colour as `(r, g, b, a)`.
+    pub bg: (u8, u8, u8, u8),
+    /// Text colour as `(r, g, b, a)`.
+    pub fg: (u8, u8, u8, u8),
+}
+
+impl Default for Banner {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            x: None,
+            y: None,
+            duration_ms: 1500,
+            scale: 1,
+            // Translucent near-black pill with light text.
+            bg: (0x1a, 0x1a, 0x22, 0xcc),
+            fg: (0xee, 0xf2, 0xff, 0xff),
+        }
+    }
+}
+
+/// A parsed `.desktop` application entry.
+#[derive(Debug, Clone)]
+pub struct AppInfo {
+    /// Data-dir-relative id, e.g. `org.kde.kate.desktop`.
+    pub id: String,
+    pub name: String,
+    /// The freedesktop `Exec` line (parsed at launch, never shelled).
+    pub exec: String,
+    pub icon: String,
+    pub comment: String,
+    pub generic_name: String,
+    pub keywords: Vec<String>,
+    pub no_display: bool,
+    pub hidden: bool,
+    /// `Terminal=true` apps are not launched (no terminal wrapper).
+    pub terminal: bool,
+    pub dbus_activatable: bool,
+}
+
+/// Result of launching an application.
+#[derive(Debug, Clone)]
+pub struct LaunchOutcome {
+    pub id: String,
+    pub name: String,
+    pub pid: Option<u32>,
+}
+
+/// Why an app launch failed. `Resolve` is a bad/ambiguous query (maps to
+/// `InvalidParams`); `Launch` is a spawn/exec failure (maps to a text
+/// error - the action was well-formed but the process did not start).
+#[derive(Debug, Clone)]
+pub enum LaunchError {
+    Resolve(String),
+    Launch(String),
+}
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resolve(m) | Self::Launch(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for LaunchError {}
+
+/// Application index and launch (`app_list` / `app_launch`).
+#[async_trait]
+pub trait AppProvider: Send + Sync {
+    /// Every visible application from the XDG data dirs.
+    async fn list_apps(&self) -> Result<Vec<AppInfo>>;
+    /// Resolve `query` (id/name/unique substring) and launch it.
+    async fn launch(&self, query: &str) -> Result<LaunchOutcome, LaunchError>;
 }
 
 /// Clipboard access (`wl-clipboard-rs` on Wayland).

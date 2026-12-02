@@ -2,12 +2,15 @@
 
 Complete API specification for every tool exposed by **ultranix-mcp**, the
 Rust MCP server for Linux desktop automation. This document describes the
-shipped **v1.4.0 tool surface - 29 tools in 6 categories**: v1.2.0 grew the
+shipped **v1.4.0 tool surface - 34 tools in 7 categories**: v1.2.0 grew the
 catalog to 39, v1.3.0 left it unchanged while adding runtime controls
 around it (the `--readonly`/`--allow-tools`/`--deny-tools` flags and the
 `-32018`/`-32019` policy denials - see [Maturity Phases](#maturity-phases) and
 [ADR 0010](adr/0010-policy-controls.md)), and v1.4.0 narrowed it as the
-plugin tool-macro surface moved to a dedicated orchestration MCP.
+plugin tool-macro surface moved to a dedicated orchestration MCP. The
+working tree adds five tools (`banner`, `mouse_glide`, `app_list`,
+`app_launch`, `focus_window`) ported from the `steel-hand` reference
+implementation; they are part of the surface but not yet released.
 
 - **Server**: `ultranix-mcp` (Rust 2024, tokio, `rmcp` SDK)
 - **Transport**: stdio only - the MCP client spawns the process and owns its
@@ -36,6 +39,7 @@ plugin tool-macro surface moved to a dedicated orchestration MCP.
 - [Keyboard Tools](#keyboard-tools)
 - [Vision & Screen Tools](#vision--screen-tools)
 - [Automation Tools](#automation-tools)
+- [Apps Tools](#apps-tools)
 - [Admin & Observability Tools](#admin--observability-tools)
 - [Clipboard Tools](#clipboard-tools)
 - [Maturity Phases](#maturity-phases)
@@ -77,6 +81,7 @@ canonical normative fallback-chain table lives in
 | `screenshot` | vision | CaptureProvider | 1 |
 | `screen_info` | vision | CaptureProvider + WindowProvider | 1 |
 | `screen_highlight` | vision | OverlayProvider | 2 |
+| `banner` | vision | OverlayProvider | 2 |
 | `color_at` | vision | CaptureProvider | 1 |
 | `set_spatial_focus` | vision | Server core (session state) | 2 |
 | `get_ui_tree` | vision | UIAutomationProvider | 2 |
@@ -88,13 +93,17 @@ canonical normative fallback-chain table lives in
 | `wait_for_ui_element` | vision | UIAutomationProvider | 2 |
 | `sleep` | automation | Server core | 1 |
 | `mouse_move_path` | automation | InputProvider | 1 |
+| `mouse_glide` | automation | InputProvider | 2 |
+| `app_list` | apps | AppProvider | 2 |
+| `app_launch` | apps | AppProvider | 2 |
 | `window_control` | admin | WindowProvider | 1 |
+| `focus_window` | admin | WindowProvider | 2 |
 | `get_windows` | admin | WindowProvider | 1 |
 | `get_active_window` | admin | WindowProvider | 1 |
 | `clipboard_get` | clipboard | ClipboardProvider | 6 |
 | `clipboard_set` | clipboard | ClipboardProvider | 6 |
-| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 29 tools**(mouse 7 - keyboard 2 - vision 12 - automation 2 -
-admin 3 - clipboard 3).
+| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 34 tools**(mouse 7 - keyboard 2 - vision 13 - automation 3 -
+apps 2 - admin 4 - clipboard 3).
 
 ---
 
@@ -715,6 +724,43 @@ slot is `None` - compositor lacks `zwlr_layer_shell_v1`, the session is
 or it is headless; `-32010` carries `data.provider = "OverlayProvider"`;
 a no-op success is NOT returned, the call fails loudly).
 
+### `banner`
+
+Show a short-lived on-screen text banner - a `zwlr_layer_shell_v1` surface
+on the `overlay` layer with an empty input region, so clicks pass straight
+through. Purely visual feedback; it does not affect capture or input. The
+text is rendered with a built-in 5×7 bitmap font (lowercase renders as
+uppercase; characters without a glyph render as a hollow box, never
+dropped). `x`/`y` set the top-left corner in logical layout space;
+omitting both centres the banner near the top of the first output.
+
+**inputSchema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "x": { "type": "integer" },
+    "y": { "type": "integer" },
+    "duration_ms": {
+      "type": "integer", "default": 1500, "minimum": 100, "maximum": 30000
+    },
+    "scale": { "type": "integer", "default": 1, "minimum": 1, "maximum": 8 },
+    "bg": { "type": "string", "default": "1A1A22CC" },
+    "fg": { "type": "string", "default": "EEF2FFFF" }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}
+```
+
+**Returns**: `text` - `"Banner shown for <ms>ms"`.
+
+**Errors**: `InvalidParams` (empty text, `duration_ms` out of range, or a
+malformed `bg`/`fg` - must be `RRGGBB` or `RRGGBBAA` hex),
+`ProviderUnavailable` (same as `screen_highlight`).
+
 ### `color_at`
 
 Sample the colour of the logical-space pixel at `(x, y)` via a 1鑴?
@@ -1152,6 +1198,107 @@ Move the pointer through a polyline of points over `duration_ms`
 
 **Errors**: `InvalidParams` (<2 points), `InputInjectionFailed`.
 
+### `mouse_glide`
+
+Smoothly glide the pointer to a target with minimum-jerk easing (zero
+velocity and acceleration at both ends), optionally routing around window
+rectangles so the cursor never crosses them. A human-like sideways arc is
+added by default (`arc`, in px). A hover, not a drag - no button is
+pressed. `obstacles` are `[x, y, w, h]` logical rects; the path detours via
+their grown corners and falls back to the eased straight line when no
+clear detour exists (including when an endpoint sits inside an obstacle).
+
+**inputSchema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "to": { "$ref": "#/definitions/point" },
+    "from": { "$ref": "#/definitions/point" },
+    "obstacles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "x": { "type": "integer" },
+          "y": { "type": "integer" },
+          "w": { "type": "integer" },
+          "h": { "type": "integer" }
+        },
+        "required": ["x", "y", "w", "h"],
+        "additionalProperties": false
+      },
+      "maxItems": 64
+    },
+    "duration_ms": {
+      "type": "integer", "minimum": 0, "maximum": 30000
+    },
+    "arc": { "type": "number", "minimum": 0, "maximum": 200 }
+  },
+  "required": ["to"],
+  "additionalProperties": false
+}
+```
+
+**Returns**: `text` - `"Glided to (x, y) over <ms>ms across <n> step(s)"`.
+
+**Errors**: `InvalidParams`, `InputInjectionFailed`.
+
+## Apps Tools
+
+Applications are launched from the `.desktop` catalog (XDG data dirs:
+`~/.local/share`, `/usr/share`, flatpak/snap/nix exports). The `Exec`
+line is parsed strictly per the freedesktop spec - quoting honoured, field
+codes (`%f %F %u %U %i %c %k %v %m`) stripped, `%%` unescaped - and the
+result is executed **directly, with no shell** in a new session with a
+sanitised environment. This is the single deliberate exception to the
+"server spawns no external helpers" rule: the spawned process is the
+user-visible action, not an internal helper.
+
+### `app_list`
+
+List every visible desktop application (`Type=Application`, not `Hidden`
+or `NoDisplay`, `TryExec` satisfied).
+
+**inputSchema**: `{ "type": "object", "properties": {}, "required": [], "additionalProperties": false }`
+
+**Returns**: `text` - a JSON array of `{ id, name, exec, icon, comment,
+generic_name, keywords, terminal, dbus_activatable }`.
+
+**Errors**: `ProviderUnavailable` (the `AppProvider` slot is `None`).
+
+### `app_launch`
+
+Launch an application by id, exact name, or a unique part of either.
+Resolution follows steel-hand's specificity tiers: exact id (with/without
+`.desktop`) > case-insensitive id / exact name > exact normalized
+name/id (shortest name wins) > exact executable or last reverse-DNS
+component (unique) > unique word-prefix > unique substring. Anything
+ambiguous is rejected with the candidate list; near-misses are suggested
+but never launched.
+
+**inputSchema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": { "type": "string", "minLength": 1 }
+  },
+  "required": ["query"],
+  "additionalProperties": false
+}
+```
+
+**Returns**: `text` - `"Launched <name> (<id>) - pid <n>"` (pid `n/a` when
+the launcher delegated via D-Bus or the pid is unknown).
+
+**Errors**: `InvalidParams` (no match or ambiguous query - the message
+carries the candidates/suggestions), and a text error (not a JSON-RPC
+fault) when the process fails to start (`Terminal=true` apps, an empty
+`Exec`, or a non-zero fast exit).
+
 ## Admin Tools
 
 Window tools use `WindowProvider` - Hyprland IPC socket on Hyprland,
@@ -1225,6 +1372,34 @@ Ambiguous `window` substrings (>1 match) fail with
 **Errors**: `InvalidParams`, `ProviderUnavailable` (no window backend resolved for the
 session - e.g. GNOME without the Window Calls extension),
 `InternalError` (dispatcher rejected).
+
+### `focus_window`
+
+Focus the window matching a title or app-id query, resolved through the
+same specificity tiers as `window_control`'s substring selector but with
+an explicit tier order: exact id > exact title/class (case-insensitive) >
+prefix > unique substring. An ambiguous query is rejected with the
+candidate list rather than picking one. On `wlr-toplevel` backends the
+resolved title/class is re-verified against a fresh enumeration before
+dispatch (same fail-closed guarantee as `window_control`).
+
+**inputSchema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": { "type": "string", "minLength": 1 }
+  },
+  "required": ["query"],
+  "additionalProperties": false
+}
+```
+
+**Returns**: `text` - `"Focused <id> (\"<title>\")"`.
+
+**Errors**: `InvalidParams` (no match or ambiguous - the message carries
+the candidates), `ProviderUnavailable`, `InternalError`.
 
 ### `get_windows`
 

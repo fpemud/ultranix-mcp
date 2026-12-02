@@ -169,6 +169,60 @@ fn default_highlight_ms() -> u64 {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct BannerParams {
+    /// Text to display. Lowercase renders as uppercase; characters
+    /// without a glyph render as a hollow box (never silently dropped).
+    #[schemars(length(min = 1, max = 512))]
+    text: String,
+    /// Optional top-left x in logical layout space. Omitted = centred
+    /// near the top of the first output.
+    x: Option<i32>,
+    /// Optional top-left y in logical layout space. Omitted = centred
+    /// near the top of the first output.
+    y: Option<i32>,
+    /// Banner lifetime in milliseconds
+    #[serde(default = "default_highlight_ms")]
+    #[schemars(range(min = 100, max = 30000))]
+    duration_ms: u64,
+    /// Integer glyph scale (1 = 5×7 px cells)
+    #[serde(default = "default_banner_scale")]
+    #[schemars(range(min = 1, max = 8))]
+    scale: u32,
+    /// Background colour as `RRGGBB` or `RRGGBBAA` hex
+    #[serde(default = "default_banner_bg")]
+    bg: String,
+    /// Text colour as `RRGGBB` or `RRGGBBAA` hex
+    #[serde(default = "default_banner_fg")]
+    fg: String,
+}
+
+fn default_banner_scale() -> u32 {
+    1
+}
+
+fn default_banner_bg() -> String {
+    "1A1A22CC".to_string()
+}
+
+fn default_banner_fg() -> String {
+    "EEF2FFFF".to_string()
+}
+
+/// Parse `RRGGBB` or `RRGGBBAA` (optional `#` prefix) into
+/// `(r, g, b, a)`. `None` on malformed input.
+fn parse_color(s: &str) -> Option<(u8, u8, u8, u8)> {
+    let hex = s.trim().trim_start_matches('#');
+    let (rgb, a) = match hex.len() {
+        6 => (hex, "FF"),
+        8 => (&hex[..6], &hex[6..]),
+        _ => return None,
+    };
+    let byte = |h: &str| u8::from_str_radix(h, 16).ok();
+    Some((byte(&rgb[0..2])?, byte(&rgb[2..4])?, byte(&rgb[4..6])?, byte(a)?))
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ColorAtParams {
     /// Horizontal coordinate in logical layout space
     x: i32,
@@ -317,6 +371,11 @@ pub(super) fn tools() -> Vec<Tool> {
             "Draw a translucent rectangle overlay at (x, y, w, h) for duration_ms \
              (wlr-layer-shell); purely visual - it does not affect capture or input.",
         ),
+        tool::<BannerParams>(
+            "banner",
+            "Show a short-lived on-screen text banner (wlr-layer-shell, built-in 5x7 font); \
+             purely visual - it does not affect capture or input.",
+        ),
         tool::<ColorAtParams>(
             "color_at",
             "Sample the colour of the logical-space pixel at (x, y).",
@@ -364,6 +423,7 @@ pub(super) async fn dispatch(
         "screenshot" => screenshot(args, providers).await,
         "screen_info" => screen_info(args, providers).await,
         "screen_highlight" => screen_highlight(args, providers).await,
+        "banner" => banner(args, providers).await,
         "color_at" => color_at(args, providers).await,
         "set_spatial_focus" => set_spatial_focus(args).await,
         "get_ui_tree" => get_ui_tree(args, providers).await,
@@ -541,6 +601,44 @@ async fn screen_highlight(
     Ok(text_result(format!(
         "Highlighted ({}, {}, {}, {}) for {}ms",
         p.x, p.y, p.w, p.h, p.duration_ms
+    )))
+}
+
+async fn banner(
+    args: &Map<String, Value>,
+    providers: &Providers,
+) -> Result<CallToolResult, ErrorData> {
+    let p: BannerParams = parse_args("banner", args)?;
+    if p.text.is_empty() {
+        return Err(invalid_params("banner: text must not be empty"));
+    }
+    if !(100..=30_000).contains(&p.duration_ms) {
+        return Err(invalid_params(
+            "banner: duration_ms must be between 100 and 30000",
+        ));
+    }
+    let bg = parse_color(&p.bg)
+        .ok_or_else(|| invalid_params("banner: bg must be RRGGBB or RRGGBBAA hex"))?;
+    let fg = parse_color(&p.fg)
+        .ok_or_else(|| invalid_params("banner: fg must be RRGGBB or RRGGBBAA hex"))?;
+    let overlay = providers
+        .overlay
+        .as_deref()
+        .ok_or_else(|| provider_unavailable("OverlayProvider"))?;
+    backend!(overlay
+        .banner(crate::traits::Banner {
+            text: p.text,
+            x: p.x,
+            y: p.y,
+            duration_ms: p.duration_ms,
+            scale: p.scale,
+            bg,
+            fg,
+        })
+        .await);
+    Ok(text_result(format!(
+        "Banner shown for {}ms",
+        p.duration_ms
     )))
 }
 
@@ -981,6 +1079,9 @@ mod tests {
     #[async_trait::async_trait]
     impl crate::traits::OverlayProvider for MockOverlay {
         async fn highlight(&self, _rect: Rect, _duration_ms: u64) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn banner(&self, _banner: crate::traits::Banner) -> anyhow::Result<()> {
             Ok(())
         }
     }

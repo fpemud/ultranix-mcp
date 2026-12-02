@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ErrorData};
 use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 
-/// The frozen catalog: `(tool_name, category)` - 29 entries, order matches
+/// The frozen catalog: `(tool_name, category)` - 34 entries, order matches
 /// the Tool Summary table in docs/TOOLS.md.
 pub const TOOLS: &[(&str, &str)] = &[
     // mouse (7)
@@ -20,10 +20,11 @@ pub const TOOLS: &[(&str, &str)] = &[
     // keyboard (2)
     ("type_text", "keyboard"),
     ("key_control", "keyboard"),
-    // vision (12)
+    // vision (13)
     ("screenshot", "vision"),
     ("screen_info", "vision"),
     ("screen_highlight", "vision"),
+    ("banner", "vision"),
     ("color_at", "vision"),
     ("set_spatial_focus", "vision"),
     ("get_ui_tree", "vision"),
@@ -33,11 +34,16 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("find_icon", "vision"),
     ("wait_for_ui_element", "vision"),
     ("invoke_element", "vision"),
-    // automation (2)
+    // automation (3)
     ("sleep", "automation"),
     ("mouse_move_path", "automation"),
-    // admin (3)
+    ("mouse_glide", "automation"),
+    // apps (2)
+    ("app_list", "apps"),
+    ("app_launch", "apps"),
+    // admin (4)
     ("window_control", "admin"),
+    ("focus_window", "admin"),
     ("get_windows", "admin"),
     ("get_active_window", "admin"),
     // clipboard (3)
@@ -59,6 +65,7 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "screenshot",
     "screen_info",
     "screen_highlight",
+    "banner",
     "color_at",
     "set_spatial_focus",
     "get_ui_tree",
@@ -70,7 +77,11 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "invoke_element",
     "sleep",
     "mouse_move_path",
+    "mouse_glide",
+    "app_list",
+    "app_launch",
     "window_control",
+    "focus_window",
     "get_windows",
     "get_active_window",
     "clipboard_get",
@@ -102,7 +113,7 @@ pub async fn call(
     ultranix_mcp::tools::call_tool(name, arguments, providers).await
 }
 
-/// Schema-valid arguments for each of the 29 tools (happy path).
+/// Schema-valid arguments for each of the 34 tools (happy path).
 pub fn valid_args(name: &str) -> Map<String, Value> {
     match name {
         "mouse_click" => args(json!({"x": 640, "y": 420, "button": "left"})),
@@ -122,6 +133,7 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
         "screenshot" => args(json!({"region": {"x": 0, "y": 0, "w": 100, "h": 100}})),
         "screen_info" => args(json!({})),
         "screen_highlight" => args(json!({"x": 0, "y": 0, "w": 50, "h": 50, "duration_ms": 100})),
+        "banner" => args(json!({"text": "Hello", "duration_ms": 100})),
         "color_at" => args(json!({"x": 0, "y": 0})),
         "set_spatial_focus" => args(json!({"x": 0, "y": 0, "w": 200, "h": 200})),
         "get_ui_tree" => args(json!({"depth": 3})),
@@ -136,7 +148,14 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
             "points": [{"x": 0, "y": 0}, {"x": 5, "y": 5}, {"x": 10, "y": 0}],
             "duration_ms": 0
         })),
+        "mouse_glide" => args(json!({
+            "to": {"x": 10, "y": 10},
+            "duration_ms": 0
+        })),
+        "app_list" => args(json!({})),
+        "app_launch" => args(json!({"query": "mock"})),
         "window_control" => args(json!({"action": "focus", "window": "0x0"})),
+        "focus_window" => args(json!({"query": "mock"})),
         "get_windows" => args(json!({})),
         "get_active_window" => args(json!({})),
         "clipboard_get" => args(json!({})),
@@ -174,6 +193,7 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "screen_info" => args(json!({"bogus": 1})),
         // missing required `h`
         "screen_highlight" => args(json!({"x": 0, "y": 0, "w": 10})),
+        "banner" => args(json!({"text": ""})),
         // missing required `y`
         "color_at" => args(json!({"x": 0})),
         // neither a full rect nor `clear: true` (anyOf fails)
@@ -195,8 +215,12 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "sleep" => args(json!({"ms": 60001})),
         // points below minItems 2
         "mouse_move_path" => args(json!({"points": [{"x": 0, "y": 0}]})),
+        "mouse_glide" => args(json!({})),
         // action outside the enum
         "window_control" => args(json!({"action": "explode"})),
+        "focus_window" => args(json!({})),
+        "app_list" => args(json!({"bogus": 1})),
+        "app_launch" => args(json!({})),
         "get_windows" => args(json!({"bogus": 1})),
         "get_active_window" => args(json!({"bogus": 1})),
         "clipboard_get" => args(json!({"bogus": 1})),

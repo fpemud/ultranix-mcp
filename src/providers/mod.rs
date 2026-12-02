@@ -3,14 +3,18 @@
 //! degrade to `-32010 ProviderUnavailable` instead of failing silently.
 
 pub mod atspi;
+pub mod apps;
 pub mod clipboard;
 pub(crate) mod common;
+pub mod font5x7;
+pub mod glide;
 pub mod gnome_window;
 pub mod hyprctl;
 pub mod kdotool_window;
 pub mod mock;
 pub mod onnx_vision;
 pub mod overlay;
+pub mod rmlvo;
 pub mod sway_window;
 pub mod wayfire_window;
 pub mod wlr_capture;
@@ -20,8 +24,8 @@ pub mod wlr_toplevel;
 use std::sync::Arc;
 
 use crate::traits::{
-    CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider, UIAutomationProvider,
-    VisionProvider, WindowProvider,
+    AppProvider, CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider,
+    UIAutomationProvider, VisionProvider, WindowProvider,
 };
 
 /// Every injectable backend, one slot per capability.
@@ -36,6 +40,8 @@ pub struct Providers {
     pub overlay: Option<Arc<dyn OverlayProvider>>,
     /// Clipboard backend (`clipboard_*` tools) - `wl-clipboard-rs`.
     pub clipboard: Option<Arc<dyn ClipboardProvider>>,
+    /// Application index/launcher (`app_list` / `app_launch`).
+    pub apps: Option<Arc<dyn AppProvider>>,
     /// Backend names that actually initialised (e.g. `"wlr-screencopy"`,
     /// `"atspi2"`) - surfaced in `capabilities.ultranix.providers`.
     pub backend_names: Vec<&'static str>,
@@ -52,6 +58,7 @@ impl Providers {
             vision: Some(Arc::new(mock::MockVision)),
             overlay: Some(Arc::new(mock::MockOverlay)),
             clipboard: Some(Arc::new(mock::MockClipboard)),
+            apps: Some(Arc::new(mock::MockApps)),
             backend_names: vec![
                 "mock-capture",
                 "mock-input",
@@ -60,6 +67,7 @@ impl Providers {
                 "mock-vision",
                 "mock-overlay",
                 "mock-clipboard",
+                "mock-apps",
             ],
         }
     }

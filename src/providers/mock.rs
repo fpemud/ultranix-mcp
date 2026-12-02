@@ -5,8 +5,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::traits::{
-    CaptureProvider, ClipboardProvider, Detection, Frame, InputProvider, OverlayProvider, Rect,
-    UIAutomationProvider, VisionProvider, WindowInfo, WindowProvider,
+    AppInfo, AppProvider, Banner, CaptureProvider, ClipboardProvider, Detection, Frame,
+    InputProvider, LaunchError, LaunchOutcome, OverlayProvider, Rect, UIAutomationProvider,
+    VisionProvider, WindowInfo, WindowProvider,
 };
 
 pub struct MockCapture;
@@ -14,6 +15,7 @@ pub struct MockInput;
 pub struct MockUiAutomation;
 pub struct MockWindow;
 pub struct MockVision;
+pub struct MockApps;
 pub struct MockOverlay;
 pub struct MockClipboard;
 
@@ -120,6 +122,9 @@ impl OverlayProvider for MockOverlay {
     async fn highlight(&self, _rect: Rect, _duration_ms: u64) -> Result<()> {
         Ok(())
     }
+    async fn banner(&self, _banner: Banner) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -135,6 +140,32 @@ impl ClipboardProvider for MockClipboard {
     }
     async fn list_mimes(&self) -> Result<Vec<String>> {
         Ok(vec!["text/plain".to_string(), "UTF8_STRING".to_string()])
+    }
+}
+
+#[async_trait]
+impl AppProvider for MockApps {
+    async fn list_apps(&self) -> Result<Vec<AppInfo>> {
+        Ok(vec![AppInfo {
+            id: "mock-app.desktop".into(),
+            name: "Mock App".into(),
+            exec: "mock-app %F".into(),
+            icon: String::new(),
+            comment: String::new(),
+            generic_name: String::new(),
+            keywords: vec![],
+            no_display: false,
+            hidden: false,
+            terminal: false,
+            dbus_activatable: false,
+        }])
+    }
+    async fn launch(&self, _query: &str) -> Result<LaunchOutcome, LaunchError> {
+        Ok(LaunchOutcome {
+            id: "mock-app.desktop".into(),
+            name: "Mock App".into(),
+            pid: None,
+        })
     }
 }
 

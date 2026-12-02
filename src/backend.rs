@@ -413,6 +413,9 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
         vision: vision.map(|(p, _)| p),
         overlay: overlay.map(|(p, _)| p),
         clipboard: clipboard.map(|(p, _)| p),
+        // App launch is session-independent (only needs the env); it is
+        // always available on a live Wayland session.
+        apps: Some(Arc::new(crate::providers::apps::AppsProvider::new())),
         backend_names,
     };
 
@@ -424,6 +427,7 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
         vision = providers.vision.is_some(),
         overlay = providers.overlay.is_some(),
         clipboard = providers.clipboard.is_some(),
+        apps = providers.apps.is_some(),
         "provider detection complete"
     );
 

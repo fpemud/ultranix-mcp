@@ -66,11 +66,24 @@ struct WindowControlParams {
 #[serde(deny_unknown_fields)]
 struct NoParams {}
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FocusWindowParams {
+    /// Window title, app id / class, or a unique part of either
+    /// (exact > prefix > substring; ambiguous queries are rejected with
+    /// the candidate list)
+    query: String,
+}
+
 pub(super) fn tools() -> Vec<Tool> {
     vec![
         tool::<WindowControlParams>(
             "window_control",
             "Focus, move, resize, minimise, or close a window via compositor dispatchers.",
+        ),
+        tool::<FocusWindowParams>(
+            "focus_window",
+            "Focus the window matching a title or app-id query (exact > prefix > substring; ambiguous queries list the candidates).",
         ),
         tool::<NoParams>("get_windows", "List all managed windows."),
         tool::<NoParams>(
@@ -87,6 +100,7 @@ pub(super) async fn dispatch(
 ) -> Option<Result<CallToolResult, ErrorData>> {
     Some(match name {
         "window_control" => window_control(args, providers).await,
+        "focus_window" => focus_window(args, providers).await,
         "get_windows" => get_windows(args, providers).await,
         "get_active_window" => get_active_window(args, providers).await,
         _ => return None,
@@ -263,6 +277,103 @@ async fn window_control(
         p.action.as_str(),
         target.id,
         target.title
+    )))
+}
+
+/// Resolve a `focus_window` query through steel-hand's tiers: exact id,
+/// then exact title/class (case-insensitive), then prefix, then unique
+/// substring. Ambiguity at any tier rejects with the candidates.
+async fn resolve_focus_query(
+    window: &dyn WindowProvider,
+    query: &str,
+) -> Result<WindowInfo, ResolveWindowError> {
+    let windows = window
+        .list_windows()
+        .await
+        .map_err(ResolveWindowError::Backend)?;
+    if let Some(w) = windows.iter().find(|w| w.id == query) {
+        return Ok(w.clone());
+    }
+    let q = query.to_lowercase();
+    let matches = |pred: fn(&WindowInfo, &str) -> bool| -> Vec<WindowInfo> {
+        windows
+            .iter()
+            .filter(|w| pred(w, &q))
+            .cloned()
+            .collect()
+    };
+    let exact = matches(|w, q| w.title.to_lowercase() == *q || w.class.to_lowercase() == *q);
+    if !exact.is_empty() {
+        return finish_tier(query, exact);
+    }
+    let prefix = matches(|w, q| {
+        w.title.to_lowercase().starts_with(q) || w.class.to_lowercase().starts_with(q)
+    });
+    if !prefix.is_empty() {
+        return finish_tier(query, prefix);
+    }
+    let substring = matches(|w, q| {
+        w.title.to_lowercase().contains(q) || w.class.to_lowercase().contains(q)
+    });
+    finish_tier(query, substring)
+}
+
+fn finish_tier(
+    query: &str,
+    mut matches: Vec<WindowInfo>,
+) -> Result<WindowInfo, ResolveWindowError> {
+    match matches.len() {
+        0 => Err(ResolveWindowError::NoMatch(query.to_string())),
+        1 => Ok(matches.pop().expect("len checked")),
+        n => Err(ResolveWindowError::Ambiguous {
+            selector: query.to_string(),
+            candidates: matches.iter().map(|w| w.id.clone()).collect(),
+            count: n,
+        }),
+    }
+}
+
+async fn focus_window(
+    args: &Map<String, Value>,
+    providers: &Providers,
+) -> Result<CallToolResult, ErrorData> {
+    let p: FocusWindowParams = parse_args("focus_window", args)?;
+    let window = window_provider(providers)?;
+    let target = match resolve_focus_query(window, &p.query).await {
+        Ok(w) => w,
+        Err(ResolveWindowError::Backend(e)) => return Ok(backend_error(e)),
+        Err(ResolveWindowError::NoActive) => {
+            return Ok(tool_error("focus_window: no active window"));
+        }
+        Err(ResolveWindowError::NoMatch(sel)) => {
+            return Err(invalid_params(format!(
+                "focus_window: no window matches '{sel}'"
+            )));
+        }
+        Err(ResolveWindowError::Ambiguous {
+            selector,
+            candidates,
+            count,
+        }) => {
+            return Err(invalid_params(format!(
+                "focus_window: ambiguous query '{selector}' - {count} candidates: {}",
+                candidates.join(", ")
+            )));
+        }
+    };
+    let mut dispatch_args = json!({});
+    if target.id.starts_with("wlr-toplevel-") {
+        dispatch_args["expect_title"] = json!(target.title);
+        dispatch_args["expect_class"] = json!(target.class);
+    }
+    backend!(
+        window
+            .dispatch("focus", &target.id, &dispatch_args)
+            .await
+    );
+    Ok(text_result(format!(
+        "Focused {} (\"{}\")",
+        target.id, target.title
     )))
 }
 

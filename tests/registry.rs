@@ -1,4 +1,4 @@
-//! `tools/list` surface: exactly the frozen 29 tools, each name present
+//! `tools/list` surface: exactly the frozen 34 tools, each name present
 //! once, correct category-filter subsets, spec-shaped input schemas.
 
 mod common;
@@ -17,12 +17,12 @@ fn cats(categories: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn list_all_returns_exactly_29_tools() {
+fn list_all_returns_exactly_34_tools() {
     let tools = list_tools(None);
     assert_eq!(
         tools.len(),
-        29,
-        "expected exactly 29 tools, got: {:?}",
+        34,
+        "expected exactly 34 tools, got: {:?}",
         names(&tools)
     );
 }
@@ -40,7 +40,7 @@ fn every_frozen_name_present_exactly_once() {
         names(&tools)
     );
 
-    // All 29 frozen names are present.
+    // All 34 frozen names are present.
     for name in ALL_TOOL_NAMES {
         assert!(listed.contains(*name), "missing frozen tool {name}");
     }
@@ -97,9 +97,10 @@ fn category_filter_each_category() {
     let expected = [
         ("mouse", 7usize),
         ("keyboard", 2),
-        ("vision", 12),
-        ("automation", 2),
-        ("admin", 3),
+        ("vision", 13),
+        ("automation", 3),
+        ("apps", 2),
+        ("admin", 4),
         ("clipboard", 3),
     ];
     for (cat, count) in expected {
@@ -132,16 +133,17 @@ fn category_filter_mouse_keyboard_returns_9() {
 }
 
 #[test]
-fn category_filter_all_six_returns_29() {
+fn category_filter_all_seven_returns_34() {
     let tools = list_tools(Some(&cats(&[
         "mouse",
         "keyboard",
         "vision",
         "automation",
+        "apps",
         "admin",
         "clipboard",
     ])));
-    assert_eq!(tools.len(), 29, "got {:?}", names(&tools));
+    assert_eq!(tools.len(), 34, "got {:?}", names(&tools));
 }
 
 #[test]
@@ -165,5 +167,5 @@ fn category_filter_is_order_independent() {
     let sa: BTreeSet<String> = a.into_iter().collect();
     let sb: BTreeSet<String> = b.into_iter().collect();
     assert_eq!(sa, sb);
-    assert_eq!(sa.len(), 10);
+    assert_eq!(sa.len(), 11);
 }

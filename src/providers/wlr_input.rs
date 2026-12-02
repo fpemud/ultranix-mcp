@@ -299,10 +299,12 @@ fn char_keysym(c: char) -> Keysym {
 }
 
 /// Compile the session keymap (env defaults: `XKB_DEFAULT_RULES` etc.,
-/// else libxkbcommon defaults) and return its text form plus the
+/// else the auto-detected session layout from sway/Hyprland/niri/KDE
+/// config, else libxkbcommon defaults) and return its text form plus the
 /// keysym -> keybinding and modifier-keycode -> mask lookups.
 fn build_keymap() -> Option<(String, HashMap<u32, KeyBinding>, HashMap<u32, u32>)> {
-    build_keymap_rmlvo("", "", "", "")
+    let r = crate::providers::rmlvo::detect();
+    build_keymap_rmlvo(&r.rules, &r.model, &r.layout, &r.variant)
 }
 
 fn build_keymap_rmlvo(

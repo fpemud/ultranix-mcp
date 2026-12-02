@@ -9,7 +9,7 @@ use ultranix_mcp::providers::Providers;
 
 const PROVIDER_UNAVAILABLE: i32 = -32010;
 
-/// The 27 provider-backed tools must each return -32010 when their backend
+/// The 32 provider-backed tools must each return -32010 when their backend
 /// slot is `None`.
 #[tokio::test]
 async fn provider_backed_tools_return_provider_unavailable() {
@@ -24,8 +24,8 @@ async fn provider_backed_tools_return_provider_unavailable() {
         assert_error_code(&res, &[PROVIDER_UNAVAILABLE], name);
     }
     assert_eq!(
-        covered, 27,
-        "catalog drift: expected 27 provider-backed tools"
+        covered, 32,
+        "catalog drift: expected 32 provider-backed tools"
     );
 }
 

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use super::{
     backend, input_provider, invalid_params, parse_args, text_result, tool,
 };
-use crate::providers::Providers;
+use crate::providers::{Providers, glide};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +45,40 @@ fn default_path_ms() -> u64 {
     500
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GlideTo {
+    x: i32,
+    y: i32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GlideObstacle {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MouseGlideParams {
+    /// Target point in logical layout space
+    to: GlideTo,
+    /// Optional start point; defaults to the current pointer position
+    from: Option<GlideTo>,
+    /// Window rects to route around (the pointer never crosses them)
+    #[schemars(length(max = 64))]
+    obstacles: Option<Vec<GlideObstacle>>,
+    /// Total traversal time in ms; derived from distance when omitted
+    #[schemars(range(min = 0, max = 30000))]
+    duration_ms: Option<u64>,
+    /// Sideways arc bulge in px (0 = straight eased line)
+    #[schemars(range(min = 0.0, max = 200.0))]
+    arc: Option<f64>,
+}
+
 pub(super) fn tools() -> Vec<Tool> {
     vec![
         tool::<SleepParams>(
@@ -54,6 +88,10 @@ pub(super) fn tools() -> Vec<Tool> {
         tool::<MovePathParams>(
             "mouse_move_path",
             "Move the pointer through a polyline of points over duration_ms (a hover, not a drag).",
+        ),
+        tool::<MouseGlideParams>(
+            "mouse_glide",
+            "Smoothly glide the pointer to a target with minimum-jerk easing, optionally routing around window rectangles (a hover, not a drag).",
         ),
     ]
 }
@@ -66,6 +104,7 @@ pub(super) async fn dispatch(
     Some(match name {
         "sleep" => sleep(args).await,
         "mouse_move_path" => mouse_move_path(args, providers).await,
+        "mouse_glide" => mouse_glide(args, providers).await,
         _ => return None,
     })
 }
@@ -140,5 +179,68 @@ async fn mouse_move_path(
         "Moved along {}-point path in {}ms",
         pts.len(),
         p.duration_ms
+    )))
+}
+
+async fn mouse_glide(
+    args: &Map<String, Value>,
+    providers: &Providers,
+) -> Result<CallToolResult, ErrorData> {
+    let p: MouseGlideParams = parse_args("mouse_glide", args)?;
+    let input = input_provider(providers)?;
+
+    let (sx, sy) = match &p.from {
+        Some(f) => (f.x, f.y),
+        None => {
+            let (x, y) = backend!(input.cursor_position().await);
+            (x, y)
+        }
+    };
+    let (tx, ty) = (p.to.x, p.to.y);
+    if let Some(d) = p.duration_ms
+        && d > 30_000
+    {
+        return Err(invalid_params(
+            "mouse_glide: duration_ms must be between 0 and 30000",
+        ));
+    }
+
+    let dist = (f64::from(tx - sx).powi(2) + f64::from(ty - sy).powi(2)).sqrt();
+    // Human-like duration: grows with distance, clamped.
+    let dur_ms = p
+        .duration_ms
+        .unwrap_or_else(|| {
+            (350.0 + 750.0 * (dist / 1200.0).sqrt().min(1.0)).clamp(200.0, 3000.0) as u64
+        });
+    let steps = ((dur_ms / 16) as usize).clamp(2, 256);
+    let arc = p.arc.unwrap_or_else(|| (dist * 0.06).min(40.0));
+
+    let obstacles: Vec<[f64; 4]> = p
+        .obstacles
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| o.w > 0 && o.h > 0)
+        .map(|o| [f64::from(o.x), f64::from(o.y), f64::from(o.x + o.w), f64::from(o.y + o.h)])
+        .collect();
+    let margin = 8.0;
+
+    let path = glide::routed_glide(
+        (f64::from(sx), f64::from(sy)),
+        (f64::from(tx), f64::from(ty)),
+        &obstacles,
+        steps,
+        margin,
+        arc,
+    );
+
+    let step_delay = std::time::Duration::from_millis((dur_ms / steps as u64).max(1));
+    for (x, y) in path {
+        backend!(input.mouse_move(x.round() as i32, y.round() as i32).await);
+        tokio::time::sleep(step_delay).await;
+    }
+    Ok(text_result(format!(
+        "Glided to ({tx}, {ty}) over {}ms across {} step(s)",
+        dur_ms,
+        steps
     )))
 }

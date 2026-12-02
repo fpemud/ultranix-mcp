@@ -29,7 +29,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
-use crate::traits::{OverlayProvider, Rect};
+use crate::traits::{Banner, OverlayProvider, Rect};
 
 /// In-process wlr-layer-shell highlight backend.
 ///
@@ -325,19 +325,51 @@ fn premul_argb((r, g, b, a): (u8, u8, u8, u8)) -> u32 {
     (u32::from(a) << 24) | (p(r) << 16) | (p(g) << 8) | p(b)
 }
 
-/// SHM buffer holding the painted highlight pixels.
-fn make_highlight_buffer(
+/// Is pixel `(x, y)` inside a `w`×`h` rounded rectangle of corner
+/// radius `r` (top-left origin, inclusive edges)?
+fn in_rounded(x: i32, y: i32, w: i32, h: i32, r: i32) -> bool {
+    let r = r.max(1).min(w.min(h) / 2);
+    let cx = x.clamp(r, w - 1 - r);
+    let cy = y.clamp(r, h - 1 - r);
+    let dx = x - cx;
+    let dy = y - cy;
+    dx * dx + dy * dy <= r * r
+}
+
+/// Fill `buf` (w*h*4) with a translucent rounded pill (`bg`) and the
+/// centred `text` glyphs in `fg`. `bg`/`fg` are premultiplied ARGB.
+fn paint_banner(buf: &mut [u8], w: u32, h: u32, text: &str, scale: i32, bg: u32, fg: u32) {
+    let (wi, hi) = (w as i32, h as i32);
+    let radius = 4 * scale;
+    for y in 0..hi {
+        for x in 0..wi {
+            if !in_rounded(x, y, wi, hi, radius) {
+                continue;
+            }
+            let i = ((y as u32 * w + x as u32) * 4) as usize;
+            buf[i..i + 4].copy_from_slice(&bg.to_le_bytes());
+        }
+    }
+    let tw = crate::providers::font5x7::text_width(text) * scale;
+    let ox = (wi - tw) / 2;
+    let oy = (hi - crate::providers::font5x7::CELL_H * scale) / 2;
+    crate::providers::font5x7::paint_text(buf, w, h, text, ox, oy, scale, fg);
+}
+
+/// SHM buffer holding painted pixels (`paint` fills the w*h*4 region).
+fn make_buffer(
     shm: &wl_shm::WlShm,
     w: u32,
     h: u32,
     qh: &QueueHandle<State>,
+    paint: &dyn Fn(&mut [u8], u32, u32),
 ) -> Result<(File, WlShmPool, WlBuffer)> {
     let stride = w * 4;
     let size = u64::from(stride) * u64::from(h);
     let mut file = tempfile::tempfile().context("create shm pool file")?;
     file.set_len(size).context("size shm pool file")?;
     let mut pixels = vec![0u8; size as usize];
-    paint_highlight(&mut pixels, w, h);
+    paint(&mut pixels, w, h);
     file.write_all(&pixels).context("paint shm pool")?;
     let pool = shm.create_pool(file.as_fd(), size as i32, qh, ());
     let buffer = pool.create_buffer(
@@ -350,6 +382,112 @@ fn make_highlight_buffer(
         (),
     );
     Ok((file, pool, buffer))
+}
+
+/// Create a top-left-anchored overlay layer surface of `w`×`h` logical
+/// pixels at output-relative margin `(mx, my)`, with an empty input
+/// region (click-through) and no keyboard interactivity, and wait for
+/// the compositor's first `configure`. Returns the surface, layer
+/// surface and input region (teardown order: buffer, layer_surface,
+/// surface, region).
+#[allow(clippy::too_many_arguments)]
+fn create_layer_surface(
+    compositor: &WlCompositor,
+    layer_shell: &ZwlrLayerShellV1,
+    queue: &mut wayland_client::EventQueue<State>,
+    state: &mut State,
+    output: Option<&wl_output::WlOutput>,
+    mx: i32,
+    my: i32,
+    w: u32,
+    h: u32,
+    name: &str,
+) -> Result<(WlSurface, ZwlrLayerSurfaceV1, WlRegion)> {
+    let qh = queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    // Empty input region -> the overlay is click-through.
+    let region = compositor.create_region(&qh, ());
+    surface.set_input_region(Some(&region));
+
+    let layer_surface = layer_shell.get_layer_surface(
+        &surface,
+        output,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        name.to_string(),
+        &qh,
+        (),
+    );
+    layer_surface
+        .set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left);
+    layer_surface.set_margin(my, 0, 0, mx);
+    layer_surface.set_size(w, h);
+    layer_surface.set_exclusive_zone(-1);
+    layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
+    // Initial commit: the compositor must answer with `configure` before
+    // the surface may attach a buffer.
+    surface.commit();
+
+    let configure_deadline = Instant::now() + Duration::from_secs(5);
+    while !(state.configured || state.closed) && Instant::now() < configure_deadline {
+        queue
+            .roundtrip(state)
+            .context("layer-surface configure")?;
+    }
+    Ok((surface, layer_surface, region))
+}
+
+/// Hold a committed layer surface visible for `duration_ms`, then
+/// return the surfaces for the caller to destroy in order. Polls the
+/// socket so the wait wakes early on `closed`.
+fn hold_visible(
+    surface: &WlSurface,
+    buffer: &WlBuffer,
+    queue: &mut wayland_client::EventQueue<State>,
+    state: &mut State,
+    w: u32,
+    h: u32,
+    duration_ms: u64,
+) -> Result<()> {
+    surface.attach(Some(buffer), 0, 0);
+    surface.damage(0, 0, w as i32, h as i32);
+    surface.commit();
+    queue.flush().context("flush overlay commit")?;
+
+    let show_until = Instant::now() + Duration::from_millis(duration_ms);
+    while !state.closed {
+        let remaining = show_until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        queue
+            .dispatch_pending(state)
+            .context("dispatch pending overlay events")?;
+        if state.closed {
+            break;
+        }
+        let Some(guard) = queue.prepare_read() else {
+            // Events already queued - loop dispatches them above.
+            continue;
+        };
+        let fd = guard.connection_fd();
+        let mut pfd = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let timeout = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: `pfd` is a live stack struct and the fd borrows from
+        // the connection, which outlives this poll.
+        let n = unsafe { libc::poll(&mut pfd, 1, timeout) };
+        if n > 0 && pfd.revents & libc::POLLIN != 0 {
+            guard.read().context("read wayland events")?;
+        } else if n > 0 && pfd.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
+            bail!("wayland socket closed mid-overlay");
+        }
+        // n == 0 -> this poll slice timed out; the loop head re-checks
+        // the deadline. Dropping the guard cancels the read prep.
+    }
+    Ok(())
 }
 
 /// Full synchronous highlight. Must run off the async executor
@@ -375,43 +513,24 @@ fn highlight_blocking(rect: Rect, duration_ms: u64) -> Result<()> {
         .roundtrip(&mut state)
         .context("output geometry roundtrip")?;
 
-    let qh = queue.handle();
     let (output, mx, my) = pick_output(&state, &rect);
-
-    let surface = compositor.create_surface(&qh, ());
-    // Empty input region -> the overlay is click-through.
-    let region = compositor.create_region(&qh, ());
-    surface.set_input_region(Some(&region));
-
-    let layer_surface = layer_shell.get_layer_surface(
-        &surface,
-        output.as_ref(),
-        zwlr_layer_shell_v1::Layer::Overlay,
-        "ultranix-highlight".to_string(),
-        &qh,
-        (),
-    );
-    layer_surface
-        .set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left);
-    layer_surface.set_margin(my, 0, 0, mx);
     // Defense in depth: the tool layer caps w/h at 16384; without it a
     // caller could force a w*h*4-byte SHM allocation (stride also
     // overflows u32 above w > 2³⁰).
     let w = rect.w.clamp(1, 16_384) as u32;
     let h = rect.h.clamp(1, 16_384) as u32;
-    layer_surface.set_size(w, h);
-    layer_surface.set_exclusive_zone(-1);
-    layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
-    // Initial commit: the compositor must answer with `configure` before
-    // the surface may attach a buffer.
-    surface.commit();
-
-    let configure_deadline = Instant::now() + Duration::from_secs(5);
-    while !(state.configured || state.closed) && Instant::now() < configure_deadline {
-        queue
-            .roundtrip(&mut state)
-            .context("layer-surface configure")?;
-    }
+    let (surface, layer_surface, region) = create_layer_surface(
+        &compositor,
+        &layer_shell,
+        &mut queue,
+        &mut state,
+        output.as_ref(),
+        mx,
+        my,
+        w,
+        h,
+        "ultranix-highlight",
+    )?;
     if state.closed {
         // Compositor dismissed the surface before first configure -
         // clean exit per the tool contract.
@@ -421,51 +540,107 @@ fn highlight_blocking(rect: Rect, duration_ms: u64) -> Result<()> {
         bail!("layer surface timed out waiting for configure");
     }
 
-    let (_file, _pool, buffer) = make_highlight_buffer(&shm, w, h, &qh)?;
-    surface.attach(Some(&buffer), 0, 0);
-    surface.damage(0, 0, w as i32, h as i32);
-    surface.commit();
-    queue.flush().context("flush overlay commit")?;
-
-    // Hold the surface until `duration_ms` elapses or the compositor
-    // closes it. Poll the socket with the remaining time as the timeout:
-    // no sync-request spam, and the wait wakes early on `closed`.
-    let show_until = Instant::now() + Duration::from_millis(duration_ms);
-    while !state.closed {
-        let remaining = show_until.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        queue
-            .dispatch_pending(&mut state)
-            .context("dispatch pending overlay events")?;
-        if state.closed {
-            break;
-        }
-        let Some(guard) = queue.prepare_read() else {
-            // Events already queued - loop dispatches them above.
-            continue;
-        };
-        let fd = guard.connection_fd();
-        let mut pfd = libc::pollfd {
-            fd: fd.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let timeout = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
-        // SAFETY: `pfd` is a live stack struct and the fd borrows from
-        // the connection, which outlives this poll.
-        let n = unsafe { libc::poll(&mut pfd, 1, timeout) };
-        if n > 0 && pfd.revents & libc::POLLIN != 0 {
-            guard.read().context("read wayland events")?;
-        } else if n > 0 && pfd.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
-            bail!("wayland socket closed mid-highlight");
-        }
-        // n == 0 -> this poll slice timed out; the loop head re-checks
-        // the deadline. Dropping the guard cancels the read prep.
-    }
+    let qh = queue.handle();
+    let (_file, _pool, buffer) = make_buffer(&shm, w, h, &qh, &|buf, w, h| {
+        paint_highlight(buf, w, h)
+    })?;
+    hold_visible(&surface, &buffer, &mut queue, &mut state, w, h, duration_ms)?;
 
     // Orderly teardown; dropping the connection reaps anything left.
+    buffer.destroy();
+    layer_surface.destroy();
+    surface.destroy();
+    region.destroy();
+    if layer_shell.version() >= 3 {
+        layer_shell.destroy();
+    }
+    Ok(())
+}
+
+/// Full synchronous text banner. Must run off the async executor
+/// (`spawn_blocking`) since it performs blocking roundtrips and a
+/// timed event-loop wait.
+fn banner_blocking(banner: &Banner) -> Result<()> {
+    let (mut queue, mut state) = connect()?;
+    let compositor = state
+        .compositor
+        .clone()
+        .ok_or_else(|| anyhow!("wl_compositor unavailable"))?;
+    let layer_shell = state
+        .layer_shell
+        .clone()
+        .ok_or_else(|| anyhow!("zwlr_layer_shell_v1 unavailable"))?;
+    let shm = state
+        .shm
+        .clone()
+        .ok_or_else(|| anyhow!("wl_shm unavailable"))?;
+
+    // Second roundtrip: wl_output geometry arrives after the binds above.
+    queue
+        .roundtrip(&mut state)
+        .context("output geometry roundtrip")?;
+
+    let scale = banner.scale.clamp(1, 8) as i32;
+    let text_w = crate::providers::font5x7::text_width(&banner.text) * scale;
+    let pad_x = 10 * scale;
+    let pad_y = 8 * scale;
+    let w = (text_w + 2 * pad_x).clamp(1, 16_384);
+    let h = (crate::providers::font5x7::CELL_H * scale + 2 * pad_y).clamp(1, 16_384);
+
+    let (output, mx, my) = match (banner.x, banner.y) {
+        (Some(x), Some(y)) => {
+            let rect = Rect { x, y, w, h };
+            pick_output(&state, &rect)
+        }
+        // No position: top-centre of the first output (8 px down).
+        _ => match state.output_info.first() {
+            Some(info) if !state.outputs.is_empty() => {
+                let os = info.scale.max(1);
+                let ow = info.width / os;
+                let mx = ((ow - w) / 2).max(0);
+                (Some(state.outputs[0].clone()), mx, 8 * scale)
+            }
+            _ => (None, 0, 8 * scale),
+        },
+    };
+
+    let (surface, layer_surface, region) = create_layer_surface(
+        &compositor,
+        &layer_shell,
+        &mut queue,
+        &mut state,
+        output.as_ref(),
+        mx,
+        my,
+        w as u32,
+        h as u32,
+        "ultranix-banner",
+    )?;
+    if state.closed {
+        return Ok(());
+    }
+    if !state.configured {
+        bail!("layer surface timed out waiting for configure");
+    }
+
+    let bg = premul_argb(banner.bg);
+    let fg = premul_argb(banner.fg);
+    let text = banner.text.clone();
+    let qh = queue.handle();
+    let (_file, _pool, buffer) =
+        make_buffer(&shm, w as u32, h as u32, &qh, &move |buf, w, h| {
+            paint_banner(buf, w, h, &text, scale, bg, fg)
+        })?;
+    hold_visible(
+        &surface,
+        &buffer,
+        &mut queue,
+        &mut state,
+        w as u32,
+        h as u32,
+        banner.duration_ms,
+    )?;
+
     buffer.destroy();
     layer_surface.destroy();
     surface.destroy();
@@ -486,6 +661,12 @@ impl OverlayProvider for Overlay {
         tokio::task::spawn_blocking(move || highlight_blocking(rect, duration_ms))
             .await
             .context("layer-shell overlay task")?
+    }
+
+    async fn banner(&self, banner: Banner) -> Result<()> {
+        tokio::task::spawn_blocking(move || banner_blocking(&banner))
+            .await
+            .context("layer-shell banner task")?
     }
 }
 

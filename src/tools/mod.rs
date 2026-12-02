@@ -2,6 +2,7 @@
 //! docs/TOOLS.md - this module is its compiled mirror (29 tools).
 
 mod window;
+mod app;
 mod automation;
 mod clipboard;
 mod keyboard;
@@ -19,8 +20,8 @@ use crate::error::codes;
 use crate::providers::Providers;
 use crate::security::SecurityContext;
 use crate::traits::{
-    CaptureProvider, InputProvider, Rect, UIAutomationProvider, VisionProvider, WindowInfo,
-    WindowProvider,
+    AppProvider, CaptureProvider, InputProvider, Rect, UIAutomationProvider, VisionProvider,
+    WindowInfo, WindowProvider,
 };
 
 /// Server-defined codes not yet surfaced in `crate::error::codes`
@@ -71,6 +72,7 @@ const CATALOG: &[(&str, &[&str])] = &[
             "screenshot",
             "screen_info",
             "screen_highlight",
+            "banner",
             "color_at",
             "set_spatial_focus",
             "get_ui_tree",
@@ -82,11 +84,13 @@ const CATALOG: &[(&str, &[&str])] = &[
             "invoke_element",
         ],
     ),
-    ("automation", &["sleep", "mouse_move_path"]),
+    ("automation", &["sleep", "mouse_move_path", "mouse_glide"]),
+    ("apps", &["app_list", "app_launch"]),
     (
         "admin",
         &[
             "window_control",
+            "focus_window",
             "get_windows",
             "get_active_window",
         ],
@@ -105,6 +109,7 @@ fn all_tools() -> &'static [Tool] {
         v.extend(keyboard::tools());
         v.extend(vision::tools());
         v.extend(automation::tools());
+        v.extend(app::tools());
         v.extend(window::tools());
         v.extend(clipboard::tools());
         v
@@ -198,6 +203,9 @@ async fn dispatch(
         return r;
     }
     if let Some(r) = automation::dispatch(name, args, providers).await {
+        return r;
+    }
+    if let Some(r) = app::dispatch(name, args, providers).await {
         return r;
     }
     if let Some(r) = window::dispatch(name, args, providers).await {
@@ -418,6 +426,12 @@ pub(super) fn window_provider(p: &Providers) -> Result<&dyn WindowProvider, Erro
         .ok_or_else(|| provider_unavailable("WindowProvider"))
 }
 
+pub(super) fn app_provider(p: &Providers) -> Result<&dyn AppProvider, ErrorData> {
+    p.apps
+        .as_deref()
+        .ok_or_else(|| provider_unavailable("AppProvider"))
+}
+
 pub(super) fn vision_provider(p: &Providers) -> Result<&dyn VisionProvider, ErrorData> {
     p.vision
         .as_deref()
@@ -516,8 +530,8 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        // keyboard (2) + admin (3) - see docs/TOOLS.md catalog.
-        assert_eq!(kb_admin.len(), 5);
+        // keyboard (2) + admin (4) - see docs/TOOLS.md catalog.
+        assert_eq!(kb_admin.len(), 6);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));
