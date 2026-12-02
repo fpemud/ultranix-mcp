@@ -1,12 +1,11 @@
 //! Tool registry: schemas, categories, dispatch. Canonical catalog lives in
-//! docs/TOOLS.md - this module is its compiled mirror (32 tools).
+//! docs/TOOLS.md - this module is its compiled mirror (29 tools).
 
-mod admin;
+mod window;
 mod automation;
 mod clipboard;
 mod keyboard;
 mod mouse;
-mod plugin;
 mod vision;
 
 use std::sync::LazyLock;
@@ -90,9 +89,6 @@ const CATALOG: &[(&str, &[&str])] = &[
             "window_control",
             "get_windows",
             "get_active_window",
-            "plugin_list",
-            "plugin_run",
-            "plugin_reload",
         ],
     ),
     (
@@ -104,14 +100,13 @@ const CATALOG: &[(&str, &[&str])] = &[
 /// Every advertised tool definition, built once (schemas are static).
 fn all_tools() -> &'static [Tool] {
     static ALL: LazyLock<Vec<Tool>> = LazyLock::new(|| {
-        let mut v = Vec::with_capacity(32);
+        let mut v = Vec::with_capacity(29);
         v.extend(mouse::tools());
         v.extend(keyboard::tools());
         v.extend(vision::tools());
         v.extend(automation::tools());
-        v.extend(admin::tools());
+        v.extend(window::tools());
         v.extend(clipboard::tools());
-        v.extend(plugin::tools());
         v
     });
     &ALL
@@ -183,19 +178,15 @@ pub async fn call_tool(
     args: serde_json::Map<String, Value>,
     providers: &Providers,
 ) -> Result<CallToolResult, ErrorData> {
-    dispatch(name, &args, providers, None).await
+    dispatch(name, &args, providers).await
 }
 
 /// The category-dispatch chain. Takes `&Map` so the secured wrapper can
-/// reuse `args` for the policy hash without an extra clone. `security` is
-/// forwarded to the plugin leg (its exposed-tool category/policy
-/// conjuncts and per-step re-dispatch need it); `None` on the unsecured
-/// test path.
+/// reuse `args` for the policy hash without an extra clone.
 async fn dispatch(
     name: &str,
     args: &Map<String, Value>,
     providers: &Providers,
-    security: Option<&SecurityContext>,
 ) -> Result<CallToolResult, ErrorData> {
     if let Some(r) = mouse::dispatch(name, args, providers).await {
         return r;
@@ -209,13 +200,10 @@ async fn dispatch(
     if let Some(r) = automation::dispatch(name, args, providers).await {
         return r;
     }
-    if let Some(r) = admin::dispatch(name, args, providers).await {
+    if let Some(r) = window::dispatch(name, args, providers).await {
         return r;
     }
     if let Some(r) = clipboard::dispatch(name, args, providers).await {
-        return r;
-    }
-    if let Some(r) = plugin::dispatch(name, args, providers, security).await {
         return r;
     }
     Err(unknown_tool(name))
@@ -264,9 +252,7 @@ pub async fn call_tool_secured(
     security: &SecurityContext,
 ) -> Result<CallToolResult, ErrorData> {
     // Category gate (docs/API_VERSIONING.md "Category Filters"): a tool
-    // outside the enabled set is `MethodNotFound`. Lives here so the
-    // plugin-exposed-tool leg's own gate sits downstream in
-    // `plugin::dispatch` (those names are uncatalogued).
+    // outside the enabled set is `MethodNotFound`.
     if let Some(err) = category_gate(name, security.categories.as_deref()) {
         return Err(err);
     }
@@ -284,7 +270,7 @@ pub async fn call_tool_secured(
         return Err(policy_denied(name, reason));
     }
 
-    dispatch(name, &args, providers, Some(security)).await
+    dispatch(name, &args, providers).await
 }
 
 // ---------------------------------------------------------------------------
@@ -530,8 +516,8 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        // keyboard (2) + admin (6) - see docs/TOOLS.md catalog.
-        assert_eq!(kb_admin.len(), 8);
+        // keyboard (2) + admin (3) - see docs/TOOLS.md catalog.
+        assert_eq!(kb_admin.len(), 5);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));
@@ -715,8 +701,7 @@ mod tests {
         assert!(!names.contains(&"clipboard_get".to_string()));
         assert!(!names.contains(&"screen_highlight".to_string()));
         assert!(!names.contains(&"mouse_click".to_string()));
-        assert!(!names.contains(&"plugin_run".to_string()));
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 13);
     }
 
     #[tokio::test]

@@ -37,7 +37,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive"] }
 rand = "0.10"
 libc = "0.2"
-sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 wayland-client = { version = "0.31.15" }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -59,12 +58,11 @@ atspi = { version = "0.30", default-features = false, features = ["connection", 
 futures-util = { version = "0.3", features = ["sink"] }
 # Phase 3 vision backend (ADR 0005): ONNX Runtime via `ort`. The
 # `download-binaries` feature fetches a prebuilt CPU ONNX Runtime at build
-# time; model weights are never bundled - they are downloaded on first use
-# into the state dir (see src/providers/onnx_vision.rs). `ndarray` is left
-# off: tensors are built from `(shape, Vec)` tuples.
+# time; model weights are never bundled and never downloaded - they are
+# system-installed by the distro model packages (see
+# src/providers/onnx_vision.rs). `ndarray` is left off: tensors are built
+# from `(shape, Vec)` tuples.
 ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "tracing", "download-binaries", "copy-dylibs", "tls-native", "api-27"] }
-# Blocking client only - model downloads run on `spawn_blocking` threads.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 # CLIP BPE tokenizer for OWL-ViT text queries. `fancy-regex` is pure Rust
 # (avoids a C oniguruma build) and covers the CLIP pre-tokenizer split.
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }

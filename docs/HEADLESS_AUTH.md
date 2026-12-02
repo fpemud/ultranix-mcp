@@ -68,8 +68,8 @@ No key, no port, no tunnel - the process-spawn boundary is the security model.
 | Headless wlroots compositor (`WLR_BACKENDS=headless`) with a Wayland socket | `Wayland` | Full |
 | Bare SSH shell / container / seatless systemd user manager | `Headless` | Empty - every provider-backed tool returns `-32010 ProviderUnavailable` |
 
-On a truly headless host the server core still works: `sleep` and the plugin
-host. See [HEADLESS.md](HEADLESS.md) for headless compositor recipes.
+On a truly headless host the server core still works: `sleep`. See
+[HEADLESS.md](HEADLESS.md) for headless compositor recipes.
 
 ## 5. Checklist
 

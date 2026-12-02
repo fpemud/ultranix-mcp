@@ -57,8 +57,6 @@ display to automate, and each slot fails closed.
 Works (provider-independent - server core):
 
 - `sleep` - tokio timer
-- `plugin_list`, `plugin_reload`, `plugin_run` - plugin host is
-  compositor-independent (what a plugin *does* is up to the plugin)
 
 Everything else - all `mouse_*`, `type_text`, `key_control`,
 `mouse_move_path`, `screenshot`, `screen_info`, `screen_highlight`,
@@ -161,7 +159,7 @@ wlr protocols; no session bus service beyond AT-SPI2 is needed.
 ## 3. Headless hosts: what the client can spawn
 
 There is no daemon unit - stdio clients own the server process. On a seatless
-host where you still want the core tools (sleep, plugins), configure the
+host where you still want the core tools (`sleep`), configure the
 MCP client to spawn `/usr/bin/ultranix-mcp` directly. Expect every
 provider-backed call to return `-32010` - that's the design, not a bug.
 

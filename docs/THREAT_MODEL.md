@@ -6,9 +6,8 @@ system; mitigations marked *post-v1* are roadmap)
 Wayland/Hyprland desktop on CachyOS (v1.2.0 detection additionally covers
 sway/Wayfire/river/KDE/GNOME sessions; v1.3.0 adds the runtime policy
 layer; v1.4.0 adds the Wayfire `wayfire-ipc`, river `riverctl` (since
-removed), and GNOME `gnome-shell` Window Calls window rungs,
-and plugin-exposed dynamic tools), consumed by a local or SSH-tunneled MCP
-client.
+removed), and GNOME `gnome-shell` Window Calls window rungs), consumed by
+a local or SSH-tunneled MCP client.
 
 This is the security design document of record. It names the attackers we
 design against, maps STRIDE threats onto every component, dissects the
@@ -43,8 +42,8 @@ importantly - says plainly what we do **not**protect against.
         └───────────────────┘  └──────────────────┘  └──────────────────┘
                         │               │                │
                 ┌───────v───────────────v────────────────v───────┐
-                │        ~/.ultranix-mcp/  (storage)             │
-                │  models/ - plugins/*.json                      │
+                │        ~/.ultranix-mcp/  (reserved)           │
+                │  no persistent model/plugin storage           │
                 └────────────────────────────────────────────────┘
 ```
 
@@ -238,40 +237,17 @@ address for an attacker's).
 contents and exfiltrate them through its own channel - the same residual
 class as `screenshot` (§6 R-2).
 
-### 4.9 Plugin tool-macros (v1.2.0) - declarative, not code
+### 4.9 Plugin tool-macros (v1.2.0) - removed
 
-**Risk.**`<state-root>/plugins/*.json` manifests define named macros an
-agent can run by `plugin_run`. A tampered or hostile manifest could chain
-semantically-powerful tools into a single call - laundering several
-mutating actions behind one innocuous name.
-
-**Mitigations.**
-
-- Manifests are **data, not code**: a plugin is an ordered list of
-  catalog-tool calls with `${param}` templating. There is no eval, no
-  shell, no new binary on the path - a plugin can reach nothing that is
-  not already a registered tool.
-- Validation is strict: `name` `^[a-z][a-z0-9-]{0,63}$` and must not
-  collide with a catalog tool name; semver-ish `version`; typed params
-  (`string`/`number`/`boolean`, ≤64); 1-32 steps; `step.tool` must be a
-  real catalog tool and **`plugin_*` steps are rejected**- plugins cannot
-  compose into unbounded recursion.
-- **Per-step secured dispatch**: each step re-enters the normal tool
-  pipeline - the runtime policy check applies per step. Policy for
-  `plugin_run` does **not**authorize a step the caller's role would deny;
-  a step's JSON-RPC error (e.g. `-32018`/`-32019`) passes through
-  annotated with `plugin`/`step`/`step_tool` so the operator sees *which*
-  step was denied.
-- Scanning is read-only and fresh on every call - no cached manifest can
-  go stale-evil between calls; `plugin_reload` surfaces loaded-vs-skipped
-  diagnostics so rejected manifests are visible, not silent.
-- The manifest directory lives under the `0700` state root - writing a
-  plugin requires the same-UID filesystem access that already grants
-  `~/.ultranix-mcp/` access.
-
-**Residual.**Medium: a same-UID attacker can already edit the manifest
-dir, and a *valid* manifest still chains semantically-powerful tools -
-bounded by per-step policy, same residual class as §6 R-2.
+`plugin_list`/`plugin_run`/`plugin_reload` (v1.2.0) and the v1.4.0
+manifest `tool` dynamic registration were a declarative tool-macro
+surface and have been **removed** from the product: the declarative
+orchestration belongs in a dedicated cross-MCP orchestrator, not the
+automation server. Their mitigations (manifests as data not code, strict
+validation, per-step secured dispatch, read-only fresh scans under the
+`0700` state root) governed a plugin store that no longer exists; the
+runtime access-control policy in §4.14 and the general input-sanitization
+rules still apply to the remaining tools.
 
 ### 4.10 Bounded `screen_record` output (v1.2.0) - removed
 
@@ -309,7 +285,7 @@ channel.
 | ------ | ---------- |
 | Malicious/vulnerable crate | `Cargo.lock` committed, `--locked` builds, `cargo audit` + `cargo deny` in CI gating release |
 | Dependency confusion / typosquat | Exact-version pinning; new deps require review; prefer crates with >1 maintainer |
-| Tampered ONNX model | SHA-256 checksum verified post-download before first load; models live in `~/.ultranix-mcp/models/` `0700`-protected |
+| Tampered ONNX model | Models are system-installed by the distro package (manifest checksum); the server reads `/usr/share/*-onnx-models/` read-only and never fetches them |
 | Build-tooling compromise | Reproducible-build aspirations; CI provenance via release workflow attestation (target state) |
 | rmcp/protocol-level vuln | Track upstream advisories; transport-layer fuzzing in test plan | ### 4.13 Provider primitive hardening
 
@@ -365,8 +341,7 @@ operator to configure `--readonly`/`--allow-tools`/`--deny-tools`.
   neither advertised nor callable by name-guessing.
 - The policy check runs **before**provider lookup or any side effect;
   denials return `-32018`/`-32019` with a `denial_reason`
-  (`readonly_mode` / `not_in_tool_list`). Plugin steps re-enter the same
-  check - no dispatch path bypasses it.
+  (`readonly_mode` / `not_in_tool_list`). No dispatch path bypasses it.
 - There is no per-client credential to scope: every stdio session resolves
   through the same default role.
 - **Union semantics can surprise**: under a `readonly` role, an
@@ -384,36 +359,14 @@ loop (R-2, R-10) but more convenient; the removal eliminates the
 background-task surface entirely. The remaining capture tools write only
 scratch frames unlinked after use (§4.6).
 
-### 4.16 Plugin-exposed dynamic tools (v1.4.0)
+### 4.16 Plugin-exposed dynamic tools (v1.4.0) - removed
 
-**Risk.**A manifest `tool` section registers a plugin as a first-class
-`tools/list` entry under its own name - an attacker who can write
-`plugins/*.json` (§4.9, R-14) could advertise an innocuous-looking tool
-name that agents call directly, laundering the macro behind a
-catalog-looking entry.
-
-**Mitigations.**
-
-- **No new code-execution surface**: an exposed call is exactly
-  `plugin_run{name, params}` through `call_tool_secured` - declarative
-  JSON steps, `plugin_*` recursion still rejected, per-step policy
-  unchanged.
-- **Dual policy gate**: the exposed tool's *own name* must pass the
-  caller's role allow/deny **and**the role must allow `plugin_run`; a
-  `readonly` role denies them (`-32018`), an allowlist that omits the
-  name denies `-32019`, and a role denying `plugin_run` never sees them.
-  They inherit `plugin_run`'s `admin` category for `--category`
-  filtering.
-- Names must clear the tool grammar `^[a-z][a-z0-9_]{0,63}$` and cannot
-  collide with the catalog or a sibling plugin's claim - no
-  shadowing/spoofing of real tools; losing claims surface in
-  `plugin_reload` diagnostics.
-- The write precondition is the same-UID state-dir access already covered
-  by R-14.
-
-**Residual.**Medium - same class as R-14: the *name* is new attack
-surface (a convincing tool name invites calls), but every mitigation
-that bounds `plugin_run` bounds the exposed alias identically.
+The v1.4.0 manifest `tool` section registered a plugin as a first-class
+`tools/list` entry under its own name and has been **removed** with the
+plugin surface (see §4.9). Its dual-policy gate, grammar/collision
+validation, and same-UID state-dir write precondition governed dynamic
+names that no longer exist; the runtime access-control policy (§4.14)
+still applies to every remaining catalog tool.
 
 ---
 
@@ -471,9 +424,9 @@ bottom line.**
 | **R-10**| Compositor-level screenshot is consent-free on Hyprland | Medium | wlr-screencopy has no per-capture prompt | Platform limitation; control is at TB-1 |
 | **R-11**| Supply-chain compromise despite pinning/audit | Low-Medium | Audit catches *known* CVEs, not zero-day malicious releases | `cargo deny` sources; minimal dep tree; checksum-pinned models |
 | **R-13**| `invoke_element` and pointer-class UI-interaction tools can activate privileged dialogs (polkit "Authenticate", `systemd-ask-password`) | Medium-High | UI-interaction tools are physical-input-equivalent - the same residual class as any input injector (R-7) | Trusted-session deployment only; prefer the compositor-scoped Wayland virtual-input backend |
-| **R-14**| Same-UID attacker writes a hostile `plugins/*.json` manifest chaining semantically-powerful tools under one innocuous name | Medium | Requires the same-UID state-dir access; manifests are data (no code exec), `plugin_*` recursion is rejected, and every step re-enters policy - but a *valid* macro can still chain real tools | Keep `~/.ultranix-mcp/` `0700` (default); review `plugin_reload` diagnostics |
 | **R-15**| `clipboard_get` exfiltrates clipboard-held secrets to an authorized/injected client | Medium | Ambient same-session readability of the clipboard (consistent with `screenshot`) | Treat clipboard contents as sensitive |
-| **R-17**| Same-UID attacker publishes a `plugins/*.json` with a `tool` section whose innocent-looking name lures agents into calling the macro directly (v1.4.0) | Medium | Same precondition and bounds as R-14 - the exposed name is policy-gateable like any tool (deny it or `plugin_run` to block the whole class), adds no code-exec surface, and every step still re-enters policy | Review `plugin_reload` diagnostics for unexpected `tool` claims; deny-list suspicious exposed names; keep `~/.ultranix-mcp/` `0700` | ### Explicitly out of scope
+
+### Explicitly out of scope
 
 - Root/kernel adversaries, malicious compositor, physical access with an
   unlocked session, hardware/firmware attacks, and anything the OS's own DAC
@@ -494,20 +447,13 @@ The following MUST hold in implementation and are candidates for CI tests:
    file; no capture path is created on disk.
 3. `~/.ultranix-mcp/` is created `0700`; key material is never persisted by
    the server.
-4. `plugin_run` never escapes the security pipeline: manifests are
-   declarative JSON (no code execution), `plugin_*` steps are rejected at
-   validation, and every step re-enters dispatch under the runtime
-   policy. The same holds for
-   plugin-exposed tools (v1.4.0): calling one is `plugin_run` under a
-   different name, and policy must pass for *both* the tool's own name
-   and `plugin_run`.
-5. Capture tools never write to a caller-chosen path; the only file
+4. Capture tools never write to a caller-chosen path; the only file
    backing a frame is an anonymous, unlinked SHM temp file.
-6. Every `tools/call` - including plugin steps - passes the runtime policy
+5. Every `tools/call` passes the runtime policy
    check **before**provider lookup or side effects; a denied tool is
    absent from that caller's `tools/list` and returns `-32018`/`-32019`
    with a `denial_reason` in the error `data`.
-7. Under a `readonly` role the effective allow set never exceeds the
+6. Under a `readonly` role the effective allow set never exceeds the
    observational preset ∪ `allow_tools`, and `deny_tools` always wins
    over both.
 

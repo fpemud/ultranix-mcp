@@ -17,11 +17,13 @@
 //!
 //! ## Model management
 //!
-//! No weights are bundled. Every artifact is listed in [`MODELS`] with a
-//! pinned URL + SHA-256, downloaded on **first use**(never in [`new`],
-//! never in tests) into `<state>/models/` - `~/.ultranix-mcp/models/` or
-//! the `ULTRANIX_MCP_STATE_DIR` override - verified against the checksum
-//! and written `0600`. A corrupted cache entry is re-downloaded.
+//! No weights are bundled and none are downloaded at runtime. Every
+//! artifact is a [`ModelSpec`] by file name and expected
+//! pre-installed by the distro model packages at [`OCR_MODELS_DIR`] /
+//! [`ICON_MODELS_DIR`] (`sci-ml/rapidocr-onnx-models` and
+//! `sci-ml/owlvit-onnx-models`); [`ensure_model`] resolves the absolute
+//! path and fails with a clear "install the model package" error if the
+//! artifact is absent.
 //!
 //! ## Execution providers
 //!
@@ -42,8 +44,8 @@
 //! additionally requires `ULTRANIX_MCP_LIVE_TESTS=1`.
 //!
 //! SAFETY: `recognize_text`/`find_icon` run inference inside
-//! `tokio::task::spawn_blocking` - ORT is blocking, and `reqwest::blocking`
-//! (model downloads) must not run on a runtime worker thread.
+//! `tokio::task::spawn_blocking` - ORT is blocking and must not run on a
+//! runtime worker thread.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,9 +65,8 @@ use tracing::{debug, info, warn};
 use crate::traits::{Detection, Frame, Rect, VisionProvider};
 
 // ---------------------------------------------------------------------------
-// Model manifest - pinned URL + SHA-256 for every fetched artifact.
-// Checksums verified against the downloaded bytes (HuggingFace LFS `oid`
-// is the SHA-256; confirmed locally for the OCR models). Sources:
+// Model manifest - file names only, resolved under the system model dirs.
+// Sources:
 //   * SWHL/RapidOCR (HF mirror of the RapidOCR/PaddleOCR PP-OCRv4 exports)
 //   * PaddlePaddle/PaddleOCR repo, pinned commit (recognizer dictionary)
 //   * onnx-community/owlvit-base-patch32-ONNX (transformers.js export of
@@ -73,8 +74,8 @@ use crate::traits::{Detection, Frame, Rect, VisionProvider};
 // ---------------------------------------------------------------------------
 
 /// System-installed model artifact: file name only. Models are expected
-/// pre-installed at `/usr/share/ultranix-mcp/models/` by the distro
-/// package; ultranix-mcp never downloads anything.
+/// pre-installed under [`OCR_MODELS_DIR`] / [`ICON_MODELS_DIR`] by the
+/// distro model packages; ultranix-mcp never downloads anything.
 struct ModelSpec {
     file_name: &'static str,
 }
@@ -167,8 +168,8 @@ const CLIP_STD: [f32; 3] = [0.26862954, 0.26130258, 0.27577711];
 // ---------------------------------------------------------------------------
 
 /// `ort`-backed [`VisionProvider`]. Construction is cheap - [`new`] only
-/// verifies the ONNX Runtime library can initialize; sessions and model
-/// downloads are deferred to the first vision call.
+/// verifies the ONNX Runtime library can initialize; sessions load from
+/// the system model dirs on the first vision call.
 pub struct OnnxVision {
     inner: Arc<Inner>,
 }
@@ -200,9 +201,9 @@ struct IconEngine {
 }
 
 impl OnnxVision {
-    /// Probe constructor for the fallback chain: resolves the state layout
-    /// and verifies ONNX Runtime can initialize, **without**downloading
-    /// any model. `None` -> the `vision` slot stays unavailable.
+    /// Probe constructor for the fallback chain: verifies ONNX Runtime can
+    /// initialize **without**loading any model. `None` -> the `vision`
+    /// slot stays unavailable.
     pub fn new() -> Option<Self> {
         if !ort_probe() {
             return None;
@@ -336,8 +337,8 @@ fn cache_put(cache: &ResultCache, key: String, dets: Vec<Detection>, now: Instan
 }
 
 impl Inner {
-    /// Lazily fetch + load the OCR pipeline. `OnceLock` memoizes failures
-    /// too - a broken cache/network doesn't retry-download per call.
+    /// Lazily load the OCR pipeline. `OnceLock` memoizes failures too - a
+    /// missing model package doesn't retry per call.
     fn ocr(&self) -> Result<&OcrEngine> {
         self.ocr
             .get_or_init(|| self.init_ocr().map_err(|e| format!("{e:#}")))
@@ -585,7 +586,7 @@ fn lock(s: &Mutex<Session>) -> Result<MutexGuard<'_, Session>> {
 }
 
 // ---------------------------------------------------------------------------
-// Model download + verification (runs on blocking threads only)
+// Model resolution (runs on blocking threads only)
 // ---------------------------------------------------------------------------
 
 /// Ensure `<dir>/<spec.file_name>` exists. Models are system-installed by a
@@ -1376,7 +1377,7 @@ mod tests {
     // --- end-to-end, gated: needs real models + network on first run ---
 
     #[test]
-    #[ignore = "downloads ~170MB of models; run with --ignored and ULTRANIX_MCP_LIVE_TESTS=1"]
+    #[ignore = "needs the system model packages + a live session; run with --ignored and ULTRANIX_MCP_LIVE_TESTS=1"]
     fn live_ocr_and_icon_end_to_end() {
         if std::env::var_os("ULTRANIX_MCP_LIVE_TESTS").is_none() {
             return;

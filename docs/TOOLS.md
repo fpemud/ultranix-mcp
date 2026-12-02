@@ -2,22 +2,21 @@
 
 Complete API specification for every tool exposed by **ultranix-mcp**, the
 Rust MCP server for Linux desktop automation. This document describes the
-shipped **v1.4.0 tool surface - 32 tools in 6 categories**: v1.2.0 grew the
+shipped **v1.4.0 tool surface - 29 tools in 6 categories**: v1.2.0 grew the
 catalog to 39, v1.3.0 left it unchanged while adding runtime controls
 around it (the `--readonly`/`--allow-tools`/`--deny-tools` flags and the
 `-32018`/`-32019` policy denials - see [Maturity Phases](#maturity-phases) and
-[ADR 0010](adr/0010-policy-controls.md)), and v1.4.0 added
-**plugin-exposed dynamic tools**-
-manifest `tool` sections that register first-class entries in `tools/list`
-(see [Plugin Manifests](#plugin-manifests)).
+[ADR 0010](adr/0010-policy-controls.md)), and v1.4.0 narrowed it as the
+plugin tool-macro surface moved to a dedicated orchestration MCP.
 
 - **Server**: `ultranix-mcp` (Rust 2024, tokio, `rmcp` SDK)
 - **Transport**: stdio only - the MCP client spawns the process and owns its
   stdin/stdout. There is no listener or client credential.
 - **Naming**: all tools are `snake_case`; category prefixes (`mouse_*`,
   `key_*`, `screen_*`, `get_*`) are part of the stable public contract
-- **State directory**: `~/.ultranix-mcp/` - model files (`models/`) and
-  plugin manifests (`plugins/*.json`).
+- **State directory**: `~/.ultranix-mcp/` - reserved for per-user runtime
+  data (no models or plugin manifests are stored here; ONNX models ship in
+  `/usr/share/` via the system package).
 
 ---
 
@@ -39,7 +38,6 @@ manifest `tool` sections that register first-class entries in `tools/list`
 - [Automation Tools](#automation-tools)
 - [Admin & Observability Tools](#admin--observability-tools)
 - [Clipboard Tools](#clipboard-tools)
-- [Plugin Manifests](#plugin-manifests)
 - [Maturity Phases](#maturity-phases)
 
 ---
@@ -50,7 +48,7 @@ Each tool is implemented by exactly one primary provider. Providers are
 pluggable backends selected at startup; each lists its Wayland-first mechanism
 and its fallback chain. The fallback chains below are a summary - the
 canonical normative fallback-chain table lives in
-[ARCHITECTURE.md §5](ARCHITECTURE.md#5-backend-detection--fallback).
+[ARCHITECTURE.md 鎼?](ARCHITECTURE.md#5-backend-detection--fallback).
 
 | Provider | Responsibility | Primary mechanism | Fallback chain |
 | --- | --- | --- | --- |
@@ -61,7 +59,7 @@ canonical normative fallback-chain table lives in
 | `WindowProvider` | Window enumeration and control | Hyprland IPC socket over `$XDG_RUNTIME_DIR/hypr/` | sway IPC over `$SWAYSOCK` (`SwayWindow`, `"sway-ipc"`); Wayfire `ipc`/`ipc-rules` over `$WAYFIRE_SOCKET` (`WayfireWindow`, `"wayfire-ipc"`); shared `zwlr_foreign_toplevel_manager_v1` (`WlrToplevelWindow`, `"wlr-toplevel"`) behind every wlroots rung and the sole rung on river and unknown wlroots sessions - river focused-view `close`/`move`/`resize` are intentionally unavailable without `riverctl`; GNOME "Window Calls" over D-Bus (`GnomeShellWindow`, `"gnome-shell"`, extension required); `kdotool` **library** (`KdotoolWindow`, `"kdotool"`) on Plasma 6 - active-window query only, no enumeration or dispatch; `None` elsewhere. No provider spawns a binary. |
 | `VisionProvider` | OCR and open-vocabulary detection | ONNX Runtime (`ort`): text OCR model + OWL-ViT | - (tools fail closed with `ProviderUnavailable`) |
 | `ClipboardProvider` | Clipboard read/write | `wl-clipboard-rs` in-process data-control (`ext-data-control-v1`/`wlr-data-control`, backend name `"wl-clipboard-rs"`) on Wayland | - |
-| Server core | Timing, session state, plugin macros | tokio timers, `~/.ultranix-mcp/` plugin store | - |
+| Server core | Timing, session state | tokio timers | - |
 
 ## Tool Summary
 
@@ -93,15 +91,10 @@ canonical normative fallback-chain table lives in
 | `window_control` | admin | WindowProvider | 1 |
 | `get_windows` | admin | WindowProvider | 1 |
 | `get_active_window` | admin | WindowProvider | 1 |
-| `plugin_list` | admin | Server core (plugin store) | 6 |
-| `plugin_run` | admin | Server core (plugin store; per-step secured dispatch) | 6 |
-| `plugin_reload` | admin | Server core (plugin store) | 6 |
 | `clipboard_get` | clipboard | ClipboardProvider | 6 |
 | `clipboard_set` | clipboard | ClipboardProvider | 6 |
-| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 32 tools**(mouse 7 - keyboard 2 - vision 12 - automation 2 -
-admin 6 - clipboard 3). Plugin-exposed dynamic tools (manifest `tool`
-sections, v1.4.0) are **not**counted here - they join `tools/list` at
-runtime; see [Plugin Manifests](#plugin-manifests).
+| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 29 tools**(mouse 7 - keyboard 2 - vision 12 - automation 2 -
+admin 3 - clipboard 3).
 
 ---
 
@@ -207,7 +200,7 @@ wrong window. Single-shot actions (`mouse_click`, ...) do not re-check focus.
 The mid-sequence re-check is **throttled**, not per-character: on the
 `delay_ms > 0` path, `type_text` re-reads focus at the first inter-key gap
 (so short sequences still abort mid-way), then at most every 16th character
-or when ≥100 ms have elapsed since the last check, plus a final post-loop
+or when 閳?00 ms have elapsed since the last check, plus a final post-loop
 check. Focus changes between checks are caught at the next checkpoint, not
 at the exact keystroke.
 
@@ -217,7 +210,7 @@ Capture tools never write to a caller-chosen path. Frames are copied into
 an anonymous, unlinked temp file used as a `wl_shm` pool backing store and
 decoded in memory; no helper binary is spawned and no capture directory
 exists. systemd `PrivateTmp=yes` is still recommended as defense in depth
-(see [THREAT_MODEL.md §4.6](THREAT_MODEL.md)).
+(see [THREAT_MODEL.md 鎼?.6](THREAT_MODEL.md)).
 
 
 ### Destructive-Action Consent
@@ -247,7 +240,6 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 | `-32012` | `InputInjectionFailed` | Virtual input device failed | reserved - backend failures surface as `isError:true` results |
 | `-32013` | `FocusChanged` | Active window changed mid-action | delivered as `isError:true` result text (`FocusChanged: ...`), not a JSON-RPC code |
 | `-32016` | `ElementNotFound` | Action-targeted element query matched nothing | `invoke_element` query with no AT-SPI match |
-| `-32017` | `PluginStepError` | A `plugin_run` step failed at the tool level (`isError` result) or hit a post-validation template fault | `plugin_run` whose step returned an `isError` result; `data` carries `plugin`, `step`, `tool`, `detail`. JSON-RPC errors from the inner dispatch keep their own code instead |
 | `-32018` | `ReadOnlyMode` | Tool denied by a readonly role - the `--readonly` flag | a tool outside the readonly preset (and not opted back in via `allow_tools`) called under a readonly role |
 | `-32019` | `NotInToolList` | Tool denied by the runtime policy allowlist/denylist | a tool not in `allow_tools`, or present in `deny_tools` |
 
@@ -413,7 +405,7 @@ Emit scroll-wheel deltas at the current pointer position.
 ```
 
 At least one of `dx`, `dy` must be non-zero. One step = one discrete
-`wl_pointer.axis` detent (~15° wheel notch).
+`wl_pointer.axis` detent (~15鎺?wheel notch).
 
 **Returns**: `text` - `"Scrolled dx=<n> dy=<n>"`.
 
@@ -725,9 +717,9 @@ a no-op success is NOT returned, the call fails loudly).
 
 ### `color_at`
 
-Sample the colour of the logical-space pixel at `(x, y)` via a 1×1
+Sample the colour of the logical-space pixel at `(x, y)` via a 1鑴?
 screencopy. The captured frame is decoded and the pixel's real RGBA is
-returned (on HiDPI outputs the 1×1 logical region may capture larger - the
+returned (on HiDPI outputs the 1鑴? logical region may capture larger - the
 centre pixel is sampled).
 
 **inputSchema**
@@ -1281,128 +1273,6 @@ Return the focused window (single object in `get_windows` shape) or
 
 **Errors**: `ProviderUnavailable`.
 
-### `plugin_list`
-
-List the plugin tool-macros loaded from `~/.ultranix-mcp/plugins/*.json`
-(see [Plugin Manifests](#plugin-manifests)). Shipped at v1.2.0.
-
-**inputSchema**
-
-```json
-{ "type": "object", "properties": {}, "additionalProperties": false }
-```
-
-**Returns**: `text` containing a JSON array - one entry per loaded plugin:
-
-```json
-[
-  {
-    "name": "focus-firefox",
-    "version": "1.0.0",
-    "description": "Focus the Firefox window",
-    "params": {
-      "title": { "type": "string", "required": true, "description": "title substring" }
-    },
-    "steps": 1
-  }
-]
-```
-
-The manifest dir is rescanned on **every**call (manifests are tiny; a live
-view beats cache invalidation), so edits are visible immediately.
-
-**Errors**: `InvalidParams` (any argument supplied).
-
-### `plugin_run`
-
-Execute a plugin tool-macro: bind `params` against the manifest's declared
-parameter spec, substitute `${param}` placeholders into each step's args,
-and run the steps in order. Shipped at v1.2.0.
-
-**inputSchema**
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "name": {
-      "type": "string",
-      "description": "Plugin name as reported by plugin_list"
-    },
-    "params": {
-      "type": "object",
-      "description": "Parameter values for the manifest's declared params; undeclared keys are rejected"
-    }
-  },
-  "required": ["name"],
-  "additionalProperties": false
-}
-```
-
-Execution semantics:
-
-- `plugin_run` is **not**itself gated. Each step re-enters the
-  normal dispatch path - `call_tool_secured` when a `SecurityContext`
-  exists (the production path), `call_tool` otherwise - exactly like
-  any other tool call. Destructive steps therefore execute under the
-  same runtime access-control policy as any other call; the policy
-  granted to `plugin_run`'s caller never covers a step.
-- Steps run in manifest order and execution **stops on the first failing
-  step**. A step's `isError` result surfaces as `-32017 PluginStepError`;
-  a step's JSON-RPC error keeps its own code (with `plugin`, `step`,
-  and `step_tool` added to `data`).
-- Steps can only name real catalog tools - `plugin_*` tools are rejected
-  at manifest load, so plugins cannot compose into unbounded macro
-  recursion.
-- A manifest `tool` section (v1.4.0) makes the plugin callable by its own
-  `tools/list` name - that call *is* `plugin_run` through the same secured
-  path with an extra policy check on the exposed name; see
-  [Plugin-exposed tools](#plugin-exposed-tools-v140).
-
-**Returns**: `text` containing JSON:
-
-```json
-{
-  "plugin": "focus-firefox",
-  "steps_run": 1,
-  "results": [
-    { "step": 0, "tool": "window_control", "result": "focus applied to 0x5f3a21c0 (\"ultranix-mcp - Mozilla Firefox\")" }
-  ]
-}
-```
-
-Per-step `result` text is truncated to 200 chars.
-
-**Errors**: `InvalidParams` (unknown plugin name, missing required param,
-undeclared param supplied, wrong param type, a step referencing an
-unsupplied optional param), `PluginStepError` (step `isError`), plus any
-JSON-RPC error a step raises (e.g. `ProviderUnavailable`).
-
-### `plugin_reload`
-
-Rescan `~/.ultranix-mcp/plugins/` and report what loaded and what was
-skipped. Scanning is always live - this tool exists to surface the
-diagnostics, not to flush state. Shipped at v1.2.0.
-
-**inputSchema**
-
-```json
-{ "type": "object", "properties": {}, "additionalProperties": false }
-```
-
-**Returns**: `text` containing JSON:
-
-```json
-{
-  "loaded": 1,
-  "plugins": [ { "name": "focus-firefox", "version": "1.0.0", "description": "...", "params": {}, "steps": 1 } ],
-  "skipped": [
-    { "file": "/home/user/.ultranix-mcp/plugins/broken.json", "error": "invalid name \"Bad_Name\": must match ^[a-z][a-z0-9-]{0,63}$" }
-  ]
-}
-```
-
-**Errors**: `InvalidParams` (any argument supplied).
 
 ---
 
@@ -1502,149 +1372,6 @@ compositor reports no owner); without data-control the tool reports
 
 ---
 
-## Plugin Manifests
-
-Plugins are **declarative tool-macros**, not code: a JSON manifest in
-`~/.ultranix-mcp/plugins/` (i.e. `<state-root>/plugins/*.json`) declaring
-an ordered list of calls to real catalog tools with `${param}`
-placeholders in string arguments. The `plugin_*` tools (above) list, run,
-and diagnose them. Scanning is strictly read-only - no directory is
-created and no file is written - and happens fresh on every `plugin_*`
-call. Duplicate `name`s across files resolve to the first file in lexical
-filename order; later duplicates are skipped. Since v1.4.0 a manifest may
-also carry a `tool` section that registers the plugin as a first-class
-`tools/list` entry - see
-[Plugin-exposed tools](#plugin-exposed-tools-v140) below.
-
-**Manifest shape**
-
-```json
-{
-  "name": "focus-firefox",
-  "version": "1.0.0",
-  "description": "Focus the Firefox window",
-  "params": {
-    "title": { "type": "string", "required": true, "description": "title substring" }
-  },
-  "steps": [
-    { "tool": "window_control", "args": { "action": "focus", "window": "${title}" } }
-  ]
-}
-```
-
-**Validation**- every rule failure skips the file with a `tracing::warn`
-(never fatal; `plugin_reload` reports the skip):
-
-- `manifest_version` (optional, unsigned integer) declares the manifest
-  schema revision. Absent means `1` - the only revision this server
-  reads. Any other value skips the file with a warning: format
-  versioning is fail-closed, so a future-format manifest is never
-  interpreted under a schema it did not declare.
-- `name` must match `^[a-z][a-z0-9-]{0,63}$` and must not collide with a
-  catalog tool name (a plugin named `sleep` would shadow the real tool).
-- `version` is semver-ish: `MAJOR.MINOR.PATCH` with optional
-  `-prerelease` / `+build` suffixes.
-- `params` keys match `^[a-z][a-z0-9_]{0,63}$`; each declares a `type`
-  (`string` | `number` | `boolean`), `required` (default `false`), and an
-  optional `description`. Cap: 64 params.
-- `steps` is non-empty, capped at **32 steps**(each step is a full
-  secured dispatch - the cap keeps one `plugin_run`
-  bounded).
-- `step.tool` must be a real catalog tool; `plugin_*` names are rejected
-  so plugins cannot compose into unbounded macro recursion.
-- Every `${ref}` inside a step's string args must reference a declared
-  param.
-- `tool` (optional; `expose_as_tool` alias accepted, v1.4.0) declares a
-  `tools/list` registration - `name` `^[a-z][a-z0-9_]{0,63}$`,
-  `description` ≤256 chars, `params` in the same shape as top-level
-  `params` (merged; a name declared in both is an authoring error). Full
-  rules below.
-
-**Template rules**(`${...}` in `args` string values, at any depth):
-
-- A string that is *exactly* `${name}` substitutes the typed JSON value -
-  a `number`/`boolean` param lands as a JSON number/bool, so
-  `"ms": "${ms}"` feeds `sleep` a real number. Inside a larger string the
-  value is stringified.
-- `$$` escapes a literal `$`, so `$${x}` renders as `${x}`; a lone `$`
-  not followed by `$`/`{` is literal text.
-- Referencing a declared-but-unsupplied (optional) param is a run-time
-  `InvalidParams` - manifests cannot declare defaults.
-- Supplied params not declared by the manifest are **rejected**(strict -
-  mirrors `deny_unknown_fields` across the tool surface).
-
-### Plugin-exposed tools (v1.4.0)
-
-A manifest may add an optional `tool` section (`expose_as_tool` is an
-accepted alias spelling) that registers the plugin as a **first-class
-entry in `tools/list`**- a dynamic tool alongside the static catalog:
-
-```json
-{
-  "name": "deploy-notes",
-  "version": "1.0.0",
-  "tool": {
-    "name": "deploy_notes",
-    "description": "Deploy the notes bundle",
-    "params": { "env": { "type": "string", "required": true, "description": "target env" } }
-  },
-  "steps": [
-    { "tool": "type_text", "args": { "text": "${env}" } }
-  ]
-}
-```
-
-Validation and shape:
-
-- `tool.name` uses the tool grammar `^[a-z][a-z0-9_]{0,63}$` and is
-  advertised **verbatim**- no `plugin_` prefix. It must not collide with
-  a catalog tool name (the grammar reaches every catalog name, so the
-  existing collision check keeps them disjoint); two manifests claiming
-  the same tool name resolve to the first loaded, and the later manifest
-  is skipped with a `plugin_reload` diagnostic.
-- `tool.description` is a human-readable string capped at **256 chars**.
-- `tool.params` declares *additional* params in the same shape as
-  top-level `params` (`type` `string` | `number` | `boolean`,
-  `required`, optional `description`); they merge into the manifest's
-  param set, so `${ref}` resolution and `plugin_run` binding treat them
-  identically. A param declared in **both**`params` and `tool.params` is
-  an authoring error (the bindable set can never diverge from the
-  advertised schema).
-- The advertised `inputSchema` is generated from the merged param set:
-  `type: "object"`, one property per param (`type` + optional
-  `description`), a `required` array (omitted when empty), and
-  `additionalProperties: false` - the same shape the static catalog's
-  schemars-generated schemas produce.
-
-Dispatch semantics - an exposed tool is *sugar over `plugin_run`*, never a
-bypass:
-
-- Calling `deploy_notes{env: "prod"}` is exactly
-  `plugin_run{name: "deploy-notes", params: {env: "prod"}}` through the
-  same secured pipeline: `call_tool_secured` policy-checks the tool's
-  **own name**; the call's argument
-  object *is* the manifest `params` map; every step then re-enters the
-  full dispatch - `-32017 PluginStepError` on a step `isError`.
-- **Dual policy gate**: a plugin-exposed tool is advertised and callable
-  iff the caller's role allows `plugin_run` **and**the tool's own name
-  passes the role's allow/deny. A `readonly` role denies them
-  (`-32018 ReadOnlyMode`); an allowlist role that does not name the tool
-  denies `-32019 NotInToolList`; a role that denies `plugin_run` sees none
-  of them. Denials carry `denial_reason` like catalog denials.
-- **Category**: plugin tools are uncatalogued - they inherit
-  `plugin_run`'s category (`admin`). A `--category` filter that excludes
-  `admin` removes them from `tools/list` and gates calls with `-32601`
-  `CategoryDisabled`, same wire shape as catalog tools.
-- **No `tools/list_changed` notification**- the server does not
-  advertise that capability. The registry rescans the manifest dir on
-  every `tools/list`/`tools/call` (the always-fresh model `plugin_list`
-  already uses), so dropping in a manifest registers its tool on the next
-  request and `plugin_reload` needs no cache flush - but clients must
-  re-list themselves after `plugin_reload` or a manifest change; nothing
-  is pushed.
-
----
-
 ## Maturity Phases
 
 | Phase | Scope | Tools landed |
@@ -1654,8 +1381,8 @@ bypass:
 | 2 - AT-SPI2 | Accessibility tree + action invocation | `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `wait_for_ui_element`, `screen_highlight` |
 | 3 - Vision | ONNX models | `find_text_on_screen`, `find_icon` |
 | 5 - Portability | Non-Hyprland wlroots backends (sway/Wayfire/river; in-process protocol capture) | no new tools - widens where existing ones work |
-| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard-rs), plugin tool-macros (`<state>/plugins/*.json`), compositor breadth (sway IPC window provider; `kdotool` library on KDE), per-backend cargo features | `plugin_list`, `plugin_run`, `plugin_reload`; `clipboard_get`, `clipboard_set`, `clipboard_clear` |
-| 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (historical `riverctl` focused-view rung, since removed), and GNOME Window Calls (`gnome-shell`) window providers; plugin-exposed dynamic tools (manifest `tool` sections); OCI/-bin distribution | plugin-exposed tools join `tools/list` dynamically (not catalogued); `window_control` gains `dx,dy`/`dw,dh` delta params |
+| 6 - v1.2.0 breadth wave | Clipboard providers (wl-clipboard-rs), compositor breadth (sway IPC window provider; `kdotool` library on KDE), per-backend cargo features | `clipboard_get`, `clipboard_set`, `clipboard_clear` |
+| 7 - v1.4.0 reach wave | Wayfire (`wayfire-ipc`), river (historical `riverctl` focused-view rung, since removed), and GNOME Window Calls (`gnome-shell`) window providers; OCI/-bin distribution | `window_control` gains `dx,dy`/`dw,dh` delta params |
 | 8 - unreleased wlroots-breadth wave | Shared `wlr-toplevel` rung (`zwlr_foreign_toplevel_manager_v1`) behind every wlroots window provider and as the sole rung on unknown wlroots sessions; stable `ext_foreign_toplevel_list_v1` identifiers where advertised; river uses the shared foreign-toplevel rung only (`riverctl` geometry removed); per-window capture via `ext-foreign-toplevel-image-capture-source` | `window_control` accepts `wlr-toplevel-<id>` selectors; `screenshot` gains `window` |
 
 Tools advertised in `tools/list` always reflect the *currently available*
@@ -1663,10 +1390,7 @@ providers: a Phase-2 tool on a system without an AT-SPI bus is still listed
 (it is part of the stable surface) but returns `ProviderUnavailable` when
 called. Deployment-time `--category` filters (see
 [API_VERSIONING.md](API_VERSIONING.md#category-filters)) remove tools from the
-listing entirely. Since v1.4.0, plugin manifests with a `tool` section can
-add entries to the listing at runtime - the server emits no
-`tools/list_changed` notification, so clients should re-list after
-`plugin_reload` (see [Plugin-exposed tools](#plugin-exposed-tools-v140)).
+listing entirely.
 
 A second, finer-grained filter was added at v1.3.0: the runtime
 access-control policy (`docs/adr/0010-policy-controls.md`). The server can

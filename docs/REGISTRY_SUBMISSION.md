@@ -4,7 +4,7 @@ Ready-to-paste listings for the major MCP registries and package channels.
 Copy each section to the corresponding registry's "Add server / Submit" form.
 All six phases shipped at **v1.0.0**, the post-v1 backlog wave
 (OCR cache) landed at
-**v1.1.0**, and the breadth wave (clipboard tools, plugin tool-macros,
+**v1.1.0**, and the breadth wave (clipboard tools,
 sway/Wayfire/river/KDE/GNOME detection + the
 `sway-ipc` window provider, per-backend cargo features) landed
 at **v1.2.0**, and the policy wave (runtime
@@ -12,7 +12,7 @@ access-control via the CLI flags `--readonly`/`--allow-tools`/
 `--deny-tools`, `-32018`/`-32019` denials)
 landed at **v1.3.0**, and the reach wave
 (Wayfire/river/GNOME window rungs,
-plugin-exposed dynamic tools, the OCI image pipeline + `-bin` package)
+the OCI image pipeline + `-bin` package)
 landed at **v1.4.0**- the package/channel rows
 below mark which submissions are still pending.
 
@@ -28,8 +28,7 @@ below mark which submissions are still pending.
 ```
 ultranix-mcp - Enterprise-grade, secure Linux desktop automation for AI
 agents (mouse, keyboard, screen/OCR/vision + capture, AT-SPI2 UI
-tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools, plugin
-tool-macros,
+tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools,
 browser DOM) via the Model Context Protocol. Rust + tokio + rmcp.
 SOC2-ready posture: input sanitization and runtime access-control
 policy.
@@ -148,8 +147,7 @@ Notes for the submission PR:
 - **Description:**Secure Linux desktop automation MCP server: mouse,
   keyboard, screenshots + screen capture, OCR + vision finding,
   AT-SPI2 UI tree, Hyprland/sway/Wayfire/GNOME window control, clipboard
-  tools, plugin
-  tool-macros, browser DOM queries. Runtime access-control policy and
+  tools, browser DOM queries. Runtime access-control policy and
   input sanitization built in.
 - **Repo:**`https://github.com/jxoesneon/ultranix-mcp`
 - **Tags:**`linux`, `wayland`, `hyprland`, `automation`, `vision`, `ocr`
@@ -161,7 +159,7 @@ Notes for the submission PR:
 Append under **Desktop Automation**:
 
 ```markdown
-- [jxoesneon/ultranix-mcp](https://github.com/jxoesneon/ultranix-mcp)    - Secure Linux desktop automation for AI agents: mouse/keyboard injection, screenshots + capture, OCR + OWL-ViT visual search, AT-SPI2 UI tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools, plugin macros, and browser DOM queries. Rust + rmcp; stdio transport.
+- [jxoesneon/ultranix-mcp](https://github.com/jxoesneon/ultranix-mcp)    - Secure Linux desktop automation for AI agents: mouse/keyboard injection, screenshots + capture, OCR + OWL-ViT visual search, AT-SPI2 UI tree, Hyprland/sway/Wayfire/GNOME window control, clipboard tools, and browser DOM queries. Rust + rmcp; stdio transport.
 ```
 
 Emoji legend compliance:  Rust,  Linux,  local/self-hosted. Entry is

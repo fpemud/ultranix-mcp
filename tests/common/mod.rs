@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ErrorData};
 use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 
-/// The frozen catalog: `(tool_name, category)` - 32 entries, order matches
+/// The frozen catalog: `(tool_name, category)` - 29 entries, order matches
 /// the Tool Summary table in docs/TOOLS.md.
 pub const TOOLS: &[(&str, &str)] = &[
     // mouse (7)
@@ -36,13 +36,10 @@ pub const TOOLS: &[(&str, &str)] = &[
     // automation (2)
     ("sleep", "automation"),
     ("mouse_move_path", "automation"),
-    // admin (6)
+    // admin (3)
     ("window_control", "admin"),
     ("get_windows", "admin"),
     ("get_active_window", "admin"),
-    ("plugin_list", "admin"),
-    ("plugin_run", "admin"),
-    ("plugin_reload", "admin"),
     // clipboard (3)
     ("clipboard_get", "clipboard"),
     ("clipboard_set", "clipboard"),
@@ -76,26 +73,16 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "window_control",
     "get_windows",
     "get_active_window",
-    "plugin_list",
-    "plugin_run",
-    "plugin_reload",
     "clipboard_get",
     "clipboard_set",
     "clipboard_clear",
 ];
 
 /// Tools implemented by a provider backend (per the Tool Summary "Backend"
-/// column). Server-core tools (`sleep`, `set_spatial_focus`, `plugin_*`)
-/// are excluded - they never produce -32010.
+/// column). Server-core tools (`sleep`, `set_spatial_focus`) are excluded -
+/// they never produce -32010.
 pub fn is_provider_backed(name: &str) -> bool {
-    !matches!(
-        name,
-        "sleep"
-            | "set_spatial_focus"
-            | "plugin_list"
-            | "plugin_run"
-            | "plugin_reload"
-    )
+    !matches!(name, "sleep" | "set_spatial_focus")
 }
 
 /// Build a `serde_json::Map` from a `json!` object literal.
@@ -115,7 +102,7 @@ pub async fn call(
     ultranix_mcp::tools::call_tool(name, arguments, providers).await
 }
 
-/// Schema-valid arguments for each of the 32 tools (happy path).
+/// Schema-valid arguments for each of the 29 tools (happy path).
 pub fn valid_args(name: &str) -> Map<String, Value> {
     match name {
         "mouse_click" => args(json!({"x": 640, "y": 420, "button": "left"})),
@@ -152,9 +139,6 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
         "window_control" => args(json!({"action": "focus", "window": "0x0"})),
         "get_windows" => args(json!({})),
         "get_active_window" => args(json!({})),
-        "plugin_list" => args(json!({})),
-        "plugin_run" => args(json!({"name": "no-such-plugin"})),
-        "plugin_reload" => args(json!({})),
         "clipboard_get" => args(json!({})),
         "clipboard_set" => args(json!({"text": "hi"})),
         "clipboard_clear" => args(json!({})),
@@ -215,10 +199,6 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "window_control" => args(json!({"action": "explode"})),
         "get_windows" => args(json!({"bogus": 1})),
         "get_active_window" => args(json!({"bogus": 1})),
-        "plugin_list" => args(json!({"bogus": 1})),
-        // missing required `name`
-        "plugin_run" => args(json!({})),
-        "plugin_reload" => args(json!({"bogus": 1})),
         "clipboard_get" => args(json!({"bogus": 1})),
         // missing required `text`
         "clipboard_set" => args(json!({})),
@@ -256,50 +236,6 @@ pub fn assert_success(res: &Result<CallToolResult, ErrorData>, ctx: &str) {
 pub async fn focus_lock() -> tokio::sync::MutexGuard<'static, ()> {
     static L: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     L.lock().await
-}
-
-/// Serializes tests that mutate process env vars - parallel tests in
-/// the same binary share one environment, so mutation must hold this
-/// lock for the whole scope (see [`ScopedStateDir`]). Async-aware
-/// mutex, same rationale as [`focus_lock`].
-pub async fn env_lock() -> tokio::sync::MutexGuard<'static, ()> {
-    static L: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    L.lock().await
-}
-
-/// RAII override pointing `ULTRANIX_MCP_STATE_DIR` at a test tempdir -
-/// restores the previous value on drop. Always construct under
-/// [`env_lock`].
-///
-/// Why it exists: dispatch-level calls that resolve the *ambient* state
-/// root - the `plugin_*` manifest scan - would otherwise read from the
-/// real `~/.ultranix-mcp/` tree (or `/tmp`) during integration tests.
-/// `preferred_captures_base` resolves through `StateDir::resolve_root`,
-/// so the env var is the hermetic seam.
-pub struct ScopedStateDir(Option<std::ffi::OsString>);
-
-impl ScopedStateDir {
-    /// Set `ULTRANIX_MCP_STATE_DIR` to `dir`, remembering the prior
-    /// value for restore on drop.
-    pub fn set(dir: &std::path::Path) -> Self {
-        let saved = std::env::var_os("ULTRANIX_MCP_STATE_DIR");
-        // SAFETY: callers hold env_lock() for the whole scope, so no
-        // other thread mutates the environment concurrently.
-        unsafe { std::env::set_var("ULTRANIX_MCP_STATE_DIR", dir) };
-        Self(saved)
-    }
-}
-
-impl Drop for ScopedStateDir {
-    fn drop(&mut self) {
-        // SAFETY: same env_lock scope as construction.
-        unsafe {
-            match &self.0 {
-                Some(v) => std::env::set_var("ULTRANIX_MCP_STATE_DIR", v),
-                None => std::env::remove_var("ULTRANIX_MCP_STATE_DIR"),
-            }
-        }
-    }
 }
 
 /// Assert a dispatch result is a JSON-RPC error with one of `codes`.

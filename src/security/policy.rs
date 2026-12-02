@@ -64,7 +64,7 @@ impl Policy {
 
     /// Load-time structural validation: unknown tool names in allow/deny
     /// lists are warned (they may be forward-references to newer tool
-    /// names or plugin-exposed tools, so they warn rather than abort).
+    /// names, so they warn rather than abort).
     fn validate(&self) {
         for tool in self
             .default_role
@@ -73,25 +73,10 @@ impl Policy {
             .chain(self.default_role.allow_tools.iter().flatten())
         {
             if crate::tools::category_of(tool).is_none() {
-                // Plugin-exposed tool names are valid targets but live
-                // outside the static catalog - name grammar distinguishes
-                // a plausible plugin tool from a typo.
-                let plausible_plugin_name =
-                    tool.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-                        && tool
-                            .bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-                if plausible_plugin_name {
-                    tracing::debug!(
-                        tool = %tool,
-                        "policy references a non-catalog name - expected for plugin-exposed tools"
-                    );
-                } else {
-                    tracing::warn!(
-                        tool = %tool,
-                        "policy references a tool name not in the catalog (typo?)"
-                    );
-                }
+                tracing::warn!(
+                    tool = %tool,
+                    "policy references a tool name not in the catalog (typo?)"
+                );
             }
         }
     }
@@ -131,10 +116,9 @@ impl Role {
 ///
 /// Strictly observation-only: no input injection, no AT-SPI actions
 /// (`invoke_element`), no visible overlay (`screen_highlight`), no
-/// process-global state writes (`set_spatial_focus`), no cross-caller
-/// disclosure (`clipboard_get`), and no server-state mutation
-/// (`plugin_reload`). Operators can opt individual tools back in via
-/// `--allow-tools`, which is unioned with this preset for readonly
+/// process-global state writes (`set_spatial_focus`), and no cross-caller
+/// disclosure (`clipboard_get`). Operators can opt individual tools back
+/// in via `--allow-tools`, which is unioned with this preset for readonly
 /// roles.
 pub fn readonly_allowlist() -> &'static [&'static str] {
     &[
@@ -151,7 +135,6 @@ pub fn readonly_allowlist() -> &'static [&'static str] {
         "mouse_get_position",
         "get_windows",
         "get_active_window",
-        "plugin_list",
     ]
 }
 

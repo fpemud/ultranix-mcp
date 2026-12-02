@@ -17,9 +17,9 @@ pub struct SecurityContext {
     /// `tools/list` and `tools/call`.
     pub policy: Policy,
     /// Launch-time `--category` filter mirrored onto the context so the
-    /// dispatch path - including plugin-exposed dynamic tools - enforces
-    /// it without signature churn (docs/API_VERSIONING.md "Category
-    /// Filters"; `None` = all categories enabled).
+    /// dispatch path enforces it without signature churn
+    /// (docs/API_VERSIONING.md "Category Filters"; `None` = all
+    /// categories enabled).
     pub categories: Option<Vec<String>>,
 }
 

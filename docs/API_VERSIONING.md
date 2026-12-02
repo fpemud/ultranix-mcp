@@ -20,8 +20,7 @@ always the *highest mutually supported* version from the `initialize`
 handshake.
 
 **Current versions:**server `1.4.0` - tool surface `2.0`
-(32 static tools, plus plugin-exposed dynamic entries) - protocol
-negotiated per MCP spec.
+(29 static tools) - protocol negotiated per MCP spec.
 
 Tool-surface `2.0` (at server `1.1.0`): `find_element` and
 `wait_for_ui_element` changed response **structure**- the single-match
@@ -31,9 +30,8 @@ now the multi-match envelope
 a MAJOR bump per the matrix below.
 
 Server `1.2.0` is a purely additive MINOR wave against surface `2.0`:
-seven new tools (`clipboard_get`/`clipboard_set`/`clipboard_clear`,
-`plugin_list`/`plugin_run`/`plugin_reload`), one new
-category (`clipboard`), and one new error code (`-32017 PluginStepError`)
+three new tools (`clipboard_get`/`clipboard_set`/`clipboard_clear`) and one
+new category (`clipboard`)
 - no existing name, schema, response shape, or code/kind set changed, so
 the tool-surface identifier stays `"2.0"`.
 
@@ -46,13 +44,12 @@ decision, not a wire-schema change, so `toolSurfaceVersion` remains
 NotInToolList` are additive.
 
 Server `1.4.0` is again purely additive MINOR against surface `2.0`:
-a new *mechanism* -
-manifest `tool` sections register plugin-exposed dynamic tools in
-`tools/list`. Dynamic entries are not catalog tools (no stable name
-guarantee beyond the manifest author's, no `tools/list_changed`
-notification - clients re-list after `plugin_reload`), and existing
-names, schemas, response shapes, and code/kind sets are unchanged, so
-`toolSurfaceVersion` remains `"2.0"`.
+the plugin-exposed dynamic tool mechanism (manifest `tool` sections
+registering `tools/list` entries) landed and has since been **removed**
+with the plugin surface - no stable catalog name was ever guaranteed
+beyond a manifest author, so the removal is a surface narrowing, not a
+breaking change; existing names, schemas, response shapes, and code/kind
+sets are unchanged, so `toolSurfaceVersion` remains `"2.0"`.
 
 ## Versioning Scheme
 
@@ -63,8 +60,8 @@ fixes ship as server PATCH releases without changing the surface identifier).
 only**(MAJOR semantics). Additive MINOR/PATCH waves - new tools,
 categories, or error codes - bump the *server* version while the surface
 identifier holds: `toolSurfaceVersion` stayed `"2.0"` across the
-`1.1.0` -> `1.2.0` wave despite seven new tools, and again across
-`1.3.0` -> `1.4.0` (dynamic plugin tools).
+`1.1.0` -> `1.2.0` wave despite the clipboard tools, and again across
+`1.3.0` -> `1.4.0` (plugin removal).
 
 - **MAJOR**: breaking changes to the tool surface (see matrix)
 - **MINOR**: new tools or backwards-compatible additions
@@ -222,14 +219,8 @@ Rules:
   `find_icon` (never persisted; see docs/TOOLS.md §Spatial Focus).
 - The server does not advertise `tools.listChanged`; no notification is
   pushed. The advertised surface changes via startup-time `--category`
-  filters, the per-caller runtime policy (see
-  [Runtime Policy](#runtime-policy)), and - since v1.4.0 -
-  plugin-exposed dynamic tools: manifest `tool` sections register or
-  remove `tools/list` entries as the manifest dir changes (the registry
-  rescans per request), so clients MUST re-list after `plugin_reload` or
-  a manifest change rather than expecting a notification. Dynamic entries
-  are sugar over `plugin_run` - they are not covered by the static
-  catalog's stability guarantees (a manifest rename *is* the rename).
+  filters and the per-caller runtime policy (see
+  [Runtime Policy](#runtime-policy)).
 
 ## Version Detection
 

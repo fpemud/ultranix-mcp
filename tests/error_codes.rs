@@ -9,7 +9,6 @@ use ultranix_mcp::error::{UltraNixError, codes};
 fn codes_module_constants_match_spec() {
     assert_eq!(codes::SANITIZATION_REJECTED, -32006);
     assert_eq!(codes::PROVIDER_UNAVAILABLE, -32010);
-    assert_eq!(codes::PLUGIN_ERROR, -32017);
     assert_eq!(codes::READ_ONLY_MODE, -32018);
     assert_eq!(codes::NOT_IN_TOOL_LIST, -32019);
 }

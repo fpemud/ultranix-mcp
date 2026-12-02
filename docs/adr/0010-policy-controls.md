@@ -37,25 +37,23 @@ surface and is CLI-driven only.
   3. If `allow_tools` is `Some` (and `readonly` is false) and tool is not
      in it -> deny.
   4. Otherwise allow.
-- Readonly allowlist (non-mutating catalog, 15 tools): `screenshot`,
+- Readonly allowlist (non-mutating catalog, 13 tools): `screenshot`,
   `screen_info`, `color_at`, `get_ui_tree`, `get_focused_element`,
   `find_element`, `find_text_on_screen`, `find_icon`,
   `wait_for_ui_element`, `sleep`, `mouse_get_position`, `get_windows`,
-  `get_active_window`, `plugin_list`, `plugin_run`. The preset is strictly
+  `get_active_window`. The preset is strictly
   observation-only; the excluded tools are denied because they mutate or
   disclose state: all mouse/keyboard input, `invoke_element` (performs
   AT-SPI actions - equivalent to input), `screen_highlight` (draws a
   visible overlay), `set_spatial_focus` (writes process-global state),
   `clipboard_get` and
-  `clipboard_set`/`clipboard_clear` (clipboard contents), `plugin_reload`
-  (server-state mutation), `window_control`, `mouse_move_path`.
+  `clipboard_set`/`clipboard_clear` (clipboard contents),
+  `window_control`, `mouse_move_path`.
 - Policy is applied in both `tools/list` (so the advertised surface matches
   the caller's role) and `tools/call` (so a forged `tools/call` request for
   a hidden tool is denied). The denial is returned as `data.denial_reason`
   alongside `data.kind` (`ReadOnlyMode`/`NotInToolList`, codes
   `-32018`/`-32019`).
-- Plugin re-entry (`plugin_run` step dispatch) re-enters the policy check
-  for every step under the same default role.
 
 ## Consequences
 
@@ -63,7 +61,5 @@ surface and is CLI-driven only.
 - Read-only mode makes it safe to expose the server to less-trusted clients.
 - The deny/readonly/allow precedence is simple and fail-closed: any ambiguity
   resolves to deny.
-- Plugin re-entry (`plugin_run` step dispatch) uses the same default role,
-  so policy applies to plugin steps too.
 - There is no fleet config file and no per-key scoping; policy is
   per-process via CLI flags.

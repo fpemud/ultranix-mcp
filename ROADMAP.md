@@ -6,8 +6,8 @@ risk callouts - **Phases 0-5 are delivered as of v1.0.0, the v1.1.0 wave
 shipped the post-v1 items that had a real implementation path, the
 v1.2.0 breadth wave landed the rest, the v1.3.0 policy-and-governance
 wave added the runtime access-control surface, and the v1.4.0 reach wave
-closed the compositor-coverage gaps (Wayfire/river/GNOME window rungs),
-shipped dynamic plugin tool registration, and the OCI/`-bin` distribution artifacts**(see
+closed the compositor-coverage gaps (Wayfire/river/GNOME window rungs)
+and the OCI/`-bin` distribution artifacts**(see
 [CHANGELOG.md](CHANGELOG.md), [v1.1.0 - Post-v1 Wave](#v110--post-v1-wave-shipped),
 [v1.2.0 - Breadth Wave](#v120--breadth-wave-shipped),
 [v1.3.0 - Policy & Governance Wave](#v130--policy--governance-wave-shipped), and
@@ -54,13 +54,12 @@ surface and zero real backends.
       as `Option<Arc<dyn Trait>>` in a provider registry
 - [x] Mock implementations of all six traits; tool dispatch returns typed
       "provider unavailable" errors when a backend is `None`
-- [x] Tool schema registration for the complete 32-tool surface and
+- [x] Tool schema registration for the complete 29-tool surface and
       `--category=` filtering (`mouse`, `keyboard`, `vision`, `automation`,
       `admin`)
 - [x] Session detection: `XDG_CURRENT_DESKTOP` +
       `HYPRLAND_INSTANCE_SIGNATURE`
-- [x] `tracing`/`tracing-subscriber` logging; `~/.ultranix-mcp/` data-dir
-      bootstrap
+- [x] `tracing`/`tracing-subscriber` logging
 - [x] CI: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`
 - [x] Specification documentation set (README, LICENSE, CHANGELOG, ROADMAP,
       CONTRIBUTING, CODE_OF_CONDUCT)
@@ -196,8 +195,9 @@ Local inference for OCR and icon finding.
       `find_text_on_screen`; OWL-ViT zero-shot detection for `find_icon`
 - [x] Execution providers: CPU default; OpenVINO and CUDA behind cargo
       features (`vision-openvino`, `vision-cuda`)
-- [x] Model-artifact management: versioned download-on-first-use with
-      checksum verification into `~/.ultranix-mcp/models/`
+- [x] Model-artifact management: system-installed model packages
+      (`/usr/share/rapidocr-onnx-models/`, `/usr/share/owlvit-onnx-models/`),
+      loaded on first vision call, never downloaded
 
 ### Exit criteria
 
@@ -313,8 +313,6 @@ path - all delivered:
 - [x] **OCR result cache**- blake3-keyed `DashMap`, 10 s TTL, 64-entry cap
 - [x] **Parallel AT-SPI traversal**- `join_all` child-proxy builds and
       per-app scans (budgets/ordering unchanged)
-- [x] **`spawn_blocking` audit/history**- blocking store work moved off
-      the async executor
 - [x] **Throttled `type_text` focus checks**- first gap, then every 16th
       char or ≥100 ms, plus post-loop
 - [x] **`server.json` registry manifest**- `mcp-publisher validate`-clean
@@ -330,14 +328,11 @@ surface grew from 32 to **39 tools in 6 categories**:
       (`mime: "list"`
       enumerates), 1 MiB write cap, payloads over stdin; `set`/`clear`
       are consent-gated destructive actions
-- [x] **Plugin tool-macros**- `plugin_list`/`plugin_run`/`plugin_reload`
-      over declarative `<state>/plugins/*.json` manifests (`${param}`
-      templating, `$$` escape, typed string/number/boolean params, 1-32
-      steps). Steps re-enter the secured dispatch - per-step consent,
-      audit, and history; `plugin_*` steps rejected (no macro
-      recursion); new `-32017 PluginStepError`
-- ~~**Bounded screen recording**~~ - shipped at v1.2.0 as `screen_record`
-  (vision) and **removed**; the tool no longer ships.
+- [x] **Clipboard tools**- `clipboard_get`/`clipboard_set`/`clipboard_clear`
+      (in-process data-control, backend `"wl-clipboard-rs"`). Text-first reads
+      (`mime: "list"`
+      enumerates), 1 MiB write cap, payloads over stdin; `set`/`clear`
+      are consent-gated destructive actions
 - [x] **Compositor breadth**- `SessionKind` detects Hyprland, sway,
       Wayfire, river, KDE, GNOME, Other; wlroots family shares the
       `wlr-*` rungs, KDE/GNOME keep only their window IPC rungs; `SwayWindow`
@@ -412,14 +407,6 @@ the tool surface grew from 39 to **40 tools in 6 categories**
       `close`/`move`/`resize` while foreign-toplevel supplied enumeration.
       The `riverctl` subprocess and its verbs have since been removed;
       river now uses only the shared `wlr-toplevel` rung.
-- ~~**Live streaming capture**~~ - shipped at v1.4.0 as `screen_stream`
-  (vision) and **removed**; the tool no longer ships.
-- [x] **Dynamic tool registration**- manifest `tool` sections
-      (`name`/`description`/`params`) register first-class `tools/list`
-      entries with generated `inputSchema`s; calls route through
-      `plugin_run`'s secured dispatch with dual policy (own name +
-      `plugin_run` allowed); `admin` category; no
-      `tools/list_changed` - clients re-list after `plugin_reload`.
 - [x] **Headless operation**- [docs/HEADLESS.md](docs/HEADLESS.md)
       documents `SessionType::Headless` (all provider ladders empty,
       fail-closed) vs headless-compositor operation (full ladders, no
@@ -448,18 +435,12 @@ share ([ADR 0012](docs/adr/0012-shared-wlroots-toplevel-rung.md)):
 - [x] **river composite (since removed)**- historically paired `riverctl`
       focused-view geometry with foreign-toplevel enumeration; the helper
       and its verbs are gone, leaving the `wlr-toplevel` rung only.
-- ~~**`screen_stream` long-poll**~~ - shipped in the wlroots-breadth wave
-  and **removed** with the tool (see [CHANGELOG.md](CHANGELOG.md)).
 - [x] **Stable toplevel identifiers**- `ext_foreign_toplevel_list_v1`
       bound beside the wlr manager; `wlr-toplevel-<identifier>` ids
       survive enumeration-order drift (correlated to handles by
       title/app-id), index ids remain the fallback, all-digit
       identifiers resolve as identifiers first. `monitor` populates
       from `output_enter`/`output_leave` where compositors emit them.
-- ~~**Damage-driven `screen_stream`**~~ - shipped in the wlroots-breadth
-  wave ([ADR 0013](docs/adr/0013-damage-driven-capture-sessions.md)) and
-  **removed** with the tool; the full-screen streaming session no longer
-  exists.
 - [x] **`ext-workspace-v1` assessed for `WindowInfo.workspace`**- no
       toplevel-to-workspace association exists in the protocol, so the
       field honestly stays `-1` on this backend (recorded in ADR 0013).
@@ -486,18 +467,10 @@ cleared most of the former list; honest residuals are noted inline.)
   EP-packaged ONNX Runtime builds in CI/packaging. The `oci.yml`
   workflow (v1.4.0) now builds and publishes the image on tags, but it
   does not yet exercise GPU EPs.
-- ~~**Streaming capture**~~ - **shipped at v1.4.0**as `screen_stream`
-  and **removed**; the tool no longer ships. Residual: true push-style
-  streaming (RTP/WebRTC/live feed) for remote-control UX remains open.
 - ~~**Headless operation**~~ - **shipped at v1.4.0**:
   [docs/HEADLESS.md](docs/HEADLESS.md) + `SessionType::Headless`
   detection (empty provider ladders, fail-closed) and documented
   headless-compositor operation.
-- ~~**Dynamic tool registration**~~ - **shipped at v1.4.0**: manifest
-  `tool` sections register first-class `tools/list` entries routed
-  through `plugin_run`'s secured dispatch. Residual: still
-  schemas-over-manifests (no new *code*); a WASM/IPC plugin runtime
-  remains rejected (ADR 0009).
 
 ---
 

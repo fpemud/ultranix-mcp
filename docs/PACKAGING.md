@@ -237,13 +237,13 @@ runtime access-control flags `--readonly`, `--allow-tools=<csv>`,
 `--deny-tools=<csv>` (single default role; see
 `docs/ARCHITECTURE.md` §2).
 
-ONNX models are *not* packaged: the vision provider lazily downloads
-SHA-256-pinned weights into `~/.ultranix-mcp/models/` on the first vision
-call (see `docs/ARCHITECTURE.md` §6), so packages must not ship model blobs.
+ONNX models are *not* downloaded at runtime: the vision provider reads them
+from `/usr/share/rapidocr-onnx-models/` and `/usr/share/owlvit-onnx-models/`
+(provided by the system `sci-ml/*-onnx-models` packages), so packages must
+ship the model blobs (see `docs/ARCHITECTURE.md` §6).
 
-All state lives under `~/.ultranix-mcp/`: `models/` (ONNX) and `plugins/`
-(declarative tool-macro manifests for `plugin_*` tools, v1.2.0+).
-Permissions are created `0700`/file `0600` at first run.
+The runtime state root `~/.ultranix-mcp/` is reserved (mode `0700` at first
+run); no models or plugin manifests are stored there.
 Capture frames are held in memory plus an anonymous unlinked SHM backing
 file; no capture directory exists and nothing accumulates.
 
@@ -354,7 +354,7 @@ Run in order on a live Hyprland session:
 - [ ] `echo $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP` - non-empty; on Hyprland,
       `HYPRLAND_INSTANCE_SIGNATURE` is set and the IPC socket exists.
 - [ ] `ultranix-mcp` starts on stdio; an MCP `initialize` handshake succeeds
-      and `tools/list` returns all 32 tools (unfiltered run).
+      and `tools/list` returns all 29 tools (unfiltered run).
 - [ ] Startup probe logs (`RUST_LOG=info`) show provider resolution -
       `CaptureProvider=WlrCapture`, `InputProvider=WlrInput`,
       `WindowProvider=HyprctlWindow` on Hyprland (`sway-ipc` on sway);
@@ -365,16 +365,11 @@ Run in order on a live Hyprland session:
 - [ ] `mouse_move` + `type_text` round-trip into a test window; `get_windows`
       returns live clients via the hyprctl socket.
 - [ ] AT-SPI: `busctl --user introspect org.a11y.Bus /org/a11y/bus` responds.
-- [ ] `~/.ultranix-mcp/` exists with `0700`; `models/` and `plugins/` are
-      the only state subdirectories.
 - [ ] `--category=mouse` run exposes only the 7 mouse tools via `tools/list`.
 - [ ] On a Wayland session with data-control: `clipboard_set` ->
       `clipboard_get` returns the payload; `clipboard_clear` empties it.
       Without a data-control compositor the clipboard tools answer
       `ProviderUnavailable`.
-- [ ] `plugin_list` returns `[]` (or the manifests dropped into
-      `~/.ultranix-mcp/plugins/`); `plugin_reload` reports
-      loaded-vs-skipped.
 
 ---
 

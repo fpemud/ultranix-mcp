@@ -2,10 +2,9 @@
 
 > **Status:**Implemented - describes the test pyramid as of v1.4.0
 > (Phases 0-5 complete, plus the v1.1.0 wave: OCR cache -
-> and the v1.2.0 wave: clipboard, plugin macros,
+> and the v1.2.0 wave: clipboard,
 > sway IPC, per-backend features, AT-SPI scan
-> cache - and the v1.4.0 reach wave: Wayfire/river/GNOME window providers,
-> dynamic plugin tools).
+> cache - and the v1.4.0 reach wave: Wayfire/river/GNOME window providers).
 
 ultranix-mcp automates a live GUI session, which makes naive end-to-end testing
 host-dependent and flaky. The strategy therefore follows ultrawin's proven
@@ -70,7 +69,7 @@ fn handler_with(p: Providers) -> UltranixHandler { /* Option<Arc<dyn ..>> DI */ 
 
 **Coverage rules:**
 
-- **Every one of the 32 tools**has at least one happy-path unit test through
+- **Every one of the 29 tools**has at least one happy-path unit test through
   `tools/call` with all-mock providers (the ultrawin `test_tools_exhaustive`
   pattern - one test iterating the full catalog).
 - **Every tool**has a `None`-provider test asserting the structured
@@ -91,7 +90,7 @@ The MCP surface is a public contract (ADR 0006); it is pinned by fixtures.
 
 | Test | Mechanism | Assertion |
 | ---- | --------- | --------- |
-| `tools/list` full | drive `tools/list` via rmcp test client | byte-compares against `tests/golden/tools_list_all.json` - all 32 names, schemas, descriptions |
+| `tools/list` full | drive `tools/list` via rmcp test client | byte-compares against `tests/golden/tools_list_all.json` - all 29 names, schemas, descriptions |
 | `tools/list` filtered | start server with `--category=mouse,keyboard` | golden contains exactly the 9 expected tools; excluded categories absent |
 | `tools/call` result shape | mock providers | every result conforms to `CallToolResult` (`content[]` with `type: text`/`image`) |
 | `tools/call` unknown tool | `{"name": "nope"}` | typed `MethodNotFound`/`InvalidParams` error, matching golden |
@@ -105,10 +104,9 @@ review items because they represent public API changes.
 | Layer | Tests |
 | ----- | ----- |
 | Sanitization | shell metacharacters (`;`, `|`, `` ` ``, `$()`, null bytes) stripped/rejected; length caps enforced |
-| Runtime policy | default `Role` from `--readonly`/`--allow-tools`/`--deny-tools`: denied tools omitted from `tools/list` and rejected in `tools/call` with `-32018 ReadOnlyMode`/`-32019 NotInToolList` + `denial_reason`; `deny_tools` wins over `allow_tools`; plugin steps re-enter the policy check |
+| Runtime policy | default `Role` from `--readonly`/`--allow-tools`/`--deny-tools`: denied tools omitted from `tools/list` and rejected in `tools/call` with `-32018 ReadOnlyMode`/`-32019 NotInToolList` + `denial_reason`; `deny_tools` wins over `allow_tools` |
 | Pinned-binary spawn | provider-internal helpers resolved to absolute paths at startup; `PATH` tricks and same-name shims rejected; only provider code spawns them |
 | TOCTOU capture-write | screenshot/capture file outputs canonicalize-then-compare and open with `O_NOFOLLOW`; a symlink (or swapped directory component) planted between validation and the write is rejected - no write follows the race |
-| Plugin store & dispatch (v1.2.0) | manifest validation (name regex, catalog-name collision, semver version, ≤64 typed params, 1-32 steps, `plugin_*` step rejection, undeclared `${param}` refs); fresh tempdir scan per call; `plugin_run` param binding (undeclared keys rejected, `$$` escape, typed substitution); per-step policy re-check and `-32017 PluginStepError` on step `isError` |
 | AT-SPI scan cache (v1.2.0) | 300 ms TTL reuse - two queries in-window issue one tree scan; expiry re-scans; `path:` queries bypass the cache | ### 1.4 Fuzzing - schema parsing
 
 `tools/call` arguments are the widest attack surface (arbitrary JSON per tool).
@@ -153,7 +151,7 @@ For CI where a full seat is unavailable:
 
 The v1.2.0 providers are covered hermetically (Tier 1): clipboard tools
 via mock `ClipboardProvider` + fake helper binaries, `SwayWindow` via a
-fake i3-flavoured IPC responder, plugins via tempdir manifest stores.
+fake i3-flavoured IPC responder.
 **Live-session
 evidence remains Hyprland/wlr-only**(Tier 2.1); sway, KDE, GNOME,
 Wayfire/river, and clipboard-helper runs are implemented and unit-tested
@@ -197,9 +195,12 @@ Executed on the verified environment before tagging:
 - [ ] `screenshot` <50ms (wlr path); `mouse_click` dispatch <10ms; `get_ui_tree` <500ms; `find_text_on_screen` uncached <2s
 - [ ] Kill AT-SPI2 bus -> `get_ui_tree` returns structured capability error; restore -> next boot resolves again
 - [ ] Non-Hyprland Wayland session (GNOME/KDE): window IPC resolves; capture/input tools return `ProviderUnavailable` per spec
-- [ ] Model cache: `find_icon` downloads once to `~/.ultranix-mcp/models/`; second boot reuses; digest mismatch re-fetches
-- [ ] `--category=vision` serves exactly the 12 vision tools; `--category` omitted serves all 32
-- [ ] Upgrade path: stop the client session -> replace binary -> restart; state under `~/.ultranix-mcp/` (`models/`, `plugins/`) is preserved
+- [ ] Model path: `find_text_on_screen`/`find_icon` read ONNX weights from
+      `/usr/share/rapidocr-onnx-models/` and `/usr/share/owlvit-onnx-models/`
+      (no runtime download).
+- [ ] `--category=vision` serves exactly the 12 vision tools; `--category` omitted serves all 29
+- [ ] Upgrade path: stop the client session -> replace binary -> restart; the
+      `~/.ultranix-mcp/` state root is reserved (nothing persistent stored).
 
 ## Phase-to-Test Mapping
 

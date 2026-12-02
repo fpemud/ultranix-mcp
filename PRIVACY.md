@@ -39,8 +39,7 @@ third-party SDKs phoning home - unless you turn one on.
 | ---- | -------- | -------- | ------------------ | --------- |
 | **Screenshots**| Raw frame data requested by capture tools | In-memory; `/tmp` only if a tool needs a file | `mktemp` + `0600` + explicit cleanup | Lifetime of the request |
 | **Clipboard contents**(v1.2.0) | Whatever `clipboard_get` reads; payload given to `clipboard_set` | In-memory (returned to client) / helper stdin | Text-only, ≤1 MiB; never written to disk by the server | Lifetime of the request |
-| **Plugin manifests**(v1.2.0) | Declarative tool-macro JSON you (or your agent) install | `~/.ultranix-mcp/plugins/*.json` | State dir `0700`; read-only scan per call | Until deleted |
-| **ONNX models**| Local vision/inference models | `~/.ultranix-mcp/models/` | SHA-256-verified at download | Until deleted |
+| **ONNX models**| Local vision/inference models | `/usr/share/rapidocr-onnx-models/` + `/usr/share/owlvit-onnx-models/` (system package) | Installed by the package manager, not written at runtime | Until package removal |
 
 ### Notes on the sensitive items
 
@@ -76,7 +75,7 @@ third-party SDKs phoning home - unless you turn one on.
 
 | Interaction | When | Destination | Opt-out |
 | ----------- | ---- | ----------- | ------- |
-| ONNX model download | **Once**, on first use of a vision tool | Model host (checksum-pinned) | Place models manually in `~/.ultranix-mcp/models/` - no download occurs |
+| ONNX model fetch | **Never** - models are system-installed by the distro package | None | Models ship in `/usr/share/rapidocr-onnx-models/` + `/usr/share/owlvit-onnx-models/`; the server reads them, never downloads |
 | Everything else | - | **None**| - | There is no update checker, no license phone-home, no feature-flag service.
 
 ---
@@ -86,19 +85,14 @@ third-party SDKs phoning home - unless you turn one on.
 ### Access
 
 There is no server-side action history or audit log to export. The only
-persistent data the server writes is downloaded ONNX models and any
-plugin manifests you install - all under `~/.ultranix-mcp/`.
-
-```bash
-ls ~/.ultranix-mcp/models/       # downloaded ONNX models
-ls ~/.ultranix-mcp/plugins/      # plugin tool-macro manifests (v1.2.0)
-```
+persistent data the server writes is the `~/.ultranix-mcp/` runtime state
+root (reserved; nothing is stored there - ONNX models ship in
+`/usr/share/` via the system package and plugin manifests no longer exist).
 
 ### Erasure
 
 ```bash
-rm -rf ~/.ultranix-mcp/models/      # downloaded ONNX models
-rm -rf ~/.ultranix-mcp/plugins/     # plugin tool-macro manifests (v1.2.0)
+rm -rf ~/.ultranix-mcp/     # runtime state root (nothing persistent stored)
 ```
 
 Deleting the entire `~/.ultranix-mcp/` directory returns the host to a
@@ -112,8 +106,7 @@ history that exists is whatever your MCP client chooses to retain on its side.
 
 ### Portability
 
-Plugin manifests are JSON - plain text, importable anywhere. There is no
-encrypted server-side store to export.
+There is no encrypted server-side store to export.
 
 ---
 

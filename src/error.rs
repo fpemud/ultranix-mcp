@@ -8,10 +8,6 @@ pub mod codes {
     pub const SANITIZATION_REJECTED: i32 = -32006;
     /// Backend present in the registry but unavailable at call time.
     pub const PROVIDER_UNAVAILABLE: i32 = -32010;
-    /// A `plugin_run` step failed at the tool level (`isError` result)
-    /// or a post-validation template fault surfaced. JSON-RPC errors
-    /// from the inner dispatch keep their own code.
-    pub const PLUGIN_ERROR: i32 = -32017;
     /// Tool denied because the server is in `--readonly` mode.
     pub const READ_ONLY_MODE: i32 = -32018;
     /// Tool denied because it is outside the caller's per-tool allowlist
@@ -66,7 +62,6 @@ mod tests {
         // docs/TOOLS.md freezes these values on the wire.
         assert_eq!(codes::SANITIZATION_REJECTED, -32006);
         assert_eq!(codes::PROVIDER_UNAVAILABLE, -32010);
-        assert_eq!(codes::PLUGIN_ERROR, -32017);
         assert_eq!(codes::READ_ONLY_MODE, -32018);
         assert_eq!(codes::NOT_IN_TOOL_LIST, -32019);
     }

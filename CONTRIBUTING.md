@@ -191,8 +191,7 @@ ultranix-mcp/
 │   ├── server.rs          # rmcp server wiring, tool dispatch
 │   ├── traits.rs          # the eight provider traits
 │   ├── providers/         # backend implementations (wlroots, IPC...)
-│   ├── tools/             # one module per tool category (+ clipboard, plugin, record)
-│   ├── plugins.rs         # plugin tool-macro manifest store (v1.2.0)
+│   ├── tools/             # one module per tool category (mouse, keyboard, vision, automation, window, clipboard)
 │   └── security/          # policy, sanitization, consent, audit, history
 ├── tests/                 # integration + live-session tests
 ├── docs/

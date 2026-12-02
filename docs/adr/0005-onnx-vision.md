@@ -86,3 +86,13 @@ Constraints:
   the performance table in ARCHITECTURE.md.
 - Fuzz note: `find_icon` natural-language queries are unbounded strings -
   covered by the schema-fuzzing entry in TESTING_STRATEGY.md.
+
+## Addendum (post-v1.4.1) - system-installed models
+
+The download-on-first-use model cache was replaced: the binary no longer
+fetches or pins weights. The distro packages `sci-ml/rapidocr-onnx-models`
+(PP-OCRv4) and `sci-ml/owlvit-onnx-models` install the artifacts under
+`/usr/share/rapidocr-onnx-models/` and `/usr/share/owlvit-onnx-models/`;
+`OnnxVision` resolves them there and fails with a clear "install the model
+package" error when absent. `~/.ultranix-mcp/` holds no model files, and
+the runtime state root is no longer bootstrapped.

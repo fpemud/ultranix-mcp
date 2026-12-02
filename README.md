@@ -26,12 +26,12 @@ desktop without giving up control themselves.
 > [ROADMAP.md](ROADMAP.md) have shipped, plus the v1.1.0 wave (layer-shell
 > overlay, OCR cache),
 > the v1.2.0 breadth wave (clipboard
-> tools, plugin tool-macros, sway/Wayfire/river/KDE/GNOME
+> tools, sway/Wayfire/river/KDE/GNOME
 > session detection, per-backend cargo features), the
 > v1.3.0 policy wave (runtime access-control policy,
 > `--readonly`/`--allow-tools`/`--deny-tools`), and the v1.4.0
 > reach wave (Wayfire/river/GNOME window rungs,
-> plugin-exposed dynamic tools, OCI image + `-bin` package) - see
+> OCI image + `-bin` package) - see
 > [CHANGELOG.md](CHANGELOG.md) for per-release notes. The verified target
 > environment is **CachyOS (Arch) + Hyprland on Wayland** with a live
 > AT-SPI2 bus, on Rust 1.98.1.
@@ -66,15 +66,8 @@ desktop without giving up control themselves.
 - **UI Inspection**- full accessibility-tree access over AT-SPI2
   (`atspi` crate): UI-tree dumps, focused-element queries, element search,
   and wait-for-element synchronization.
-- **Clipboard & Plugins**- `clipboard_get`/`clipboard_set`/
-  `clipboard_clear` over in-process `wl-clipboard-rs` (Wayland);
-  and declarative plugin tool-macros -
-  `~/.ultranix-mcp/plugins/*.json` manifests of catalog-tool steps run via
-  `plugin_list`/`plugin_run`/`plugin_reload`, each step re-entering the
-  secured dispatch path. A manifest `tool` section (v1.4.0) registers the
-  plugin as a first-class `tools/list` entry with a generated
-  `inputSchema`, dispatched through the same secured `plugin_run`
-  pipeline.
+- **Clipboard**- `clipboard_get`/`clipboard_set`/`clipboard_clear` over
+  in-process `wl-clipboard-rs` (Wayland).
 - **Runtime Access Control**- input sanitization and a runtime
   access-control policy (`--readonly`/`--allow-tools`/`--deny-tools`). See
   [SECURITY.md](SECURITY.md).
@@ -146,7 +139,7 @@ graph TB
 
     subgraph "Core (rmcp + tokio)"
         SERVER[ultranix-mcp server]
-        TOOLS[32 tools - 6 categories]
+        TOOLS[29 tools - 6 categories]
     end
 
     subgraph "Providers - Option&lt;Arc&lt;dyn Trait&gt;&gt;"
@@ -203,7 +196,7 @@ ultranix-mcp --category=mouse,keyboard
 ```
 
 Categories: `mouse`, `keyboard`, `vision` (capture/OCR/UI-tree),
-`automation` (misc), `admin` (window/plugins), `clipboard`.
+`automation` (misc), `admin` (window), `clipboard`.
 Default: all.
 
 ---
@@ -356,12 +349,11 @@ supported:
 | :--- | :--- | :--- | :--- |
 | `ULTRANIX_MCP_LOG_LEVEL` | `tracing` verbosity (`error`, `warn`, `info`, `debug`, `trace`). | `info` | No |
 
-**Data directory.**Runtime state lives under `~/.ultranix-mcp/`:
-
-| Path | Contents |
-| :--- | :--- |
-| `~/.ultranix-mcp/models/` | ONNX vision models downloaded at build/first run |
-| `~/.ultranix-mcp/plugins/` | Declarative plugin tool-macros (`*.json`) |
+**Data directory.**The runtime state root `~/.ultranix-mcp/` is reserved for
+per-user runtime data (mode `0700`). ONNX vision models ship in
+`/usr/share/` via the system package and are not stored here, and the
+plugin tool-macro store was removed when that surface moved to a dedicated
+orchestration MCP.
 
 ## Session Requirements & Security
 
@@ -409,8 +401,7 @@ catalog (full schemas, per-tool errors).*
 
 ### Admin (`--category=admin`)
 
-`window_control`, `get_windows`, `get_active_window`,
-`plugin_list`, `plugin_run`, `plugin_reload`
+`window_control`, `get_windows`, `get_active_window`
 
 ### Clipboard (`--category=clipboard`)
 
@@ -425,15 +416,14 @@ See [ROADMAP.md](ROADMAP.md) for the delivery plan - all of Phases 0-5
 portability/packaging) shipped as of v1.0.0, the v1.1.0 wave added the
 layer-shell `screen_highlight` overlay and the OCR result cache, and the
 v1.2.0 wave added
-clipboard tools, plugin
-tool-macros, sway/Wayfire/river/KDE/GNOME session
+clipboard tools,
+sway/Wayfire/river/KDE/GNOME session
 detection with a sway window provider, per-backend cargo features, and the
 v1.3.0 wave added the runtime
 policy layer (`--readonly` and tool
 allow/deny flags), and the
 v1.4.0 wave closed the window-provider
-coverage (Wayfire IPC, river `riverctl`, GNOME Window Calls), shipped
-plugin-exposed dynamic tools,
+coverage (Wayfire IPC, river `riverctl`, GNOME Window Calls),
 and added the OCI image and `ultranix-mcp-bin` distribution artifacts -
 see [CHANGELOG.md](CHANGELOG.md) for release
 notes.

@@ -4,7 +4,7 @@
 - **Date:**v1.4.0 wave
 - **Deciders:**ultranix-mcp maintainers
 - **Related:**ADR 0004 (backend ladder), ADR 0007 (compositor breadth),
-  ADR 0009 (plugin tools), ADR 0010 (policy controls)
+  ADR 0010 (policy controls)
 - **Later change:**the `riverctl` rung described below was removed; river
   now uses the shared `wlr-toplevel` rung only.
 
@@ -20,9 +20,11 @@ IPC exists" or "bounded version shipped":
 3. **Live streaming (superseded)**- `screen_stream` shipped at v1.4.0 as
    a caller-driven start/stop feed and was later **removed**; no
    live-capture tool remains.
-4. **Dynamic third-party tool registration**- plugins shipped as
-   macros over the fixed catalog; tools with their own schemas were out
-   of scope.
+4. **Dynamic third-party tool registration (superseded)**- plugins shipped
+   as macros over the fixed catalog and the manifest `tool` section later
+   registered exposed `tools/list` entries; the whole plugin surface has
+   since been **removed** - declarative orchestration belongs in a
+   dedicated cross-MCP orchestrator.
 
 Each item was re-examined for a *real* implementation path rather than a
 continued deferral.
@@ -75,18 +77,19 @@ live-capture category of features it carried (damage-driven sessions,
 **removed**; no live-capture tool remains. See
 [CHANGELOG.md](../CHANGELOG.md) (Unreleased).
 
-### Dynamic tool registration - manifests can expose tools
+### Dynamic tool registration - manifests can expose tools (superseded)
 
-Plugin manifests gain an optional `tool` section (`name`, `description`,
+Plugin manifests gained an optional `tool` section (`name`, `description`,
 typed `params` with `required`/`description`). A manifest with a `tool`
-section registers that name in `tools/list` with a generated JSON
-`inputSchema`; calling it routes through the same secured dispatch as
-`plugin_run` - policy applies to the tool's own name, and every step
-re-enters the policy check. Names are
-`[a-z][a-z0-9_]{0,63}` and must not collide with the static catalog or
-sibling plugin tools - collisions skip the manifest with a `plugin_reload`
-diagnostic. `listChanged` notification is not emitted (documented
-limitation).
+section registered that name in `tools/list` with a generated JSON
+`inputSchema`; calling it routed through the same secured dispatch as
+`plugin_run` - policy applied to the tool's own name, and every step
+re-entered the policy check. Names were
+`[a-z][a-z0-9_]{0,63}` and could not collide with the static catalog or
+sibling plugin tools - collisions skipped the manifest with a `plugin_reload`
+diagnostic. `listChanged` notification was not emitted (documented
+limitation). The whole plugin surface - including this mechanism - was
+later **removed**; see [CHANGELOG.md](../CHANGELOG.md) (Unreleased).
 
 ## Consequences
 
@@ -96,9 +99,11 @@ limitation).
 - `screen_stream` (now removed) added one tool to the catalog (39 -> 40)
   at v1.4.0 and introduced server-owned background task state, bounded by
   the same captures discipline as `screen_record`; its removal returns the
-  catalog to 32 tools.
-- Dynamic tools keep the security invariants: no code execution, policy
-  enforcement per tool name, per-step policy re-check, collision-safe.
+  catalog to 32 tools, and the later plugin-surface removal returns it to
+  29.
+- Dynamic tools (now removed) kept the security invariants: no code
+  execution, policy enforcement per tool name, per-step policy re-check,
+  collision-safe - moot since the plugin surface no longer ships.
 - Distribution: `Dockerfile` + `oci.yml` publish
   `ghcr.io/jxoesneon/ultranix-mcp` on tags; `.SRCINFO` files keep the AUR
   PKGBUILDs submission-ready.
@@ -112,5 +117,7 @@ limitation).
 - **Unbounded stream until client disconnects**: rejected - a dropped
   MCP connection must not leak a writer; the rolling cap plus explicit
   `stop` keeps disk use provable.
-- **WASM plugin runtime for dynamic tools**: still rejected (ADR 0009) -
-  schemas-over-manifests deliver the ask without a second interpreter.
+- **WASM plugin runtime for dynamic tools**: rejected at the time; the
+  entire plugin surface has since been **removed** - declarative
+  orchestration belongs in a dedicated cross-MCP orchestrator, not the
+  automation server.

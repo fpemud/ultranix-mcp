@@ -123,15 +123,14 @@ accessibility tree.
 
 | Artifact | Location | Protection |
 | -------- | -------- | ---------- |
-| Plugin manifests | `~/.ultranix-mcp/plugins/*.json` | Declarative tool-macros (no code); strict validation; state dir `0700`; fresh read-only scan per call. A `tool` section (v1.4.0) registers the plugin as a `tools/list` entry - calls route through `plugin_run`'s secured dispatch with dual policy (the tool's own name **and**`plugin_run` must be allowed) |
 | Screenshots | In-memory plus anonymous unlinked SHM backing file | No on-disk capture path; no helper binary |
-| ONNX models | `~/.ultranix-mcp/models/` | SHA-256 checksum verified at download | ### Supply chain
+| ONNX models | `/usr/share/rapidocr-onnx-models/` + `/usr/share/owlvit-onnx-models/` (system package) | Installed by the package manager, not written at runtime | ### Supply chain
 
 - `Cargo.lock` committed; releases built with `--locked`.
 - `cargo audit` and `cargo deny` in CI; advisories gate release.
 - Dependencies pinned to exact versions; new dependencies require review.
-- Vendored/downloaded ONNX models verified against published SHA-256 checksums
-  before first use.
+- ONNX models are installed by the distro package (manifest checksum) and
+  never fetched by the server - no download-time checksum path applies.
 
 ---
 

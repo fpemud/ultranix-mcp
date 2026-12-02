@@ -6,8 +6,7 @@
 > the OCR result
 > cache - and the v1.2.0 breadth wave added the `ClipboardProvider` +
 > clipboard
-> tool category, plugin tool-macros (`plugin_list`/`plugin_run`/
-> `plugin_reload`), compositor-breadth session
+> tool category, compositor-breadth session
 > detection (sway/Wayfire/river/KDE/GNOME) with the `sway-ipc` window
 > provider, the per-backend cargo-feature split, and the AT-SPI
 > element-scan cache. The v1.3.0
@@ -22,9 +21,7 @@
 > only), and
 > `gnome-shell`
 > (the Window Calls Shell extension on session D-Bus) - shipped
-> the 32-tool catalog, added dynamic plugin tool registration (manifest
-> `tool` sections -> first-class `tools/list` entries routed through
-> secured `plugin_run` dispatch), and landed the distribution artifacts
+> the 29-tool catalog and landed the distribution artifacts
 > (root `Dockerfile` + `oci.yml` publishing `ghcr.io/jxoesneon/
 > ultranix-mcp` on tags, `packaging/ultranix-mcp-bin/`, `.SRCINFO`
 > files, docs/HEADLESS.md).
@@ -62,7 +59,7 @@ graph TB
 
     subgraph "Core Server (rmcp)"
         RMCP[rmcp ServerHandler]
-        TOOLS[32 Automation Tools<br/>6 categories - --category filter<br/>+ plugin-exposed dynamic tools]
+        TOOLS[29 Automation Tools<br/>6 categories - --category filter]
     end
 
     subgraph "Tool Categories"
@@ -70,7 +67,7 @@ graph TB
         KB[keyboard - 2 tools]
         VISION[vision - 12 tools]
         AUTO[automation - 2 tools]
-        ADMIN[admin - 6 tools]
+        ADMIN[admin - 3 tools]
         CLIP[clipboard - 3 tools]
     end
 
@@ -177,8 +174,7 @@ graph LR
 
 ### 3. Tool Execution Layer
 
-**32 snake_case tools in 6 categories**(plus plugin-exposed dynamic tools
-advertised at runtime), gated by `--category=` at startup to
+**29 snake_case tools in 6 categories**, gated by `--category=` at startup to
 control token cost of `tools/list` for context-sensitive agents
 ([TOOLS.md](TOOLS.md) is the canonical tool catalog):
 
@@ -188,20 +184,11 @@ control token cost of `tools/list` for context-sensitive agents
 | **keyboard**(2) | `type_text`, `key_control` | `InputProvider` |
 | **vision**(12) | `screenshot`, `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element` | `CaptureProvider`, `UIAutomationProvider`, `VisionProvider` |
 | **automation**(2) | `sleep`, `mouse_move_path` | `InputProvider` |
-| **admin**(6) | `window_control`, `get_windows`, `get_active_window`, `plugin_list`, `plugin_run`, `plugin_reload` | `WindowProvider`, plugin manifest store |
+| **admin**(3) | `window_control`, `get_windows`, `get_active_window` | `WindowProvider` |
 | **clipboard**(3) | `clipboard_get`, `clipboard_set`, `clipboard_clear` | `ClipboardProvider` | Every tool handler follows the same pipeline: schema validation -> sanitization ->
 provider dispatch -> structured `CallToolResult`.
 A tool whose required provider is `None` returns a structured *capability
 unavailable* error - never a panic and never an opaque transport failure.
-
-Since v1.4.0 the catalog is not the whole listing: plugin manifests with a
-`tool` section register **plugin-exposed dynamic tools**- first-class
-`tools/list` entries with generated `inputSchema`s that dispatch through
-`plugin_run`'s secured pipeline (dual policy: the tool's own name *and*
-`plugin_run` must be allowed; `admin` category; per-step policy).
-The registry rescans the manifest dir per request, so no
-`tools/list_changed` notification exists - clients re-list after
-`plugin_reload` (see TOOLS.md §Plugin-exposed tools).
 
 ### 4. Provider Abstraction Layer
 
@@ -345,7 +332,7 @@ graph LR
     TOOL[Tool Execution] --> CACHE{Cacheable?}
     CACHE -->|OCR/icon results| OCRCACHE[OCR Cache<br/>10s TTL, in-memory]
     OCRCACHE --> MEM[DashMap<br/>blake3-keyed: ocr/frame - icon/frame/desc]
-    MODELS[ONNX models<br/>~/.ultranix-mcp/models/] -.->|lazy load<br/>once per session| PVIS2[VisionProvider]
+    MODELS[ONNX models<br/>/usr/share/*-onnx-models/] -.->|load<br/>once per session| PVIS2[VisionProvider]
 ```
 
 **Components:**
@@ -364,8 +351,9 @@ graph LR
   bounded by TTL + one poll interval + scan time (~550 ms + scan);
   `path:/i/j` index queries bypass the cache since direct navigation is
   cheaper and stays exact.
-- **Model cache**- ONNX weights (OCR + OWL-ViT) under
-  `~/.ultranix-mcp/models/`, downloaded on first vision call, pinned by SHA-256.
+- **Model location**- ONNX weights (OCR + OWL-ViT) are system-installed
+  under `/usr/share/rapidocr-onnx-models/` and `/usr/share/owlvit-onnx-models/`
+  by the distro model packages; loaded on first vision call, never downloaded.
 - **Spatial-focus state**- `set_spatial_focus` stores a process-global
   `RwLock<Option<Rect>>` (no session handle exists in the dispatch layer, so
   the rect is shared process-wide) that scopes `screenshot`,
@@ -375,8 +363,9 @@ graph LR
 
 Tool diagnostics go through `tracing` + `tracing-subscriber` (verbosity via
 `ULTRANIX_MCP_LOG_LEVEL`). There is **no audit log and no persisted action
-history**; runtime state under `~/.ultranix-mcp/` is limited to `models/`
-and `plugins/`.
+history**; runtime state under `~/.ultranix-mcp/` is reserved (the ONNX
+models ship in `/usr/share/` via the system package, and the plugin store
+was removed with that surface).
 
 ## Data Flow
 
@@ -464,7 +453,6 @@ graph TD
 | ------ | ---------- |
 | Command injection | No caller-visible command execution; provider-internal helpers pinned to absolute paths and spawned only by provider code with scrubbed env + sanitization |
 | Policy-bypass / unauthorized tool | Runtime access-control policy (`--readonly`/`--allow-tools`/`--deny-tools`) filters `tools/list` and rejects denied calls with `-32018`/`-32019` |
-| Plugin macro abuse | Manifests are declarative JSON (no code exec); strict name/version/param/step validation; steps limited to real catalog tools with `plugin_*` rejected (no recursion); every step re-enters the secured dispatch - per-step policy |
 | Clipboard data abuse | Text-first contract (binary MIME never crosses the provider); 1 MiB write cap; payload over stdin not argv; helpers pinned + env-scrubbed |
 | Data exfiltration | No durable per-call record; control is at TB-1 (the trusted client) |
 | Resource exhaustion (OCR/vision) | Spatial-focus caps + model load once |
@@ -600,4 +588,4 @@ impl WindowProvider for MyWindowBackend {
 - [AT-SPI2 / atspi crate](https://docs.rs/atspi)
 - [hyprctl IPC](https://wiki.hyprland.org/IPC/)
 - [ort - ONNX Runtime for Rust](https://docs.rs/ort)
-- ADRs: [0001](adr/0001-rust-and-rmcp.md) - [0002](adr/0002-wlr-native-input.md) - [0003](adr/0003-atspi2-accessibility.md) - [0004](adr/0004-backend-fallback-chain.md) - [0005](adr/0005-onnx-vision.md) - [0006](adr/0006-tool-naming-and-categories.md) - [0007](adr/0007-clipboard-and-compositor-breadth.md) - [0009](adr/0009-plugin-tools.md) - [0010](adr/0010-policy-controls.md) - [0011](adr/0011-reach-wave.md) - [0012](adr/0012-shared-wlroots-toplevel-rung.md) - [0013](adr/0013-damage-driven-capture-sessions.md)
+- ADRs: [0001](adr/0001-rust-and-rmcp.md) - [0002](adr/0002-wlr-native-input.md) - [0003](adr/0003-atspi2-accessibility.md) - [0004](adr/0004-backend-fallback-chain.md) - [0005](adr/0005-onnx-vision.md) - [0006](adr/0006-tool-naming-and-categories.md) - [0007](adr/0007-clipboard-and-compositor-breadth.md) - [0010](adr/0010-policy-controls.md) - [0011](adr/0011-reach-wave.md) - [0012](adr/0012-shared-wlroots-toplevel-rung.md) - [0013](adr/0013-damage-driven-capture-sessions.md)

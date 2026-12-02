@@ -10,7 +10,6 @@ use ultranix_mcp::providers::Providers;
 use ultranix_mcp::security::SecurityContext;
 use ultranix_mcp::security::policy::Policy;
 use ultranix_mcp::server::UltraNixServer;
-use ultranix_mcp::state::StateDir;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -26,7 +25,7 @@ struct Cli {
 
     /// Read-only mode: advertise and allow only the non-mutating
     /// observation catalog (applies to the default role). Input,
-    /// window-control, clipboard writes, and plugin_run are denied with
+    /// window-control, and clipboard writes are denied with
     /// `denial_reason=readonly_mode`.
     #[arg(long)]
     readonly: bool,
@@ -60,9 +59,6 @@ async fn main() -> anyhow::Result<()> {
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
 
     base.init();
-
-    let state = StateDir::bootstrap()?;
-    tracing::info!(data_dir = %state.root().display(), "ultranix-mcp starting");
 
     let session = SessionInfo::detect();
     let providers = if cli.mock {
@@ -100,12 +96,12 @@ mod tests {
             "--allow-tools",
             "screenshot,get_windows",
             "--deny-tools",
-            "plugin_run",
+            "mouse_click",
         ])
         .unwrap();
         assert!(cli.readonly);
         assert_eq!(cli.allow_tools, vec!["screenshot", "get_windows"]);
-        assert_eq!(cli.deny_tools, vec!["plugin_run"]);
+        assert_eq!(cli.deny_tools, vec!["mouse_click"]);
     }
 
     #[test]

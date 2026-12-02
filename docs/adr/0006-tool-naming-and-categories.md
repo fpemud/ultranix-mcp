@@ -25,8 +25,8 @@ ultranix-mcp must decide its tool surface. Requirements:
 The full approved catalog (32 tools, 5 categories at decision time -
 canonical catalog in [TOOLS.md](../TOOLS.md); this table records the
 decision; see the addenda below for the v1.2.0-v1.4.0 extensions and the
-subsequent governance-feature and capture-tool reduction to 32 tools in 6
-categories):
+subsequent governance-feature, capture-tool, and plugin-tool removal to
+29 tools in 6 categories):
 
 | Category | Tools |
 | -------- | ----- |
@@ -49,9 +49,9 @@ categories):
   contract; the catalog above is frozen as the Phase 0-5 target.
 - The binary accepts **`--category=<name>`**(repeatable / comma-separated) to
   restrict `tools/list` to the selected categories at startup; omitting the flag
-  exposes all 32 tools (32 as of v1.4.1 - see addenda).
+  exposes all 29 tools (see addenda).
 - Category membership is static and versioned with the tool catalog; the
-  `admin` category groups window and plugin-management tools so minimal-agent
+  `admin` category groups window tools so minimal-agent
   deployments can exclude them entirely.
 
 ## Consequences
@@ -98,9 +98,9 @@ moves:
 - **`screen_record`**joined `vision` (now 13 tools); later **removed**
   (see the final addendum).
 - **`plugin_list`/`plugin_run`/`plugin_reload`**joined `admin` (now 9
-  tools).
+  tools); later **removed** (see the final addendum).
 
-Current surface: **39 tools in 6 categories**- `--category` accepts
+Surface at v1.2.0: **39 tools in 6 categories**- `--category` accepts
 `clipboard` as a sixth group; the static-membership and
 naming-convention decisions above are unchanged (plugin names reuse the
 same `snake_case`/`category_verb` convention and are validated not to
@@ -112,13 +112,18 @@ addendum). Plugin manifests may also carry
 a `tool` section registering a dynamic `tools/list` entry - dynamic names
 use the tool grammar `^[a-z][a-z0-9_]{0,63}$`, are advertised verbatim,
 and must not collide with catalog or sibling plugin tool names; they are
-not catalog members and inherit `plugin_run`'s `admin` category.)*
+not catalog members and inherit `plugin_run`'s `admin` category. This
+mechanism was **removed** with the plugin surface (see the final
+addendum).)*
 
-*(Post-v1.4.1 addendum - governance-feature and capture-tool removal: the
-enterprise governance surface was removed from the product, including the
-`system_command` tool and the action-history tools
-(`get_action_history`/`replay_action`/`clear_action_history`), and the
+*(Post-v1.4.1 addendum - governance-feature, capture-tool, and plugin
+removal: the enterprise governance surface was removed from the product,
+including the `system_command` tool and the action-history tools
+(`get_action_history`/`replay_action`/`clear_action_history`), the
 `screen_record` (v1.2.0) and `screen_stream` (v1.4.0) capture tools were
-removed. The catalog is now **32 tools in 6 categories** - mouse 7,
-keyboard 2, vision 12, automation 2, admin 6, clipboard 3. The naming
-convention and `--category` decisions above are unchanged.)*
+removed, and the plugin tool-macro surface
+(`plugin_list`/`plugin_run`/`plugin_reload` plus manifest `tool` dynamic
+registration) was removed. The catalog is now **29 tools in 6
+categories** - mouse 7, keyboard 2, vision 12, automation 2, admin 3,
+clipboard 3. The naming convention and `--category` decisions above are
+unchanged.)*

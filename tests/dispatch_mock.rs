@@ -1,5 +1,5 @@
 //! `tools/call` dispatch against `Providers::all_mocks()`: every one of the
-//! 34 tools accepts schema-valid arguments (deterministic success or an
+//! 29 tools accepts schema-valid arguments (deterministic success or an
 //! isError-free result) and rejects schema-invalid arguments with
 //! `-32602 InvalidParams`.
 
@@ -20,20 +20,12 @@ const ELEMENT_NOT_FOUND: i32 = -32016;
 /// outright with all-mock providers.
 #[tokio::test]
 async fn all_tools_valid_args_succeed_with_mocks() {
-    // `plugin_*` scans the ambient plugin-manifest root - redirect the
-    // state root into a tempdir for the whole loop (serialized via
-    // env_lock: the environment is process-global).
-    let _env = common::env_lock().await;
-    let state_tmp = tempfile::tempdir().unwrap();
-    let _state = common::ScopedStateDir::set(state_tmp.path());
     let providers = Providers::all_mocks();
-    // invoke_element (mock tree has no match -> -32016 is legal),
-    // plugin_run (the fixture names a plugin that does not exist ->
-    // InvalidParams is legal), and
+    // invoke_element (mock tree has no match -> -32016 is legal) and
     // screen_highlight (MockOverlay no-ops; the -32010 path is covered
-    // in dispatch_coverage) are
-    // exercised by dedicated tests below / in dispatch_coverage.
-    let flexible = ["invoke_element", "plugin_run", "screen_highlight"];
+    // in dispatch_coverage) are exercised by dedicated tests below / in
+    // dispatch_coverage.
+    let flexible = ["invoke_element", "screen_highlight"];
     for (name, _cat) in TOOLS {
         if flexible.contains(name) {
             continue;
@@ -42,7 +34,7 @@ async fn all_tools_valid_args_succeed_with_mocks() {
         assert_success(&res, name);
     }
     // The flexible list must not drift from the catalog.
-    assert_eq!(ALL_TOOL_NAMES.len(), 32);
+    assert_eq!(ALL_TOOL_NAMES.len(), 29);
 }
 
 /// With a mock AT-SPI tree `invoke_element` finds no match: per spec a
@@ -155,11 +147,6 @@ async fn unknown_tool_name_is_method_not_found() {
 /// answer everywhere.)
 #[tokio::test]
 async fn valid_calls_never_report_provider_unavailable() {
-    // Same plugin-manifest hermeticity seam as
-    // `all_tools_valid_args_succeed_with_mocks`.
-    let _env = common::env_lock().await;
-    let state_tmp = tempfile::tempdir().unwrap();
-    let _state = common::ScopedStateDir::set(state_tmp.path());
     let providers = Providers::all_mocks();
     for (name, _cat) in TOOLS {
         if *name == "screen_highlight" {

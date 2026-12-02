@@ -36,6 +36,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (ext-image-copy-capture). The `ulid` dependency is removed;
   `blake3`/`sha2` remain for ONNX model hashing. Tool surface reduced
   from 34 to **32 tools in 6 categories** (vision 12).
+- **Plugin tool-macros removed (admin)** - `plugin_list`/`plugin_run`/
+  `plugin_reload` and the declarative `<state>/plugins/*.json` manifest
+  store (`src/plugins.rs`, `src/tools/plugin.rs`), plus the
+  v1.4.0 plugin-exposed dynamic tool registration (manifest `tool`
+  sections), are gone. Declarative orchestration belongs in a dedicated
+  cross-MCP orchestrator, not the automation server. `-32017
+  PluginStepError` is removed with the surface; the `state.rs` runtime
+  state root is no longer bootstrapped (ONNX models ship in
+  `/usr/share/` via the system package). Tool surface reduced from 32 to
+  **29 tools in 6 categories** (admin 3).
 - **Streamable HTTP transport** - the server is now stdio-only. The
   `--transport`, `--bind`, `--stdio`, `keygen` CLI forms, the API-key
   auth/rate-limit layers, `ULTRANIX_MCP_API_KEY*`,
