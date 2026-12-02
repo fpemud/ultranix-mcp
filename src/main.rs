@@ -10,7 +10,6 @@ use ultranix_mcp::providers::Providers;
 use ultranix_mcp::security::SecurityContext;
 use ultranix_mcp::security::policy::Policy;
 use ultranix_mcp::server::UltraNixServer;
-use ultranix_mcp::state::StateDir;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -61,8 +60,7 @@ async fn main() -> anyhow::Result<()> {
 
     base.init();
 
-    let state = StateDir::bootstrap()?;
-    tracing::info!(data_dir = %state.root().display(), "ultranix-mcp starting");
+    tracing::info!("ultranix-mcp starting");
 
     let session = SessionInfo::detect();
     let providers = if cli.mock {

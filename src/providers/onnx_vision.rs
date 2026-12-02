@@ -62,7 +62,6 @@ use ort::value::Tensor;
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
-use crate::state::StateDir;
 use crate::traits::{Detection, Frame, Rect, VisionProvider};
 
 // ---------------------------------------------------------------------------
@@ -75,37 +74,32 @@ use crate::traits::{Detection, Frame, Rect, VisionProvider};
 //     google/owlvit-base-patch32; the uint8-quantized graph for CPU)
 // ---------------------------------------------------------------------------
 
-/// One downloadable artifact: state-dir-relative file name, source URL and
-/// the SHA-256 the bytes must match before the file is used.
+/// System-installed model artifact: file name only. Models are expected
+/// pre-installed at `/usr/share/ultranix-mcp/models/` by the distro
+/// package; ultranix-mcp never downloads anything.
 struct ModelSpec {
     file_name: &'static str,
-    url: &'static str,
-    sha256: &'static str,
 }
+
+/// System model root - distro packages install weights here.
+const MODELS_DIR: &str = "/usr/share/ultranix-mcp/models";
 
 /// PP-OCRv4 text detector (DB head), dynamic HxW input `x`, output
 /// `sigmoid_0.tmp_0` - a `[1,1,H,W]` text-probability map.
 const OCR_DET: ModelSpec = ModelSpec {
     file_name: "ch_PP-OCRv4_det_infer.onnx",
-    url: "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx",
-    sha256: "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
 };
 
 /// PP-OCRv4 text recognizer (CRNN + CTC), input `x` `[1,3,48,W]` (dynamic
 /// width), output `softmax_11.tmp_0` `[1,T,C]` per-timestep class logits.
 const OCR_REC: ModelSpec = ModelSpec {
     file_name: "ch_PP-OCRv4_rec_infer.onnx",
-    url: "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx",
-    sha256: "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
 };
 
 /// CTC dictionary for the recognizer (one character per line; index 0 is
-/// the CTC blank, line `n` is class `n`). Pinned to a PaddleOCR commit so
-/// the byte content - and the hash - cannot drift.
+/// the CTC blank, line `n` is class `n`).
 const OCR_KEYS: ModelSpec = ModelSpec {
     file_name: "ppocr_keys_v1.txt",
-    url: "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/24f06d1a1b018d90c3c16bf49e966f988f55d98d/ppocr/utils/ppocr_keys_v1.txt",
-    sha256: "a1c84d9bdb9ab29043c58896224d32941783eb821629618416dcb08f12886492",
 };
 
 /// OWL-ViT base-patch32, uint8-quantized single-graph export used by
@@ -114,8 +108,6 @@ const OCR_KEYS: ModelSpec = ModelSpec {
 /// `pred_boxes` `[B,Q,4]` (normalized cx,cy,w,h), plus unused embeds.
 const OWL_MODEL: ModelSpec = ModelSpec {
     file_name: "owlvit-base-patch32-q8.onnx",
-    url: "https://huggingface.co/onnx-community/owlvit-base-patch32-ONNX/resolve/main/onnx/model_quantized.onnx",
-    sha256: "aabff321fbd0953f2914a6c69e44bf2dfa05ca539319fd665b591d6832e9352f",
 };
 
 /// CLIP BPE tokenizer for OWL-ViT text queries (BOS `<|startoftext|>` =
@@ -123,8 +115,6 @@ const OWL_MODEL: ModelSpec = ModelSpec {
 /// post-processor).
 const OWL_TOKENIZER: ModelSpec = ModelSpec {
     file_name: "owlvit-base-patch32-tokenizer.json",
-    url: "https://huggingface.co/onnx-community/owlvit-base-patch32-ONNX/resolve/main/tokenizer.json",
-    sha256: "c748fe6027dff0040fbabedc43f4a20724fefa53cce66860e27618f24990622f",
 };
 
 /// OCR detection preprocessing (PaddleOCR `DetResizeForTest`-equivalent):

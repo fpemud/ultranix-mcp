@@ -1,9 +1,0 @@
-post_install() {
-  cat <<'EOF'
-==> ultranix-mcp installed. Binary: /usr/bin/ultranix-mcp
-
-    Configure the MCP client to spawn /usr/bin/ultranix-mcp over stdio.
-    There is no daemon or network listener. Session secrets (for example
-    ULTRANIX_MCP_HISTORY_SECRET) can be set in the client environment.
-EOF
-}
