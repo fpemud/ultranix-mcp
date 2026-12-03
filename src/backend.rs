@@ -416,6 +416,9 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
         // App launch is session-independent (only needs the env); it is
         // always available on a live Wayland session.
         apps: Some(Arc::new(crate::providers::apps::AppsProvider::new())),
+        control: Arc::new(crate::control::ControlState::new(
+            crate::control::DEFAULT_IDLE_MS,
+        )),
         backend_names,
     };
 

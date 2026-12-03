@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ErrorData};
 use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 
-/// The frozen catalog: `(tool_name, category)` - 34 entries, order matches
+/// The frozen catalog: `(tool_name, category)` - 35 entries, order matches
 /// the Tool Summary table in docs/TOOLS.md.
 pub const TOOLS: &[(&str, &str)] = &[
     // mouse (7)
@@ -41,7 +41,8 @@ pub const TOOLS: &[(&str, &str)] = &[
     // apps (2)
     ("app_list", "apps"),
     ("app_launch", "apps"),
-    // admin (4)
+    // admin (5)
+    ("control", "admin"),
     ("window_control", "admin"),
     ("focus_window", "admin"),
     ("get_windows", "admin"),
@@ -80,6 +81,7 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "mouse_glide",
     "app_list",
     "app_launch",
+    "control",
     "window_control",
     "focus_window",
     "get_windows",
@@ -113,7 +115,7 @@ pub async fn call(
     ultranix_mcp::tools::call_tool(name, arguments, providers).await
 }
 
-/// Schema-valid arguments for each of the 34 tools (happy path).
+/// Schema-valid arguments for each of the 35 tools (happy path).
 pub fn valid_args(name: &str) -> Map<String, Value> {
     match name {
         "mouse_click" => args(json!({"x": 640, "y": 420, "button": "left"})),
@@ -154,6 +156,9 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
         })),
         "app_list" => args(json!({})),
         "app_launch" => args(json!({"query": "mock"})),
+        // `status` is the no-side-effect happy path (start would arm the
+        // banner task, which the mock keeps alive while control is active).
+        "control" => args(json!({"action": "status"})),
         "window_control" => args(json!({"action": "focus", "window": "0x0"})),
         "focus_window" => args(json!({"query": "mock"})),
         "get_windows" => args(json!({})),
@@ -221,6 +226,8 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "focus_window" => args(json!({})),
         "app_list" => args(json!({"bogus": 1})),
         "app_launch" => args(json!({})),
+        // missing required `action`
+        "control" => args(json!({})),
         "get_windows" => args(json!({"bogus": 1})),
         "get_active_window" => args(json!({"bogus": 1})),
         "clipboard_get" => args(json!({"bogus": 1})),

@@ -1975,7 +1975,7 @@ async fn window_control_non_close_not_gated() {
 #[test]
 fn tool_registration_and_category_filter() {
     let all = ultranix_mcp::tools::list_tools(None);
-    assert_eq!(all.len(), 34);
+    assert_eq!(all.len(), 35);
     assert!(
         all.iter()
             .all(|t| t.input_schema.get("type").and_then(Value::as_str) == Some("object"))
@@ -1997,6 +1997,7 @@ async fn unsecured_dispatch_each_category_leg() {
         ("screen_info", json!({})),
         ("sleep", json!({"ms": 0})),
         ("get_windows", json!({})),
+        ("control", json!({"action": "status"})),
     ] {
         let res = call_tool(name, args(a), &p).await;
         assert_success(&res, name);

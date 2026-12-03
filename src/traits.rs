@@ -3,10 +3,14 @@
 //! held as `Option<Arc<dyn Trait>>`, fully mockable in tests, and tools
 //! degrade to typed `ProviderUnavailable` errors when a backend is `None`.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::control::ControlState;
 
 /// A screen-space rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +112,12 @@ pub trait InputProvider: Send + Sync {
     /// Current pointer position per the input backend (may differ from
     /// `CaptureProvider::cursor_position` on compositors exposing both).
     async fn cursor_position(&self) -> Result<(i32, i32)>;
+    /// Release every key and mouse button this provider is currently
+    /// holding. Called when the human presses STOP - a stuck-down key or
+    /// button is worse than a dropped action.
+    async fn release_all(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Accessibility tree (AT-SPI2).
@@ -192,6 +202,14 @@ pub trait OverlayProvider: Send + Sync {
     /// Draw a text banner for `duration_ms`, then remove it. Purely
     /// visual - implementations must not affect capture or input.
     async fn banner(&self, banner: Banner) -> Result<()>;
+
+    /// Show the interactive STOP banner for the duration of AI control and
+    /// return when control ends (idle timeout / `control stop`) or the
+    /// surface is dismissed. While it runs the shared `ctl` is the only
+    /// channel: the human pressing STOP engages the kill switch, RESUME
+    /// clears it. Implementations run on a spawned blocking thread; the
+    /// caller (see `control::ensure_banner`) never awaits this directly.
+    async fn stop_banner(&self, ctl: Arc<ControlState>) -> Result<()>;
 }
 
 /// A short-lived on-screen text banner ([`OverlayProvider::banner`]).

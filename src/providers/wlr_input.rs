@@ -87,6 +87,9 @@ struct Inner {
     /// Modifier codes currently held *by us* (tracked across calls, so
     /// `key_control` down + a later `key_event` still compose).
     depressed: HashSet<u32>,
+    /// Mouse-button evdev codes currently held by us (via `mouse_button`
+    /// down) - released together with `depressed` on the kill switch.
+    held_buttons: HashSet<u32>,
 }
 
 /// A resolved key: evdev keycode plus whether `Shift` must be held.
@@ -477,6 +480,11 @@ impl Inner {
 
     fn emit_button(&mut self, button: &str, down: bool) -> Result<()> {
         let code = button_code(button).ok_or_else(|| anyhow!("unknown button name {button:?}"))?;
+        if down {
+            self.held_buttons.insert(code);
+        } else {
+            self.held_buttons.remove(&code);
+        }
         let ptr = self.pointer()?;
         let state = if down {
             wl_pointer::ButtonState::Pressed
@@ -486,6 +494,43 @@ impl Inner {
         ptr.button(self.now_ms(), code, state);
         ptr.frame();
         self.sync()
+    }
+
+    /// Release every key and mouse button this connection is holding -
+    /// the kill-switch path (human STOP). Keys and buttons held by the
+    /// human are never touched: only our own virtual-device state is.
+    fn release_all(&mut self) -> Result<()> {
+        let t = self.now_ms();
+        let mut emitted = false;
+
+        let held_buttons: Vec<u32> = self.held_buttons.iter().copied().collect();
+        if !held_buttons.is_empty() {
+            let ptr = self.pointer()?;
+            for &code in &held_buttons {
+                ptr.button(t, code, wl_pointer::ButtonState::Released);
+            }
+            ptr.frame();
+            self.held_buttons.clear();
+            emitted = true;
+        }
+
+        let mut depressed: Vec<u32> = self.depressed.iter().copied().collect();
+        depressed.sort_unstable();
+        if !depressed.is_empty() {
+            let kbd = self.keyboard()?;
+            for &code in &depressed {
+                kbd.key(t, code, wl_keyboard::KeyState::Released as u32);
+            }
+            // Dropping every modifier: the keyboard reports the empty mask.
+            kbd.modifiers(0, 0, 0, 0);
+            self.depressed.clear();
+            emitted = true;
+        }
+
+        if emitted {
+            self.sync()?;
+        }
+        Ok(())
     }
 
     fn click(&mut self, x: i32, y: i32, button: &str) -> Result<()> {
@@ -727,6 +772,7 @@ impl WlrInput {
                 keys,
                 mods,
                 depressed: HashSet::new(),
+                held_buttons: HashSet::new(),
                 shift_evdev,
             })),
             hyprland_socket: crate::providers::hyprctl::discover_socket(),
@@ -810,6 +856,15 @@ impl InputProvider for WlrInput {
             Some(socket) => hyprctl_cursorpos(socket).await,
             None => Err(anyhow!("Hyprland IPC socket unavailable")),
         }
+    }
+
+    async fn release_all(&self) -> Result<()> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            inner.lock().expect("wlr input poisoned").release_all()
+        })
+        .await
+        .context("wlr input task")?
     }
 }
 

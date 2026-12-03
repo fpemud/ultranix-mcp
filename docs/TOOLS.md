@@ -2,7 +2,7 @@
 
 Complete API specification for every tool exposed by **ultranix-mcp**, the
 Rust MCP server for Linux desktop automation. This document describes the
-shipped **v1.4.0 tool surface - 34 tools in 7 categories**: v1.2.0 grew the
+shipped **v1.4.0 tool surface - 35 tools in 7 categories**: v1.2.0 grew the
 catalog to 39, v1.3.0 left it unchanged while adding runtime controls
 around it (the `--readonly`/`--allow-tools`/`--deny-tools` flags and the
 `-32018`/`-32019` policy denials - see [Maturity Phases](#maturity-phases) and
@@ -10,7 +10,8 @@ around it (the `--readonly`/`--allow-tools`/`--deny-tools` flags and the
 plugin tool-macro surface moved to a dedicated orchestration MCP. The
 working tree adds five tools (`banner`, `mouse_glide`, `app_list`,
 `app_launch`, `focus_window`) ported from the `steel-hand` reference
-implementation; they are part of the surface but not yet released.
+implementation, plus the `control` kill-switch tool; they are part of the
+surface but not yet released.
 
 - **Server**: `ultranix-mcp` (Rust 2024, tokio, `rmcp` SDK)
 - **Transport**: stdio only - the MCP client spawns the process and owns its
@@ -96,14 +97,15 @@ canonical normative fallback-chain table lives in
 | `mouse_glide` | automation | InputProvider | 2 |
 | `app_list` | apps | AppProvider | 2 |
 | `app_launch` | apps | AppProvider | 2 |
+| `control` | admin | Server core (shared control state) | 2 |
 | `window_control` | admin | WindowProvider | 1 |
 | `focus_window` | admin | WindowProvider | 2 |
 | `get_windows` | admin | WindowProvider | 1 |
 | `get_active_window` | admin | WindowProvider | 1 |
 | `clipboard_get` | clipboard | ClipboardProvider | 6 |
 | `clipboard_set` | clipboard | ClipboardProvider | 6 |
-| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 34 tools**(mouse 7 - keyboard 2 - vision 13 - automation 3 -
-apps 2 - admin 4 - clipboard 3).
+| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 35 tools**(mouse 7 - keyboard 2 - vision 13 - automation 3 -
+apps 2 - admin 5 - clipboard 3).
 
 ---
 
@@ -251,6 +253,7 @@ Standard JSON-RPC 2.0 codes plus server-defined codes in the
 | `-32016` | `ElementNotFound` | Action-targeted element query matched nothing | `invoke_element` query with no AT-SPI match |
 | `-32018` | `ReadOnlyMode` | Tool denied by a readonly role - the `--readonly` flag | a tool outside the readonly preset (and not opted back in via `allow_tools`) called under a readonly role |
 | `-32019` | `NotInToolList` | Tool denied by the runtime policy allowlist/denylist | a tool not in `allow_tools`, or present in `deny_tools` |
+| `-32020` | `StoppedByUser` | Input-injection tool refused because a human pressed STOP | an input tool called after `control stop` was engaged by the STOP button (`control resume` clears it) |
 
 ---
 
@@ -1311,6 +1314,73 @@ only - no enumeration or dispatch), and `gnome-shell` on GNOME (**requires
 the "Window Calls" Shell extension** - `org.gnome.Shell.Extensions.Windows`;
 without it the rung drops out and GNOME reports `ProviderUnavailable`).
 No provider spawns a binary.
+
+### `control`
+
+Arm, stop, or report AI control and the human-visible STOP banner. This is
+the **kill switch**: while a human has pressed STOP on the banner, every
+input-injection and state-changing tool is refused with
+`-32020 StoppedByUser` (see [Error Model](#error-model)) until `control
+resume` (or the banner's RESUME button) clears it.
+
+**inputSchema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["start", "stop", "status", "resume"]
+    },
+    "grab": {
+      "type": "boolean",
+      "description": "start only: freeze mode - the banner swallows pointer input across the whole output (human AND AI pointer; see the wlroots note below)"
+    },
+    "idle_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 60000,
+      "description": "start only: idle window before an unattended banner fades (default 8000)"
+    }
+  },
+  "required": ["action"],
+  "additionalProperties": false
+}
+```
+
+| `action` | Effect |
+| --- | --- |
+| `start` | Clear any STOP, set `active`, show the STOP banner (unless already running). `grab: true` is freeze mode. |
+| `stop` | End the control session cleanly: clear `active`; the banner exits (if not stopped). |
+| `status` | Report `{"active", "stopped", "grab", "idle_ms"}`. |
+| `resume` | Clear a human STOP and resume control (pulses the indicator). |
+
+**Kill-switch semantics**: the STOP banner is shown whenever control is
+`active` - set by `control start` and auto-pulsed by every gated input tool
+(so a human always sees when the AI is acting). After `idle_ms` with no
+input action the banner fades out; the next input action re-arms it.
+`control stop`/`resume` do **not** engage the kill switch themselves - only
+a human STOP does.
+
+**Which tools are gated**: `mouse_click`, `mouse_double_click`, `mouse_move`,
+`mouse_scroll`, `mouse_drag`, `mouse_button_control`, `type_text`,
+`key_control`, `mouse_move_path`, `mouse_glide`, `app_launch`,
+`window_control`, `focus_window`, `clipboard_set`, `clipboard_clear`. Read
+tools (`screenshot`, `screen_info`, `get_windows`, `get_active_window`,
+`mouse_get_position`, `clipboard_get`, and the vision queries) stay
+available while stopped - a human must always be able to see what happened.
+
+**wlroots limitation (honest)**: on wlroots compositors a real and an
+AI-virtual pointer/keyboard share the same seat routing, so a full-screen
+grabbing layer-shell surface would also swallow the AI's virtual input.
+Full human isolation while preserving AI input is therefore **not
+achievable** via layer-shell. `control start {grab: true}` enables a
+freeze mode that swallows pointer input across the whole output - but that
+blocks the AI's virtual pointer too. The default (`grab: false`) swallows
+pointer input only over the banner strip itself, so the human cannot click
+**through** the banner, but can still use the rest of the desktop. Keyboard
+is never grabbed (a grab would swallow the AI's virtual-keyboard events).
 
 ### `window_control`
 

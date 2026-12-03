@@ -13,6 +13,9 @@ pub mod codes {
     /// Tool denied because it is outside the caller's per-tool allowlist
     /// or inside its denylist (docs/adr/0010-policy-controls.md).
     pub const NOT_IN_TOOL_LIST: i32 = -32019;
+    /// Input-injection tool refused because the human pressed STOP
+    /// (`control resume` clears it).
+    pub const STOPPED_BY_USER: i32 = -32020;
 }
 
 /// Tool-level failures that map onto MCP `CallToolResult` / JSON-RPC errors.
@@ -64,6 +67,7 @@ mod tests {
         assert_eq!(codes::PROVIDER_UNAVAILABLE, -32010);
         assert_eq!(codes::READ_ONLY_MODE, -32018);
         assert_eq!(codes::NOT_IN_TOOL_LIST, -32019);
+        assert_eq!(codes::STOPPED_BY_USER, -32020);
     }
 
     #[test]

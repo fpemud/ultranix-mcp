@@ -1,10 +1,11 @@
 //! Tool registry: schemas, categories, dispatch. Canonical catalog lives in
-//! docs/TOOLS.md - this module is its compiled mirror (29 tools).
+//! docs/TOOLS.md - this module is its compiled mirror (35 tools).
 
 mod window;
 mod app;
 mod automation;
 mod clipboard;
+mod control;
 mod keyboard;
 mod mouse;
 mod vision;
@@ -89,6 +90,7 @@ const CATALOG: &[(&str, &[&str])] = &[
     (
         "admin",
         &[
+            "control",
             "window_control",
             "focus_window",
             "get_windows",
@@ -104,13 +106,14 @@ const CATALOG: &[(&str, &[&str])] = &[
 /// Every advertised tool definition, built once (schemas are static).
 fn all_tools() -> &'static [Tool] {
     static ALL: LazyLock<Vec<Tool>> = LazyLock::new(|| {
-        let mut v = Vec::with_capacity(29);
+        let mut v = Vec::with_capacity(35);
         v.extend(mouse::tools());
         v.extend(keyboard::tools());
         v.extend(vision::tools());
         v.extend(automation::tools());
         v.extend(app::tools());
         v.extend(window::tools());
+        v.extend(control::tools());
         v.extend(clipboard::tools());
         v
     });
@@ -186,6 +189,38 @@ pub async fn call_tool(
     dispatch(name, &args, providers).await
 }
 
+/// Input-injection and state-changing tools gated behind the kill switch:
+/// while the human has pressed STOP they are refused with
+/// `-32020 StoppedByUser`. Every gated call also pulses the control
+/// indicator (and arms the STOP banner via `ensure_banner`), so a human
+/// always sees when the AI is acting.
+const INPUT_TOOLS: &[&str] = &[
+    "mouse_click",
+    "mouse_double_click",
+    "mouse_move",
+    "mouse_scroll",
+    "mouse_drag",
+    "mouse_button_control",
+    "type_text",
+    "key_control",
+    "mouse_move_path",
+    "mouse_glide",
+    "app_launch",
+    "window_control",
+    "focus_window",
+    "clipboard_set",
+    "clipboard_clear",
+];
+
+/// `-32020 StoppedByUser` - the kill switch is engaged.
+fn stopped_error() -> ErrorData {
+    ErrorData::new(
+        ErrorCode(codes::STOPPED_BY_USER),
+        "input stopped by user: press RESUME on the banner or call control resume",
+        Some(json!({"kind": "StoppedByUser"})),
+    )
+}
+
 /// The category-dispatch chain. Takes `&Map` so the secured wrapper can
 /// reuse `args` for the policy hash without an extra clone.
 async fn dispatch(
@@ -193,6 +228,21 @@ async fn dispatch(
     args: &Map<String, Value>,
     providers: &Providers,
 ) -> Result<CallToolResult, ErrorData> {
+    // Kill-switch gate + control-indicator pulse for input tools.
+    if INPUT_TOOLS.contains(&name) {
+        if providers.control.is_stopped() {
+            // Best-effort release of any key/button the AI was holding
+            // before refusing - a stuck-down key after STOP is worse.
+            if let Some(input) = providers.input.as_deref() {
+                let _ = input.release_all().await;
+            }
+            return Err(stopped_error());
+        }
+        providers.control.pulse();
+        if let Some(overlay) = &providers.overlay {
+            crate::control::ensure_banner(&providers.control, std::sync::Arc::clone(overlay));
+        }
+    }
     if let Some(r) = mouse::dispatch(name, args, providers).await {
         return r;
     }
@@ -209,6 +259,9 @@ async fn dispatch(
         return r;
     }
     if let Some(r) = window::dispatch(name, args, providers).await {
+        return r;
+    }
+    if let Some(r) = control::dispatch(name, args, providers).await {
         return r;
     }
     if let Some(r) = clipboard::dispatch(name, args, providers).await {
@@ -530,8 +583,9 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        // keyboard (2) + admin (4) - see docs/TOOLS.md catalog.
-        assert_eq!(kb_admin.len(), 6);
+        // keyboard (2) + admin (5: control, window_control, focus_window,
+        // get_windows, get_active_window) - see docs/TOOLS.md catalog.
+        assert_eq!(kb_admin.len(), 7);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));
@@ -569,6 +623,66 @@ mod tests {
         .unwrap();
         assert_eq!(r.is_error, Some(false));
         assert_eq!(text_of(&r), "Clicked left at (640, 420)");
+    }
+
+    #[tokio::test]
+    async fn kill_switch_refuses_input_and_resume_unblocks() {
+        let providers = Providers::all_mocks();
+        // Armed but not stopped -> input flows.
+        providers.control.pulse();
+        let r = call_tool(
+            "mouse_click",
+            args(json!({"x": 1, "y": 2})),
+            &providers,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.is_error, Some(false));
+
+        // Human STOP -> every input tool is refused with -32020.
+        providers.control.engage_stop();
+        let err = call_tool(
+            "mouse_click",
+            args(json!({"x": 1, "y": 2})),
+            &providers,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code.0, codes::STOPPED_BY_USER);
+        assert_eq!(err.data.as_ref().unwrap()["kind"], "StoppedByUser");
+
+        // `control resume` clears it; input flows again.
+        let r = call_tool("control", args(json!({"action": "resume"})), &providers)
+            .await
+            .unwrap();
+        assert_eq!(r.is_error, Some(false));
+        let r = call_tool(
+            "mouse_click",
+            args(json!({"x": 1, "y": 2})),
+            &providers,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.is_error, Some(false));
+    }
+
+    #[tokio::test]
+    async fn control_status_reports_shared_state() {
+        let providers = Providers::all_mocks();
+        let r = call_tool("control", args(json!({"action": "start"})), &providers)
+            .await
+            .unwrap();
+        assert_eq!(r.is_error, Some(false));
+        let r = call_tool("control", args(json!({"action": "status"})), &providers)
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
+        assert_eq!(v["active"], true);
+        assert_eq!(v["stopped"], false);
+        // Reads are never gated: screenshot works even while stopped.
+        providers.control.engage_stop();
+        let r = call_tool("screenshot", Map::new(), &providers).await.unwrap();
+        assert_eq!(r.is_error, Some(false));
     }
 
     #[tokio::test]

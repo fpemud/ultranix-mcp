@@ -1,5 +1,7 @@
 //! Mock providers - deterministic Phase-0 stand-ins for every trait.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -63,6 +65,26 @@ impl InputProvider for MockInput {
 }
 
 #[async_trait]
+impl OverlayProvider for MockOverlay {
+    async fn highlight(&self, _rect: Rect, _duration_ms: u64) -> Result<()> {
+        Ok(())
+    }
+    async fn banner(&self, _banner: Banner) -> Result<()> {
+        Ok(())
+    }
+    async fn stop_banner(&self, ctl: Arc<crate::control::ControlState>) -> Result<()> {
+        // Mock: no on-screen surface. Mirror the real banner's contract at
+        // the shared-state level so the kill switch can be exercised in
+        // tests - the banner "runs" until control ends (inactive and not
+        // stopped), then returns.
+        while ctl.is_active() || ctl.is_stopped() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl UIAutomationProvider for MockUiAutomation {
     async fn get_root_json(&self, _depth: u32) -> Result<Value> {
         Ok(json!({"role":"desktop","children":[]}))
@@ -114,16 +136,6 @@ impl VisionProvider for MockVision {
     }
     async fn find_icon(&self, _frame: &Frame, _desc: &str) -> Result<Vec<Detection>> {
         Ok(vec![])
-    }
-}
-
-#[async_trait]
-impl OverlayProvider for MockOverlay {
-    async fn highlight(&self, _rect: Rect, _duration_ms: u64) -> Result<()> {
-        Ok(())
-    }
-    async fn banner(&self, _banner: Banner) -> Result<()> {
-        Ok(())
     }
 }
 

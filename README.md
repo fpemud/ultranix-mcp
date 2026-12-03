@@ -71,6 +71,11 @@ desktop without giving up control themselves.
 - **Runtime Access Control**- input sanitization and a runtime
   access-control policy (`--readonly`/`--allow-tools`/`--deny-tools`). See
   [SECURITY.md](SECURITY.md).
+- **Human Stop / Kill Switch**- `control` arms an on-screen STOP banner
+  while the AI is acting; a human clicks STOP to refuse every
+  input-injection tool (`-32020 StoppedByUser`) until `control resume` or
+  the banner's RESUME button. Read tools stay available while stopped so a
+  human can always see what happened. See [docs/TOOLS.md](docs/TOOLS.md).
 
 ---
 
@@ -139,7 +144,7 @@ graph TB
 
     subgraph "Core (rmcp + tokio)"
         SERVER[ultranix-mcp server]
-        TOOLS[29 tools - 6 categories]
+        TOOLS[35 tools - 7 categories]
     end
 
     subgraph "Providers - Option&lt;Arc&lt;dyn Trait&gt;&gt;"

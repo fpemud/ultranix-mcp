@@ -29,7 +29,6 @@ use crate::traits::{
 };
 
 /// Every injectable backend, one slot per capability.
-#[derive(Default)]
 pub struct Providers {
     pub capture: Option<Arc<dyn CaptureProvider>>,
     pub input: Option<Arc<dyn InputProvider>>,
@@ -42,9 +41,30 @@ pub struct Providers {
     pub clipboard: Option<Arc<dyn ClipboardProvider>>,
     /// Application index/launcher (`app_list` / `app_launch`).
     pub apps: Option<Arc<dyn AppProvider>>,
+    /// Shared AI-control / kill-switch state (`control` tool, STOP banner).
+    pub control: Arc<crate::control::ControlState>,
     /// Backend names that actually initialised (e.g. `"wlr-screencopy"`,
     /// `"atspi2"`) - surfaced in `capabilities.ultranix.providers`.
     pub backend_names: Vec<&'static str>,
+}
+
+impl Default for Providers {
+    fn default() -> Self {
+        Self {
+            capture: None,
+            input: None,
+            ui_automation: None,
+            window: None,
+            vision: None,
+            overlay: None,
+            clipboard: None,
+            apps: None,
+            control: Arc::new(crate::control::ControlState::new(
+                crate::control::DEFAULT_IDLE_MS,
+            )),
+            backend_names: Vec::new(),
+        }
+    }
 }
 
 impl Providers {
@@ -59,6 +79,9 @@ impl Providers {
             overlay: Some(Arc::new(mock::MockOverlay)),
             clipboard: Some(Arc::new(mock::MockClipboard)),
             apps: Some(Arc::new(mock::MockApps)),
+            control: Arc::new(crate::control::ControlState::new(
+                crate::control::DEFAULT_IDLE_MS,
+            )),
             backend_names: vec![
                 "mock-capture",
                 "mock-input",

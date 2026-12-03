@@ -2,6 +2,7 @@
 //! Wayland/Hyprland-first, with wlroots-native backends.
 
 pub mod backend;
+pub mod control;
 pub mod error;
 pub mod providers;
 pub mod security;

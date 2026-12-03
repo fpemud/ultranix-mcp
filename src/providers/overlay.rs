@@ -15,13 +15,14 @@
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, AsRawFd};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use wayland_client::protocol::{
-    wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output, wl_region::WlRegion, wl_registry,
-    wl_shm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+    wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output, wl_pointer, wl_region::WlRegion,
+    wl_registry, wl_seat, wl_shm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -29,6 +30,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
+use crate::control::ControlState;
 use crate::traits::{Banner, OverlayProvider, Rect};
 
 /// In-process wlr-layer-shell highlight backend.
@@ -65,6 +67,18 @@ struct State {
     // ---- layer surface state ----
     configured: bool,
     closed: bool,
+
+    // ---- interactive STOP banner: seat + pointer ----
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    /// Pointer position in surface-local logical coordinates.
+    ptr_x: f64,
+    ptr_y: f64,
+    /// Set by the pointer handler when the STOP / RESUME button region is
+    /// clicked; the loop routes it to STOP or RESUME by `ctl.is_stopped()`.
+    button_clicked: bool,
+    /// Surface-local hit rect of the STOP / RESUME button.
+    button_rect: Option<(i32, i32, i32, i32)>,
 }
 
 #[derive(Clone, Default)]
@@ -116,6 +130,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                         scale: 1,
                         ..OutputInfo::default()
                     });
+                }
+                "wl_seat" => {
+                    // v7 covers every capability event used (pointer).
+                    state.seat = Some(registry.bind(name, version.min(7), qh, ()));
                 }
                 _ => {}
             }
@@ -180,6 +198,62 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for State {
                 state.configured = true;
             }
             zwlr_layer_surface_v1::Event::Closed => state.closed = true,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities } = event
+            && capabilities.contains(wl_seat::Capability::Pointer)
+            && state.pointer.is_none()
+        {
+            state.pointer = Some(seat.get_pointer(qh, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                surface_x, surface_y, ..
+            } => {
+                state.ptr_x = surface_x;
+                state.ptr_y = surface_y;
+            }
+            wl_pointer::Event::Motion {
+                surface_x, surface_y, ..
+            } => {
+                state.ptr_x = surface_x;
+                state.ptr_y = surface_y;
+            }
+            wl_pointer::Event::Button { state: btn, .. } => {
+                if btn == wl_pointer::ButtonState::Pressed {
+                    let (x, y) = (state.ptr_x.round() as i32, state.ptr_y.round() as i32);
+                    if state
+                        .button_rect
+                        .is_some_and(|r| in_rect(x, y, r))
+                    {
+                        state.button_clicked = true;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -336,6 +410,12 @@ fn in_rounded(x: i32, y: i32, w: i32, h: i32, r: i32) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
+/// Is `(x, y)` inside `(rx, ry, rw, rh)` (top-left origin, inclusive)?
+fn in_rect(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
+    let (rx, ry, rw, rh) = r;
+    x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
 /// Fill `buf` (w*h*4) with a translucent rounded pill (`bg`) and the
 /// centred `text` glyphs in `fg`. `bg`/`fg` are premultiplied ARGB.
 fn paint_banner(buf: &mut [u8], w: u32, h: u32, text: &str, scale: i32, bg: u32, fg: u32) {
@@ -354,6 +434,59 @@ fn paint_banner(buf: &mut [u8], w: u32, h: u32, text: &str, scale: i32, bg: u32,
     let ox = (wi - tw) / 2;
     let oy = (hi - crate::providers::font5x7::CELL_H * scale) / 2;
     crate::providers::font5x7::paint_text(buf, w, h, text, ox, oy, scale, fg);
+}
+
+/// Fill `buf` (w*h*4) with the interactive STOP banner: a translucent
+/// rounded pill (`bg`), the label glyphs in `fg`, and a rounded button at
+/// `btn_rect` (`(x, y, w, h)`) in `btn_bg` with its label centred in
+/// `btn_fg`. `scale` sizes every glyph. `bg`/`fg`/`btn_bg`/`btn_fg` are
+/// premultiplied ARGB.
+#[allow(clippy::too_many_arguments)]
+fn paint_stop_banner(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    text: &str,
+    btn: &str,
+    scale: i32,
+    bg: u32,
+    fg: u32,
+    btn_bg: u32,
+    btn_fg: u32,
+    btn_rect: (i32, i32, i32, i32),
+) {
+    let (wi, hi) = (w as i32, h as i32);
+    let radius = 4 * scale;
+    for y in 0..hi {
+        for x in 0..wi {
+            if !in_rounded(x, y, wi, hi, radius) {
+                continue;
+            }
+            let i = ((y as u32 * w + x as u32) * 4) as usize;
+            buf[i..i + 4].copy_from_slice(&bg.to_le_bytes());
+        }
+    }
+    let (bx, by, bw, bh) = btn_rect;
+    // Centre the label in the region left of the button so a long label
+    // never overlaps the button (banner strip layout: label | button).
+    let tw = crate::providers::font5x7::text_width(text) * scale;
+    let ox = ((bx - tw) / 2).max(0);
+    let oy = (hi - crate::providers::font5x7::CELL_H * scale) / 2;
+    crate::providers::font5x7::paint_text(buf, w, h, text, ox, oy, scale, fg);
+
+    for y in by..by + bh {
+        for x in bx..bx + bw {
+            if !in_rounded(x - bx, y - by, bw, bh, radius) {
+                continue;
+            }
+            let i = ((y as u32 * w + x as u32) * 4) as usize;
+            buf[i..i + 4].copy_from_slice(&btn_bg.to_le_bytes());
+        }
+    }
+    let bt = crate::providers::font5x7::text_width(btn) * scale;
+    let box_ = bx + (bw - bt) / 2;
+    let boy = by + (bh - crate::providers::font5x7::CELL_H * scale) / 2;
+    crate::providers::font5x7::paint_text(buf, w, h, btn, box_, boy, scale, btn_fg);
 }
 
 /// SHM buffer holding painted pixels (`paint` fills the w*h*4 region).
@@ -385,11 +518,18 @@ fn make_buffer(
 }
 
 /// Create a top-left-anchored overlay layer surface of `w`×`h` logical
-/// pixels at output-relative margin `(mx, my)`, with an empty input
-/// region (click-through) and no keyboard interactivity, and wait for
-/// the compositor's first `configure`. Returns the surface, layer
-/// surface and input region (teardown order: buffer, layer_surface,
-/// surface, region).
+/// pixels at output-relative margin `(mx, my)`, and wait for the
+/// compositor's first `configure`. Returns the surface, layer surface and
+/// input region (teardown order: buffer, layer_surface, surface, region).
+///
+/// `interactive` selects the input region: `false` (highlight / text
+/// banner) gives an empty region so clicks pass straight through;
+/// `true` (the STOP banner) makes the whole surface swallow pointer
+/// input - clicks on the surface never reach the app underneath, which is
+/// how the human's pointer is isolated while the AI works. Keyboard
+/// interactivity stays `None` either way: grabbing the keyboard would also
+/// swallow the AI's virtual-keyboard events (wlroots routes real and
+/// virtual input identically), so the human's keyboard is never grabbed.
 #[allow(clippy::too_many_arguments)]
 fn create_layer_surface(
     compositor: &WlCompositor,
@@ -402,11 +542,16 @@ fn create_layer_surface(
     w: u32,
     h: u32,
     name: &str,
+    interactive: bool,
 ) -> Result<(WlSurface, ZwlrLayerSurfaceV1, WlRegion)> {
     let qh = queue.handle();
     let surface = compositor.create_surface(&qh, ());
-    // Empty input region -> the overlay is click-through.
+    // Interactive banners swallow pointer input across the whole surface;
+    // everything else is click-through (empty input region).
     let region = compositor.create_region(&qh, ());
+    if interactive {
+        region.add(0, 0, w as i32, h as i32);
+    }
     surface.set_input_region(Some(&region));
 
     let layer_surface = layer_shell.get_layer_surface(
@@ -530,6 +675,7 @@ fn highlight_blocking(rect: Rect, duration_ms: u64) -> Result<()> {
         w,
         h,
         "ultranix-highlight",
+        false,
     )?;
     if state.closed {
         // Compositor dismissed the surface before first configure -
@@ -615,6 +761,7 @@ fn banner_blocking(banner: &Banner) -> Result<()> {
         w as u32,
         h as u32,
         "ultranix-banner",
+        false,
     )?;
     if state.closed {
         return Ok(());
@@ -651,6 +798,207 @@ fn banner_blocking(banner: &Banner) -> Result<()> {
     Ok(())
 }
 
+/// Full synchronous interactive STOP banner. Must run off the async
+/// executor (`spawn_blocking`): it performs blocking roundtrips and a
+/// timed event-loop wait. Loops until control ends (`control stop`, the
+/// idle timeout) or the surface is dismissed; the human STOP / RESUME
+/// clicks are routed through `ctl`.
+fn stop_banner_blocking(ctl: Arc<ControlState>) -> Result<()> {
+    let (mut queue, mut state) = connect()?;
+    let compositor = state
+        .compositor
+        .clone()
+        .ok_or_else(|| anyhow!("wl_compositor unavailable"))?;
+    let layer_shell = state
+        .layer_shell
+        .clone()
+        .ok_or_else(|| anyhow!("zwlr_layer_shell_v1 unavailable"))?;
+    let shm = state
+        .shm
+        .clone()
+        .ok_or_else(|| anyhow!("wl_shm unavailable"))?;
+
+    // Roundtrips: seat capabilities -> pointer bind, then output geometry.
+    queue
+        .roundtrip(&mut state)
+        .context("seat capabilities roundtrip")?;
+    queue
+        .roundtrip(&mut state)
+        .context("output geometry roundtrip")?;
+
+    let grab = ctl.is_grab();
+    let scale = 2i32;
+    let label = if grab {
+        "AI IS CONTROLLING - HUMAN INPUT LOCKED"
+    } else {
+        "AI IS CONTROLLING THIS COMPUTER"
+    };
+
+    let pad_x = 12 * scale;
+    let pad_y = 8 * scale;
+    let btn_pad = 8 * scale;
+    let gap = 10 * scale;
+    let label_w = crate::providers::font5x7::text_width(label) * scale;
+    // The same button renders STOP while armed and RESUME while stopped;
+    // size it for the wider label so neither overflows.
+    let btn_label_w = crate::providers::font5x7::text_width("STOP")
+        .max(crate::providers::font5x7::text_width("RESUME"));
+    let btn_w = btn_label_w * scale + 2 * btn_pad;
+    let btn_h = crate::providers::font5x7::CELL_H * scale;
+
+    let (w, h, mx, my, output) = if grab {
+        // Freeze mode: the banner covers the whole first output, so its
+        // input region swallows pointer input everywhere (the AI's virtual
+        // pointer too - documented in docs/TOOLS.md).
+        let info = state.output_info.first().cloned().unwrap_or_default();
+        let os = info.scale.max(1);
+        let ow = (info.width / os).max(1);
+        let oh = (info.height / os).max(1);
+        (ow, oh, 0, 0, state.outputs.first().cloned())
+    } else {
+        let w = pad_x * 2 + label_w + gap + btn_w;
+        let h = btn_h + 2 * pad_y;
+        let (out, mx, my) = match state.output_info.first().cloned() {
+            Some(info) if !state.outputs.is_empty() => {
+                let os = info.scale.max(1);
+                let ow = info.width / os;
+                let mx = ((ow - w) / 2).max(0);
+                (Some(state.outputs[0].clone()), mx, 8 * scale)
+            }
+            _ => (None, 0, 8 * scale),
+        };
+        (w, h, mx, my, out)
+    };
+
+    let (surface, layer_surface, region) = create_layer_surface(
+        &compositor,
+        &layer_shell,
+        &mut queue,
+        &mut state,
+        output.as_ref(),
+        mx,
+        my,
+        w as u32,
+        h as u32,
+        "ultranix-stop",
+        true,
+    )?;
+    if state.closed {
+        return Ok(());
+    }
+    if !state.configured {
+        bail!("layer surface timed out waiting for configure");
+    }
+
+    let btn_x = if grab {
+        (w - btn_w - pad_x).max(0)
+    } else {
+        pad_x + label_w + gap
+    };
+    let btn_rect = (btn_x, pad_y, btn_w, btn_h);
+    state.button_rect = Some(btn_rect);
+
+    let qh = queue.handle();
+    let mut current: Option<(File, WlShmPool, WlBuffer)> = None;
+    let mut rendered_stopped: Option<bool> = None;
+
+    loop {
+        let stopped = ctl.is_stopped();
+        // Control ended cleanly (and no stop pending) -> exit.
+        if !ctl.is_active() && !stopped {
+            break;
+        }
+        // Control active but idle for too long -> fade the indicator out.
+        if ctl.is_active() && !stopped && ctl.idle_expired() {
+            ctl.deactivate();
+            break;
+        }
+        // Re-render only when the stopped/armed state actually changed.
+        if rendered_stopped != Some(stopped) {
+            let (text, btn) = if stopped {
+                ("STOPPED BY YOU", "RESUME")
+            } else {
+                (label, "STOP")
+            };
+            let (bg, fg, bbg, bfg) = if stopped {
+                (
+                    premul_argb((0x3a, 0x10, 0x10, 0xdd)),
+                    premul_argb((0xff, 0xd7, 0xd7, 0xff)),
+                    premul_argb((0x2e, 0xa0, 0x43, 0xff)),
+                    premul_argb((0xff, 0xff, 0xff, 0xff)),
+                )
+            } else {
+                (
+                    premul_argb((0x1a, 0x1a, 0x22, 0xcc)),
+                    premul_argb((0xee, 0xf2, 0xff, 0xff)),
+                    premul_argb((0xd9, 0x3b, 0x3b, 0xff)),
+                    premul_argb((0xff, 0xff, 0xff, 0xff)),
+                )
+            };
+            let (file, pool, buffer) = make_buffer(&shm, w as u32, h as u32, &qh, &move |buf, w, h| {
+                paint_stop_banner(buf, w, h, text, btn, scale, bg, fg, bbg, bfg, btn_rect);
+            })?;
+            surface.attach(Some(&buffer), 0, 0);
+            surface.damage(0, 0, w as i32, h as i32);
+            surface.commit();
+            queue.flush().context("flush stop banner")?;
+            if let Some((_, _, old)) = current.take() {
+                old.destroy();
+            }
+            current = Some((file, pool, buffer));
+            rendered_stopped = Some(stopped);
+        }
+
+        queue
+            .dispatch_pending(&mut state)
+            .context("dispatch stop banner events")?;
+        if state.closed {
+            break;
+        }
+        if state.button_clicked {
+            // Route by the *current* armed/stopped state: the same button
+            // is STOP while armed, RESUME while stopped.
+            if ctl.is_stopped() {
+                ctl.resume();
+            } else {
+                ctl.engage_stop();
+            }
+            state.button_clicked = false;
+        }
+
+        // Short poll so the loop stays responsive to clicks and to the
+        // idle/control-end conditions checked at the top.
+        let Some(guard) = queue.prepare_read() else {
+            continue;
+        };
+        let fd = guard.connection_fd();
+        let mut pfd = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `pfd` is a live stack struct and the fd borrows from the
+        // connection, which outlives this poll.
+        let n = unsafe { libc::poll(&mut pfd, 1, 100) };
+        if n > 0 && pfd.revents & libc::POLLIN != 0 {
+            guard.read().context("read wayland events")?;
+        } else if n > 0 && pfd.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
+            bail!("wayland socket closed mid-stop-banner");
+        }
+    }
+
+    if let Some((_, _, buffer)) = current.take() {
+        buffer.destroy();
+    }
+    layer_surface.destroy();
+    surface.destroy();
+    region.destroy();
+    if layer_shell.version() >= 3 {
+        layer_shell.destroy();
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // OverlayProvider
 // ---------------------------------------------------------------------------
@@ -667,6 +1015,12 @@ impl OverlayProvider for Overlay {
         tokio::task::spawn_blocking(move || banner_blocking(&banner))
             .await
             .context("layer-shell banner task")?
+    }
+
+    async fn stop_banner(&self, ctl: Arc<ControlState>) -> Result<()> {
+        tokio::task::spawn_blocking(move || stop_banner_blocking(ctl))
+            .await
+            .context("layer-shell stop banner task")?
     }
 }
 
@@ -715,6 +1069,54 @@ mod tests {
         let mut buf = vec![0u8; 4];
         paint_highlight(&mut buf, 1, 1);
         assert_eq!(u32::from_le_bytes(buf.try_into().unwrap()) >> 24, 0xFF);
+    }
+
+    #[test]
+    fn in_rect_hit_testing() {
+        let r = (10, 20, 50, 30);
+        assert!(in_rect(10, 20, r)); // top-left inclusive
+        assert!(in_rect(59, 49, r)); // bottom-right exclusive
+        assert!(!in_rect(60, 20, r));
+        assert!(!in_rect(10, 50, r));
+        assert!(!in_rect(5, 25, r));
+    }
+
+    #[test]
+    fn paint_stop_banner_draws_button_and_text() {
+        let (w, h, scale) = (400u32, 80u32, 2i32);
+        let btn_rect = (300, 12, 80, 40);
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let (bg, fg, bbg, bfg) = (
+            premul_argb((0x1a, 0x1a, 0x22, 0xcc)),
+            premul_argb((0xee, 0xf2, 0xff, 0xff)),
+            premul_argb((0xd9, 0x3b, 0x3b, 0xff)),
+            premul_argb((0xff, 0xff, 0xff, 0xff)),
+        );
+        paint_stop_banner(
+            &mut buf,
+            w,
+            h,
+            "AI IS CONTROLLING",
+            "STOP",
+            scale,
+            bg,
+            fg,
+            bbg,
+            bfg,
+            btn_rect,
+        );
+        let px = |x: u32, y: u32| -> u32 {
+            let i = ((y * w + x) * 4) as usize;
+            u32::from_le_bytes(buf[i..i + 4].try_into().unwrap())
+        };
+        // Button centre is the red background: premul_argb((0xd9,0x3b,0x3b,0xff))
+        // = 0xFF3B3BD9 -> alpha 0xFF, red channel 0xD9.
+        assert_eq!(px(320, 32) >> 24, 0xFF);
+        assert_eq!(px(320, 32) & 0xFF, 0xD9);
+        // Label area (left of the button) is the pill background.
+        assert_eq!(px(20, 40) >> 24, 0xCC);
+        // Outside the rounded pill (corner) stays transparent.
+        assert_eq!(px(0, 0), 0);
     }
 
     // ---- output selection (pure geometry over OutputInfo) -------------
