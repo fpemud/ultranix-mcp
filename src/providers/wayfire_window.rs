@@ -240,12 +240,28 @@ impl WorkspaceProvider for WayfireWindow {
         let output_id = wset_output_id(&wsets, index)?.ok_or_else(|| {
             anyhow!("wayfire: workspace set {index} is not attached to any output")
         })?;
-        self.call(
-            "wsets/set-output-wset",
-            json!({"output-id": output_id, "wset-index": index}),
-        )
-        .await?;
-        Ok(())
+        // Primary path: the `wsets` plugin (workspace sets). Setups that
+        // load `vswitch` instead don't expose `wsets/*` - the wset records
+        // still carry the grid position, so fall back to the grid method.
+        match self
+            .call(
+                "wsets/set-output-wset",
+                json!({"output-id": output_id, "wset-index": index}),
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.to_string().contains("No such method") => {
+                let (x, y) = wset_grid_xy(&wsets, index)?;
+                self.call(
+                    "vswitch/set-workspace",
+                    json!({"x": x, "y": y, "output-id": output_id}),
+                )
+                .await?;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn move_window_to_workspace(&self, window_id: &str, selector: &str) -> Result<()> {
@@ -302,6 +318,26 @@ fn wset_output_id(wsets: &[Value], index: u64) -> Result<Option<i64>> {
     Ok(w.get("output-id")
         .and_then(Value::as_i64)
         .filter(|v| *v >= 0))
+}
+
+/// The `vswitch` grid position of a wset (`workspace.x`/`workspace.y`).
+/// vswitch-based setups carry this on every record; `wsets`-based setups
+/// may not, so callers treat its absence as "vswitch fallback unavailable".
+fn wset_grid_xy(wsets: &[Value], index: u64) -> Result<(i64, i64)> {
+    let w = find_wset(wsets, &index.to_string())
+        .ok_or_else(|| anyhow!("wayfire: no workspace set with index {index}"))?;
+    let ws = w
+        .get("workspace")
+        .ok_or_else(|| anyhow!("wayfire: workspace set {index} has no vswitch grid position"))?;
+    let x = ws
+        .get("x")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| anyhow!("wayfire: workspace set {index} grid has no x"))?;
+    let y = ws
+        .get("y")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| anyhow!("wayfire: workspace set {index} grid has no y"))?;
+    Ok((x, y))
 }
 
 /// `list-wsets` + `list-views` (counts) + `list-outputs` (active set)
@@ -947,6 +983,20 @@ mod tests {
         assert_eq!(resolve_wset_index(ws, "web").unwrap(), 3);
         assert!(resolve_wset_index(ws, "nope").is_err());
         assert_eq!(wset_output_id(ws, 0).unwrap(), None);
+    }
+
+    #[test]
+    fn wset_grid_xy_reads_vswitch_position() {
+        let wsets = json!([
+            {"index": 1, "name": "2", "workspace": {"x": 1, "y": 5}},
+            {"index": 3, "name": "web"}
+        ]);
+        let ws = wsets.as_array().unwrap();
+        assert_eq!(wset_grid_xy(ws, 1).unwrap(), (1, 5));
+        // A record without a grid position (a wsets-based setup) is an
+        // error - the caller only falls back when the record carries one.
+        assert!(wset_grid_xy(ws, 3).is_err());
+        assert!(wset_grid_xy(ws, 99).is_err());
     }
 
     // ---------- dispatch mapping ----------
