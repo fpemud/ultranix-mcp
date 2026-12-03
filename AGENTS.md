@@ -29,5 +29,8 @@
   contract (`docs/TOOLS.md`); do not rename or remove without a spec change.
 - Clipboard is in-process `wl-clipboard-rs` (no `wl-copy`/`wl-paste`
   subprocesses, no `PATH` pinning).
-- Input injection is wlr virtual-keyboard/virtual-pointer; no uinput/XTEST
-  (those are X11-era mechanisms).
+- Input injection is wlr virtual-keyboard/virtual-pointer only; `/dev/uinput`
+  is **never** used. The wlr virtual protocols are
+  rootless and compositor-scoped; uinput instead needs a udev rule or root
+  and is a kernel-visible injection surface. Do not add an uinput/XTEST
+  fallback.
