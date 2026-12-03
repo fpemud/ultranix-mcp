@@ -1,25 +1,28 @@
-//! Application index and launch, ported from steel-hand's `apps.py`.
+//! Application index and launch, backed by GIO's desktop database.
 //!
-//! Scans the XDG data dirs for `applications/*.desktop`, parses the
-//! `[Desktop Entry]` group, resolves a query through steel-hand's
-//! specificity tiers (exact id > exact name > unique executable > unique
-//! word-prefix > unique substring), and launches via the `.desktop`
-//! `Exec` line parsed per the freedesktop spec - **no shell, no `sh -c`**.
+//! Listing enumerates `applications/*.desktop` under the **standard** XDG
+//! data dirs (via the `xdg` crate: `$XDG_DATA_HOME` then each
+//! `$XDG_DATA_DIRS`, falling back to the spec defaults) and parses each
+//! file with `gio::DesktopAppInfo`. No non-standard flatpak/snap/nix dirs
+//! are hardcoded - the caller's environment decides via `XDG_DATA_DIRS`.
 //!
-//! Launch is the one deliberate exception to the "server spawns no
-//! external helpers" rule: the spawned process *is* the user-visible
-//! action (the app the caller asked to start), not an internal helper.
-//! The argv comes from the caller's own `.desktop` files, is parsed
-//! strictly (quoting + field-code stripping), and is executed directly
-//! with a sanitised environment in its own session - there is no `PATH`
-//! hijack surface and no interpreter in the chain.
+//! Launch resolves a query through steel-hand's specificity tiers (exact
+//! id > exact name > unique executable > unique word-prefix > unique
+//! substring) and hands it to `gio::DesktopAppInfo::launch`, so a launch
+//! from this server behaves exactly like a user script calling GIO:
+//! D-Bus activation for `DBusActivatable` apps, `Terminal=true` wrapped
+//! by GIO's configured terminal, no pid is ever returned (the app is
+//! launched and forgotten, never referenced by pid).
+//!
+//! GIO owns the spawn. We never shell, never parse `Exec` for launching,
+//! and never sanitise a child environment beyond what GIO does - any
+//! imperfection in that path is GIO's, not this server's.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use async_trait::async_trait;
+use gio::prelude::*;
 
 use crate::traits::{AppInfo, AppProvider, LaunchError, LaunchOutcome};
 
@@ -29,36 +32,40 @@ pub struct AppsProvider;
 
 impl AppsProvider {
     pub fn new() -> Self {
+        // GIO/GLib needs its type system before any DesktopAppInfo use.
+        // Idempotent; safe on every construction.
+        let _ = glib::init();
         Self
     }
 }
 
 // ---------------------------------------------------------------------------
-// .desktop scanning + parsing
+// .desktop discovery (standard XDG dirs only)
 // ---------------------------------------------------------------------------
 
-/// Standard data roots that normally hold `applications/*.desktop`
-/// (flatpak, snap, nix, local, distro) - steel-hand's `_standard_app_dirs`.
+/// Standard data roots that normally hold `applications/*.desktop`:
+/// `$XDG_DATA_HOME` then each `$XDG_DATA_DIRS`, per the freedesktop Base
+/// Directory spec. Non-standard dirs (flatpak/snap/nix) are deliberately
+/// not added - the environment's `XDG_DATA_DIRS` decides.
 fn data_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(xdg) = std::env::var("XDG_DATA_DIRS") {
-        for d in xdg.split(':').filter(|d| !d.is_empty()) {
-            dirs.push(PathBuf::from(d));
+    match xdg::BaseDirectories::new() {
+        Ok(xdg) => {
+            let mut dirs = Vec::with_capacity(1 + xdg.get_data_dirs().len());
+            dirs.push(xdg.get_data_home());
+            dirs.extend(xdg.get_data_dirs());
+            dirs
+        }
+        Err(_) => {
+            // Spec defaults when HOME/XDG are unusable.
+            let mut dirs = Vec::new();
+            if let Some(home) = std::env::var_os("HOME") {
+                dirs.push(PathBuf::from(home).join(".local/share"));
+            }
+            dirs.push("/usr/local/share".into());
+            dirs.push("/usr/share".into());
+            dirs
         }
     }
-    if dirs.is_empty() {
-        dirs.push("/usr/local/share".into());
-        dirs.push("/usr/share".into());
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        let h = PathBuf::from(home);
-        dirs.push(h.join(".local/share"));
-        dirs.push(h.join(".local/share/flatpak/exports/share"));
-    }
-    dirs.push("/var/lib/flatpak/exports/share".into());
-    dirs.push("/var/lib/snapd/desktop".into());
-    dirs.push("/run/current-system/sw/share".into());
-    dirs
 }
 
 /// Every `applications/*.desktop` file under the data dirs, with its
@@ -98,112 +105,10 @@ fn desktop_files() -> Vec<(PathBuf, String)> {
     out
 }
 
-/// Parse a `.desktop` file's `[Desktop Entry]` group. Returns `None` for
-/// files that are not applications (Type != Application), are hidden or
-/// `NoDisplay`, or fail `TryExec`.
-fn parse_desktop(path: &Path, id: &str) -> Option<AppInfo> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut in_entry = false;
-    let mut name = String::new();
-    let mut exec = String::new();
-    let mut icon = String::new();
-    let mut comment = String::new();
-    let mut generic_name = String::new();
-    let mut keywords = String::new();
-    let mut try_exec = String::new();
-    let mut app_type = String::new();
-    let mut no_display = false;
-    let mut hidden = false;
-    let mut terminal = false;
-    let mut dbus_activatable = false;
-
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_entry || line.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let v = v.trim();
-        match k.trim() {
-            "Name" => name = v.to_string(),
-            "Exec" => exec = v.to_string(),
-            "Icon" => icon = v.to_string(),
-            "Comment" => comment = v.to_string(),
-            "GenericName" => generic_name = v.to_string(),
-            "Keywords" => {
-                keywords = v
-                    .trim_matches(';')
-                    .split(';')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(";");
-            }
-            "TryExec" => try_exec = v.to_string(),
-            "Type" => app_type = v.to_string(),
-            "NoDisplay" => no_display = parse_bool(v),
-            "Hidden" => hidden = parse_bool(v),
-            "Terminal" => terminal = parse_bool(v),
-            "DBusActivatable" => dbus_activatable = parse_bool(v),
-            _ => {}
-        }
-    }
-    if !app_type.is_empty() && app_type != "Application" {
-        return None;
-    }
-    if hidden || no_display || name.is_empty() {
-        return None;
-    }
-    if !try_exec.is_empty() {
-        let exe = exec_argv0(&try_exec);
-        if !exe.is_empty() && !which(&exe) {
-            return None;
-        }
-    }
-    Some(AppInfo {
-        id: id.to_string(),
-        name,
-        exec,
-        icon,
-        comment,
-        generic_name,
-        keywords: keywords.split(';').map(|s| s.to_string()).collect(),
-        no_display,
-        hidden,
-        terminal,
-        dbus_activatable,
-    })
-}
-
-fn parse_bool(v: &str) -> bool {
-    matches!(v, "true" | "True" | "TRUE" | "1")
-}
-
-fn exec_argv0(exec: &str) -> String {
-    exec_to_argv(exec).into_iter().next().unwrap_or_default()
-}
-
-/// Is `exe` resolvable along `PATH`?
-fn which(exe: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|d| {
-        let c = d.join(exe);
-        c.is_file()
-            && std::fs::metadata(&c)
-                .map(|m| m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-    })
-}
-
 // ---------------------------------------------------------------------------
-// Exec parsing (freedesktop, no shell)
+// Exec parsing (freedesktop, no shell). Used only by `resolve` to match
+// on an app's executable basename; launching itself never parses `Exec` -
+// GIO does that.
 // ---------------------------------------------------------------------------
 
 /// Parse an `Exec=` line into argv, honouring single/double quoting and
@@ -265,6 +170,10 @@ fn strip_field_codes(tok: &str) -> String {
         }
     }
     out
+}
+
+fn exec_argv0(exec: &str) -> String {
+    exec_to_argv(exec).into_iter().next().unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -450,151 +359,56 @@ fn fuzzy(a: &str, b: &str) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// Launch
-// ---------------------------------------------------------------------------
-
-/// Sanitised child environment: ensure Wayland/D-Bus/XDG vars are
-/// visible, extend `XDG_DATA_DIRS`, and drop interpreter-specific vars
-/// that belong to the server, not the app.
-fn launch_env() -> Vec<(String, String)> {
-    fn set(env: &mut Vec<(String, String)>, k: &str, v: String) {
-        env.retain(|(ek, _)| ek != k);
-        env.push((k.to_string(), v));
-    }
-    let mut env: Vec<(String, String)> = std::env::vars().collect();
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }));
-    set(&mut env, "XDG_RUNTIME_DIR", runtime.clone());
-    if let Some(ws) = std::env::var_os("WAYLAND_DISPLAY") {
-        set(&mut env, "WAYLAND_DISPLAY", ws.to_string_lossy().into_owned());
-    }
-    if let Some(d) = std::env::var_os("DISPLAY") {
-        set(&mut env, "DISPLAY", d.to_string_lossy().into_owned());
-    }
-    if !env.iter().any(|(k, _)| k == "DBUS_SESSION_BUS_ADDRESS")
-        && Path::new(&runtime).join("bus").exists()
-    {
-        set(&mut env, "DBUS_SESSION_BUS_ADDRESS", format!("unix:path={runtime}/bus"));
-    }
-    let home = std::env::var_os("HOME")
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    set(&mut env, "HOME", home.clone());
-    // Extend XDG_DATA_DIRS so the app's own lookups see flatpak/snap.
-    let mut dirs: Vec<String> = std::env::var("XDG_DATA_DIRS")
-        .map(|d| d.split(':').map(|s| s.to_string()).collect())
-        .unwrap_or_else(|_| vec!["/usr/local/share".into(), "/usr/share".into()]);
-    for extra in [
-        "/var/lib/flatpak/exports/share",
-        &format!("{home}/.local/share/flatpak/exports/share"),
-        "/var/lib/snapd/desktop",
-    ] {
-        if !dirs.contains(&extra.to_string()) {
-            dirs.push(extra.to_string());
-        }
-    }
-    set(&mut env, "XDG_DATA_DIRS", dirs.join(":"));
-    // Vars that belong to our interpreter/runtime, never the app.
-    for k in ["GDK_BACKEND", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUNBUFFERED"] {
-        env.retain(|(ek, _)| ek != k);
-    }
-    env
-}
-
-/// Launch an app detached. Returns once the child has either exited
-/// (fast failure) or survived a short watch window (running).
-fn launch_detached(app: &AppInfo) -> Result<LaunchOutcome> {
-    if app.terminal {
-        bail!(
-            "'{}' requires a terminal (Terminal=true) - ultranix-mcp does not \
-             wrap apps in a terminal emulator",
-            app.id
-        );
-    }
-    let argv = exec_to_argv(&app.exec);
-    if argv.is_empty() {
-        bail!("application '{}' has no Exec line", app.id);
-    }
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..]);
-    cmd.envs(launch_env());
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    cmd.current_dir(std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default());
-    // Detach: own session, so the app survives the server and never gets
-    // a Ctrl-C from the invoking terminal.
-    // SAFETY: `setsid` has no preconditions beyond being called in the
-    // child; the fork/exec sequence is exactly `posix_spawn`'s contract.
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("cannot launch {}", argv[0]))?;
-    let pid = child.id();
-    let mut stderr = child.stderr.take();
-    // Watch briefly: a launcher that exits non-zero in the first ~500 ms
-    // is a fast failure we should report, not silently swallow.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-    loop {
-        match child.try_wait().context("wait application")? {
-            Some(status) => {
-                let mut msg = String::new();
-                if let Some(mut err) = stderr.take() {
-                    let _ = err.read_to_string(&mut msg);
-                }
-                if status.success() {
-                    return Ok(LaunchOutcome {
-                        id: app.id.clone(),
-                        name: app.name.clone(),
-                        pid: Some(pid),
-                    });
-                }
-                bail!(
-                    "'{}' failed (exit {}): {}",
-                    argv[0],
-                    status.code().unwrap_or(-1),
-                    msg.trim().chars().take(300).collect::<String>()
-                );
-            }
-            None => {
-                if std::time::Instant::now() >= deadline {
-                    // Still running - it is the app. Reap in the
-                    // background so the server never accumulates zombies.
-                    std::thread::spawn(move || {
-                        let _ = child.wait();
-                    });
-                    return Ok(LaunchOutcome {
-                        id: app.id.clone(),
-                        name: app.name.clone(),
-                        pid: Some(pid),
-                    });
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // AppProvider
 // ---------------------------------------------------------------------------
 
 #[async_trait]
 impl AppProvider for AppsProvider {
     async fn list_apps(&self) -> Result<Vec<AppInfo>> {
-        Ok(desktop_files()
-            .into_iter()
-            .filter_map(|(p, id)| parse_desktop(&p, &id))
-            .collect())
+        let mut out = Vec::new();
+        for (path, _rel) in desktop_files() {
+            let Some(info) = gio::DesktopAppInfo::from_filename(&path) else {
+                continue;
+            };
+            // Only real applications (Type=Application) - never
+            // Link/Directory desktop files.
+            if let Some(t) = info.string("Type") {
+                if t.to_string() != "Application" {
+                    continue;
+                }
+            }
+            if !info.should_show() {
+                continue;
+            }
+            let id = info
+                .id()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            out.push(AppInfo {
+                id,
+                name: info.name().to_string(),
+                exec: info
+                    .commandline()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                icon: info.string("Icon").map(|s| s.to_string()).unwrap_or_default(),
+                comment: info.description().map(|s| s.to_string()).unwrap_or_default(),
+                generic_name: info.generic_name().map(|s| s.to_string()).unwrap_or_default(),
+                keywords: info.keywords().into_iter().map(|k| k.to_string()).collect(),
+                no_display: info.is_nodisplay(),
+                hidden: info.is_hidden(),
+                terminal: info.boolean("Terminal"),
+                dbus_activatable: info.boolean("DBusActivatable"),
+            });
+        }
+        Ok(out)
     }
 
     async fn launch(&self, query: &str) -> Result<LaunchOutcome, LaunchError> {
-        let apps = self.list_apps().await.map_err(|e| LaunchError::Launch(e.to_string()))?;
+        let apps = self
+            .list_apps()
+            .await
+            .map_err(|e| LaunchError::Launch(e.to_string()))?;
         let app = resolve(&apps, query).map_err(|e| LaunchError::Resolve(match e {
             ResolveError::Empty => "empty application name".to_string(),
             ResolveError::NoMatch { query, suggestions } => {
@@ -617,7 +431,18 @@ impl AppProvider for AppsProvider {
                 candidates.join(", ")
             ),
         }))?;
-        launch_detached(&app).map_err(|e| LaunchError::Launch(e.to_string()))
+        let info = gio::DesktopAppInfo::new(&app.id).ok_or_else(|| {
+            LaunchError::Launch(format!("'{}' is not in the desktop database", app.id))
+        })?;
+        // No files/URIs: GIO expands %f/%F/%u/%U to empty, exactly like a
+        // user script calling `gio launch`. D-Bus activation for
+        // DBusActivatable apps and Terminal=true wrapping are GIO's.
+        info.launch(&[], None::<&gio::AppLaunchContext>)
+            .map_err(|e| LaunchError::Launch(e.to_string()))?;
+        Ok(LaunchOutcome {
+            id: app.id,
+            name: app.name,
+        })
     }
 }
 

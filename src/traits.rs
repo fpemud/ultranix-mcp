@@ -182,6 +182,49 @@ pub trait WindowProvider: Send + Sync {
     }
 }
 
+/// A workspace record returned by [`WorkspaceProvider`]. Compositor-native
+/// shape: id/name/index are whatever the backend reports (Hyprland's
+/// `id`/`name`, sway's `num`/`name`, Wayfire's flat grid index), so the
+/// selector a client feeds back to `switch_workspace`/`move_window_to_workspace`
+/// is the `id` string.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    /// Compositor-native identifier (e.g. Hyprland workspace id, sway num).
+    pub id: String,
+    /// Human-readable name ("2", "special", "web").
+    pub name: String,
+    /// Numeric index, `-1` when the backend has no meaningful index.
+    pub index: i32,
+    /// Whether this is the currently active/visible workspace.
+    pub active: bool,
+    /// Monitor/output the workspace is on, when the backend reports it.
+    pub monitor: Option<i64>,
+    /// Number of managed windows on this workspace.
+    pub window_count: usize,
+}
+
+/// Workspace management via compositor IPC - the first-class companion to
+/// [`WindowProvider`]. A workspace is an agent-addressable container: the
+/// server can enumerate them, switch the active one, and move windows
+/// between them. Backends that cannot report a given dimension (e.g. a
+/// workspace has no window count) report it honestly (`None`/`0`) rather
+/// than fabricating.
+#[async_trait]
+pub trait WorkspaceProvider: Send + Sync {
+    /// Every workspace the compositor currently knows.
+    async fn list_workspaces(&self) -> Result<Vec<WorkspaceInfo>>;
+    /// Switch the active/visible workspace to the one addressed by
+    /// `selector` (a [`WorkspaceInfo::id`] or backend-native name).
+    async fn switch_workspace(&self, selector: &str) -> Result<()>;
+    /// Move window `window_id` onto workspace `selector`. Default reports
+    /// unsupported - not every compositor exposes cross-workspace moves
+    /// through its IPC.
+    async fn move_window_to_workspace(&self, window_id: &str, selector: &str) -> Result<()> {
+        let _ = (window_id, selector);
+        anyhow::bail!("backend does not support moving windows between workspaces")
+    }
+}
+
 /// OCR + icon detection (ONNX Runtime).
 #[async_trait]
 pub trait VisionProvider: Send + Sync {
@@ -266,12 +309,13 @@ pub struct AppInfo {
     pub dbus_activatable: bool,
 }
 
-/// Result of launching an application.
+/// Result of launching an application. GIO owns the launch and never
+/// exposes a pid - the app is launched and forgotten, not referenced by
+/// pid.
 #[derive(Debug, Clone)]
 pub struct LaunchOutcome {
     pub id: String,
     pub name: String,
-    pub pid: Option<u32>,
 }
 
 /// Why an app launch failed. `Resolve` is a bad/ambiguous query (maps to

@@ -9,13 +9,14 @@ use serde_json::{Value, json};
 use crate::traits::{
     AppInfo, AppProvider, Banner, CaptureProvider, ClipboardProvider, Detection, Frame,
     InputProvider, LaunchError, LaunchOutcome, OverlayProvider, Rect, UIAutomationProvider,
-    VisionProvider, WindowInfo, WindowProvider,
+    VisionProvider, WindowInfo, WindowProvider, WorkspaceInfo, WorkspaceProvider,
 };
 
 pub struct MockCapture;
 pub struct MockInput;
 pub struct MockUiAutomation;
 pub struct MockWindow;
+pub struct MockWorkspace;
 pub struct MockVision;
 pub struct MockApps;
 pub struct MockOverlay;
@@ -130,6 +131,32 @@ impl WindowProvider for MockWindow {
 }
 
 #[async_trait]
+impl WorkspaceProvider for MockWorkspace {
+    async fn list_workspaces(&self) -> Result<Vec<WorkspaceInfo>> {
+        Ok(vec![WorkspaceInfo {
+            id: "1".into(),
+            name: "1".into(),
+            index: 1,
+            active: true,
+            monitor: Some(0),
+            window_count: 1,
+        }])
+    }
+    async fn switch_workspace(&self, selector: &str) -> Result<()> {
+        if selector != "1" {
+            anyhow::bail!("mock: no such workspace '{selector}'");
+        }
+        Ok(())
+    }
+    async fn move_window_to_workspace(&self, _window_id: &str, selector: &str) -> Result<()> {
+        if selector != "1" {
+            anyhow::bail!("mock: no such workspace '{selector}'");
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl VisionProvider for MockVision {
     async fn recognize_text(&self, _frame: &Frame) -> Result<Vec<Detection>> {
         Ok(vec![])
@@ -176,7 +203,6 @@ impl AppProvider for MockApps {
         Ok(LaunchOutcome {
             id: "mock-app.desktop".into(),
             name: "Mock App".into(),
-            pid: None,
         })
     }
 }

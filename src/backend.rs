@@ -36,7 +36,7 @@ use std::sync::Arc;
 use crate::providers::Providers;
 use crate::traits::{
     CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider, UIAutomationProvider,
-    VisionProvider, WindowProvider,
+    VisionProvider, WindowProvider, WorkspaceProvider,
 };
 
 /// Compositor/desktop family the session signature resolves to - (a Plasma
@@ -204,6 +204,21 @@ pub enum WindowBackend {
     WlrToplevel,
 }
 
+/// Ordered candidates for the workspace-management slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceBackend {
+    /// Hyprland IPC (`j/workspaces`, `dispatch workspace`).
+    /// `providers::hyprctl::HyprctlWindow`, backend name `"hyprctl"`.
+    Hyprctl,
+    /// sway IPC (`GET_WORKSPACES`, `workspace` command).
+    /// `providers::sway_window::SwayWindow`, backend name `"sway-ipc"`.
+    SwayIpc,
+    /// Wayfire `ipc`/`ipc-rules` plugin socket (`$WAYFIRE_SOCKET`).
+    /// `providers::wayfire_window::WayfireWindow`, backend name
+    /// `"wayfire-ipc"`.
+    WayfireIpc,
+}
+
 /// Ordered candidates for the visual-overlay slot (`screen_highlight`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayBackend {
@@ -240,6 +255,7 @@ pub struct DetectionPlan {
     pub capture: Vec<CaptureBackend>,
     pub input: Vec<InputBackend>,
     pub window: Vec<WindowBackend>,
+    pub workspace: Vec<WorkspaceBackend>,
     pub ui_automation: Vec<UiAutomationBackend>,
     pub vision: Vec<VisionBackend>,
     pub overlay: Vec<OverlayBackend>,
@@ -253,6 +269,7 @@ impl DetectionPlan {
             capture: vec![],
             input: vec![],
             window: vec![],
+            workspace: vec![],
             ui_automation: vec![],
             vision: vec![],
             overlay: vec![],
@@ -333,6 +350,18 @@ pub fn plan_backends(session: Option<&SessionInfo>) -> DetectionPlan {
         SessionKind::Other => vec![WindowBackend::WlrToplevel],
     };
 
+    // Workspace management rides the same compositor IPC as the window
+    // rung where a workspace concept exists (Hyprland, sway, Wayfire).
+    // river (tags, not workspaces), KDE (kdotool exposes no desktops) and
+    // GNOME (the Window Calls extension is window-only) get an honest
+    // empty ladder.
+    let workspace = match session.kind {
+        SessionKind::Hyprland => vec![WorkspaceBackend::Hyprctl],
+        SessionKind::Sway => vec![WorkspaceBackend::SwayIpc],
+        SessionKind::Wayfire => vec![WorkspaceBackend::WayfireIpc],
+        SessionKind::River | SessionKind::Kde | SessionKind::Gnome | SessionKind::Other => vec![],
+    };
+
     let overlay = if compositor_native {
         vec![]
     } else {
@@ -347,6 +376,7 @@ pub fn plan_backends(session: Option<&SessionInfo>) -> DetectionPlan {
         capture,
         input,
         window,
+        workspace,
         ui_automation,
         vision,
         overlay,
@@ -388,6 +418,10 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
     if let Some((_, name)) = &window {
         backend_names.push(*name);
     }
+    let workspace = detect_workspace(&plan.workspace);
+    if let Some((_, name)) = &workspace {
+        backend_names.push(*name);
+    }
     let ui_automation = detect_ui_automation(&plan.ui_automation);
     if let Some((_, name)) = &ui_automation {
         backend_names.push(*name);
@@ -409,6 +443,7 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
         capture: capture.map(|(p, _)| p),
         input: input.map(|(p, _)| p),
         window: window.map(|(p, _)| p),
+        workspace: workspace.map(|(p, _)| p),
         ui_automation: ui_automation.map(|(p, _)| p),
         vision: vision.map(|(p, _)| p),
         overlay: overlay.map(|(p, _)| p),
@@ -426,6 +461,7 @@ pub fn detect_providers(session: Option<&SessionInfo>) -> Providers {
         capture = providers.capture.is_some(),
         input = providers.input.is_some(),
         window = providers.window.is_some(),
+        workspace = providers.workspace.is_some(),
         ui_automation = providers.ui_automation.is_some(),
         vision = providers.vision.is_some(),
         overlay = providers.overlay.is_some(),
@@ -517,6 +553,39 @@ fn detect_window(candidates: &[WindowBackend]) -> Option<(Arc<dyn WindowProvider
         }
     }
     tracing::debug!("window: no backend registered");
+    None
+}
+
+/// Walk the workspace ladder - see [`plan_backends`]. Only compositors
+/// with a first-class workspace concept register; river (tags), KDE
+/// (kdotool exposes no desktops) and GNOME (extension is window-only)
+/// get an honest empty slot.
+fn detect_workspace(
+    candidates: &[WorkspaceBackend],
+) -> Option<(Arc<dyn WorkspaceProvider>, &'static str)> {
+    for &candidate in candidates {
+        match candidate {
+            WorkspaceBackend::Hyprctl => {
+                if let Some(p) = crate::providers::hyprctl::HyprctlWindow::new() {
+                    tracing::info!(backend = "hyprctl", "workspace provider registered");
+                    return Some((Arc::new(p), "hyprctl"));
+                }
+            }
+            WorkspaceBackend::SwayIpc => {
+                if let Some(p) = crate::providers::sway_window::SwayWindow::new() {
+                    tracing::info!(backend = "sway-ipc", "workspace provider registered");
+                    return Some((Arc::new(p), "sway-ipc"));
+                }
+            }
+            WorkspaceBackend::WayfireIpc => {
+                if let Some(p) = crate::providers::wayfire_window::WayfireWindow::new() {
+                    tracing::info!(backend = "wayfire-ipc", "workspace provider registered");
+                    return Some((Arc::new(p), "wayfire-ipc"));
+                }
+            }
+        }
+    }
+    tracing::debug!("workspace: no backend registered");
     None
 }
 

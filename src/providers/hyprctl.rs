@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::traits::{Rect, WindowInfo, WindowProvider};
+use crate::traits::{Rect, WindowInfo, WindowProvider, WorkspaceInfo, WorkspaceProvider};
 
 /// Bound on a single IPC round-trip; the compositor serves requests
 /// synchronously, so a healthy reply is effectively instant.
@@ -99,6 +99,36 @@ impl WindowProvider for HyprctlWindow {
 
     async fn dispatch(&self, action: &str, window_id: &str, args: &Value) -> Result<()> {
         let request = dispatch_request(action, window_id, args)?;
+        self.send_dispatch(&request).await
+    }
+}
+
+#[async_trait]
+impl WorkspaceProvider for HyprctlWindow {
+    async fn list_workspaces(&self) -> Result<Vec<WorkspaceInfo>> {
+        // `j/workspaces` carries every workspace; `j/activeworkspace`
+        // marks the visible one. A failed active lookup degrades to "none
+        // marked active" rather than guessing (Hyprland has no other
+        // reliable "current workspace" signal).
+        let workspaces = self.query("workspaces").await?;
+        let active_id = self
+            .query("activeworkspace")
+            .await
+            .ok()
+            .and_then(|v| v.get("id").and_then(Value::as_i64));
+        parse_workspaces(&workspaces, active_id)
+    }
+
+    async fn switch_workspace(&self, selector: &str) -> Result<()> {
+        let request = workspace_switch_request(selector)?;
+        self.send_dispatch(&request).await
+    }
+
+    async fn move_window_to_workspace(&self, window_id: &str, selector: &str) -> Result<()> {
+        if !valid_window_id(window_id) {
+            bail!("hyprland: invalid window id '{window_id}'");
+        }
+        let request = workspace_move_request(window_id, selector)?;
         self.send_dispatch(&request).await
     }
 }
@@ -294,6 +324,63 @@ fn dispatch_request(action: &str, window_id: &str, args: &Value) -> Result<Strin
     Ok(format!("dispatch {inner}"))
 }
 
+// ---------- workspace mapping ----------
+
+/// Workspace selectors reach the `dispatch` line verbatim (no argv
+/// splitting, but still single-line and side-channel-free). Allow the
+/// ASCII set Hyprland workspace names actually use; reject whitespace and
+/// every control byte so a hostile selector cannot smuggle a second
+/// `dispatch` argument or an escape.
+fn valid_workspace_selector(selector: &str) -> bool {
+    !selector.is_empty()
+        && selector
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '+'))
+}
+
+fn workspace_switch_request(selector: &str) -> Result<String> {
+    if !valid_workspace_selector(selector) {
+        bail!("hyprland: invalid workspace selector '{selector}'");
+    }
+    Ok(format!("dispatch workspace {selector}"))
+}
+
+fn workspace_move_request(window_id: &str, selector: &str) -> Result<String> {
+    if !valid_workspace_selector(selector) {
+        bail!("hyprland: invalid workspace selector '{selector}'");
+    }
+    Ok(format!(
+        "dispatch movetoworkspace {selector},address:{window_id}"
+    ))
+}
+
+/// `j/workspaces` reply -> workspace list. `active_id` marks the visible
+/// workspace; non-array replies are an error.
+fn parse_workspaces(v: &Value, active_id: Option<i64>) -> Result<Vec<WorkspaceInfo>> {
+    let arr = v
+        .as_array()
+        .ok_or_else(|| anyhow!("hyprland: 'workspaces' reply is not an array"))?;
+    Ok(arr
+        .iter()
+        .filter_map(|w| {
+            let id = w.get("id")?.as_i64()?;
+            let name = w
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            Some(WorkspaceInfo {
+                id: id.to_string(),
+                name,
+                index: id as i32,
+                active: Some(id) == active_id,
+                monitor: w.get("monitorID").and_then(Value::as_i64),
+                window_count: w.get("windows").and_then(Value::as_u64).unwrap_or(0) as usize,
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,6 +573,66 @@ mod tests {
     #[test]
     fn dispatch_rejects_unknown_action() {
         assert!(dispatch_request("explode", "0x55817de410c0", &json!({})).is_err());
+    }
+
+    #[test]
+    fn parse_workspaces_marks_active_and_counts() {
+        let v = json!([
+            {"id": 1, "name": "1", "monitorID": 0, "windows": 2},
+            {"id": 2, "name": "web", "monitorID": 0, "windows": 3},
+            {"id": -99, "name": "special", "monitorID": -1, "windows": 1}
+        ]);
+        let ws = parse_workspaces(&v, Some(2)).unwrap();
+        assert_eq!(ws.len(), 3);
+        assert_eq!(ws[0].id, "1");
+        assert_eq!(ws[0].name, "1");
+        assert_eq!(ws[0].index, 1);
+        assert!(!ws[0].active);
+        assert_eq!(ws[0].monitor, Some(0));
+        assert_eq!(ws[0].window_count, 2);
+        assert!(ws[1].active);
+        assert_eq!(ws[2].index, -99);
+    }
+
+    #[test]
+    fn parse_workspaces_rejects_non_array() {
+        assert!(parse_workspaces(&json!({"oops": true}), None).is_err());
+    }
+
+    #[test]
+    fn workspace_switch_and_move_requests() {
+        assert_eq!(
+            workspace_switch_request("2").unwrap(),
+            "dispatch workspace 2"
+        );
+        assert_eq!(
+            workspace_switch_request("special").unwrap(),
+            "dispatch workspace special"
+        );
+        assert_eq!(
+            workspace_move_request("0x55817de410c0", "3").unwrap(),
+            "dispatch movetoworkspace 3,address:0x55817de410c0"
+        );
+    }
+
+    #[test]
+    fn workspace_requests_never_emit_exec() {
+        for selector in ["2", "web", "special:notes", "a-b_c.d"] {
+            let req = workspace_switch_request(selector).unwrap();
+            assert!(!req.contains("exec"), "{req}");
+            let req = workspace_move_request("0xabc", selector).unwrap();
+            assert!(!req.contains("exec"), "{req}");
+        }
+    }
+
+    #[test]
+    fn workspace_selectors_reject_hostile_shapes() {
+        for bad in ["", " ", "2 3", "ws\n1", "1;exec foot", "a,b", "a\tb", "$(x)"] {
+            assert!(
+                workspace_switch_request(bad).is_err(),
+                "selector {bad:?} must be rejected"
+            );
+        }
     }
 
     // ---------- HYPRLAND_INSTANCE_SIGNATURE gate ----------

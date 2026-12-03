@@ -68,6 +68,14 @@ ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "t
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 blake3 = "1.8.7"
 dashmap = "6.2.1"
+# Application index/launch (`app_list` / `app_launch`): GIO is the source
+# of truth for `.desktop` parsing and launching (D-Bus activation,
+# Terminal wrapping, portal), so a launch behaves exactly like a user
+# script calling `gio launch`. `xdg` supplies the standard Base Directory
+# paths (no non-standard flatpak/snap/nix dirs hardcoded).
+gio = "0.20"
+glib = "0.20"
+xdg = "2.5"
 
 [features]
 # ADR 0005 EP ladder: the prebuilt ONNX Runtime is CPU-only. These features

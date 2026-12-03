@@ -26,7 +26,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool::<LaunchParams>(
             "app_launch",
             "Launch an application by id, exact name, or a unique part of a name \
-             (no shell - the .desktop Exec line is parsed per the freedesktop spec).",
+             (delegated to GIO - D-Bus activation and Terminal wrapping are GIO's).",
         ),
     ]
 }
@@ -83,13 +83,7 @@ async fn app_launch(
     let p: LaunchParams = parse_args("app_launch", args)?;
     let apps = app_provider(providers)?;
     match apps.launch(&p.query).await {
-        Ok(o) => {
-            let pid = o.pid.map(|p| p.to_string()).unwrap_or_else(|| "n/a".into());
-            Ok(text_result(format!(
-                "Launched {} ({}) - pid {pid}",
-                o.name, o.id
-            )))
-        }
+        Ok(o) => Ok(text_result(format!("Launched {} ({})", o.name, o.id))),
         Err(LaunchError::Resolve(msg)) => Err(invalid_params(msg)),
         Err(LaunchError::Launch(msg)) => Ok(tool_error(msg)),
     }
@@ -105,7 +99,7 @@ mod tests {
         let providers = Providers::all_mocks();
         let r = app_launch(json!({"query": "mock"}).as_object().unwrap(), &providers).await;
         let r = r.expect("no ErrorData");
-        assert_eq!(r.content[0].as_text().unwrap().text, "Launched Mock App (mock-app.desktop) - pid n/a");
+        assert_eq!(r.content[0].as_text().unwrap().text, "Launched Mock App (mock-app.desktop)");
     }
 
     #[tokio::test]

@@ -79,7 +79,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::traits::{Rect, WindowInfo, WindowProvider};
+use crate::traits::{Rect, WindowInfo, WindowProvider, WorkspaceInfo, WorkspaceProvider};
 
 /// Bound on a single IPC round-trip; the compositor serves requests
 /// synchronously, so a healthy reply is effectively instant.
@@ -208,6 +208,141 @@ impl WindowProvider for WayfireWindow {
         Ok(())
     }
 }
+
+// ---------- workspace provider ----------
+//
+// Wayfire's workspace model is a 2D grid per workspace-set (`wset`): a
+// view's workspace is its `wset-index` (what [`WindowInfo::workspace`]
+// reports), and a wset is the unit the user switches between. We model
+// each wset as a [`WorkspaceInfo`] for consistency: id/index = wset
+// index, name = wset name, active = the wset currently shown on some
+// output, monitor = its attached output. Switching uses the `wsets`
+// plugin (`wsets/set-output-wset`), and cross-window moves use
+// `wsets/send-view-to-wset` - both verified against wayfire's source.
+// The vswitch grid methods (`vswitch/set-workspace`, `vswitch/send-view`)
+// are deliberately unused: they address grid cells, not the wset the
+// agent's window list already reports.
+
+#[async_trait]
+impl WorkspaceProvider for WayfireWindow {
+    async fn list_workspaces(&self) -> Result<Vec<WorkspaceInfo>> {
+        let wsets = list_wsets(self).await?;
+        // Active-wset and window-count derivation degrade to empty when a
+        // companion method is unavailable - the wset list itself is the
+        // primary contract.
+        let outputs = list_outputs(self).await.unwrap_or_default();
+        let views = self.list_views().await.unwrap_or_default();
+        Ok(parse_wsets(&wsets, &views, &outputs))
+    }
+
+    async fn switch_workspace(&self, selector: &str) -> Result<()> {
+        let wsets = list_wsets(self).await?;
+        let index = resolve_wset_index(&wsets, selector)?;
+        let output_id = wset_output_id(&wsets, index)?.ok_or_else(|| {
+            anyhow!("wayfire: workspace set {index} is not attached to any output")
+        })?;
+        self.call(
+            "wsets/set-output-wset",
+            json!({"output-id": output_id, "wset-index": index}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn move_window_to_workspace(&self, window_id: &str, selector: &str) -> Result<()> {
+        let view_id = parse_view_id(window_id)?;
+        let wsets = list_wsets(self).await?;
+        let index = resolve_wset_index(&wsets, selector)?;
+        self.call(
+            "wsets/send-view-to-wset",
+            json!({"view-id": view_id, "wset-index": index}),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// `window-rules/list-wsets` -> the wset records.
+async fn list_wsets(way: &WayfireWindow) -> Result<Vec<Value>> {
+    let reply = way.call("window-rules/list-wsets", json!({})).await?;
+    reply
+        .as_array()
+        .cloned()
+        .ok_or_else(|| anyhow!("wayfire: list-wsets reply is not an array"))
+}
+
+/// `window-rules/list-outputs` -> the output records (each carries the
+/// `wset-index` it currently shows).
+async fn list_outputs(way: &WayfireWindow) -> Result<Vec<Value>> {
+    let reply = way.call("window-rules/list-outputs", json!({})).await?;
+    reply
+        .as_array()
+        .cloned()
+        .ok_or_else(|| anyhow!("wayfire: list-outputs reply is not an array"))
+}
+
+/// The wset record matching a selector (its `index` as a string, or its
+/// name) - the `id`/`name` a client got from [`WorkspaceProvider::list_workspaces`].
+fn find_wset<'a>(wsets: &'a [Value], selector: &str) -> Option<&'a Value> {
+    wsets.iter().find(|w| {
+        let index = w.get("index").and_then(Value::as_u64).map(|i| i.to_string());
+        let name = w.get("name").and_then(Value::as_str).unwrap_or_default();
+        index.as_deref() == Some(selector) || name == selector
+    })
+}
+
+fn resolve_wset_index(wsets: &[Value], selector: &str) -> Result<u64> {
+    find_wset(wsets, selector)
+        .and_then(|w| w.get("index").and_then(Value::as_u64))
+        .ok_or_else(|| anyhow!("wayfire: no workspace set matches '{selector}'"))
+}
+
+fn wset_output_id(wsets: &[Value], index: u64) -> Result<Option<i64>> {
+    let w = find_wset(wsets, &index.to_string())
+        .ok_or_else(|| anyhow!("wayfire: no workspace set with index {index}"))?;
+    Ok(w.get("output-id")
+        .and_then(Value::as_i64)
+        .filter(|v| *v >= 0))
+}
+
+/// `list-wsets` + `list-views` (counts) + `list-outputs` (active set)
+/// -> [`WorkspaceInfo`] list.
+fn parse_wsets(wsets: &[Value], views: &[Value], outputs: &[Value]) -> Vec<WorkspaceInfo> {
+    // The set of wset indices currently shown on some output.
+    let active: std::collections::HashSet<i64> = outputs
+        .iter()
+        .filter_map(|o| o.get("wset-index").and_then(Value::as_i64))
+        .collect();
+    // Window count per wset index (a view's `wset-index`).
+    let mut counts: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    for v in views {
+        if let Some(idx) = v.get("wset-index").and_then(Value::as_i64) {
+            *counts.entry(idx).or_insert(0) += 1;
+        }
+    }
+    wsets
+        .iter()
+        .filter_map(|w| {
+            let index = w.get("index").and_then(Value::as_u64)? as i64;
+            let output_id = w.get("output-id").and_then(Value::as_i64).filter(|v| *v >= 0);
+            let active = active.contains(&index) || output_id.is_some();
+            Some(WorkspaceInfo {
+                id: index.to_string(),
+                name: w
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                index: index as i32,
+                active,
+                monitor: output_id,
+                window_count: counts.get(&index).copied().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// `WAYFIRE_SOCKET` is process environment - a hostile value must not
 
 /// `WAYFIRE_SOCKET` is process environment - a hostile value must not
 /// steer the provider onto an arbitrary filesystem entry. Accept only
@@ -764,6 +899,56 @@ mod tests {
         assert_eq!(w.fullscreen, Some(false));
         assert_eq!(w.pid, Some(12));
         assert_eq!(w.monitor, Some(2));
+    }
+
+    // ---------- workspace mapping ----------
+
+    #[test]
+    fn parse_wsets_marks_active_counts_and_monitor() {
+        let wsets = json!([
+            {"index": 0, "name": "Workspace Set 1", "output-id": 0, "workspace": {"x": 0, "y": 0, "grid_width": 2, "grid_height": 2}},
+            {"index": 1, "name": "Workspace Set 2", "output-id": -1, "workspace": {"x": 0, "y": 0, "grid_width": 2, "grid_height": 2}},
+            {"index": 2, "name": "Workspace Set 3", "output-id": -1, "workspace": {"x": 1, "y": 1, "grid_width": 2, "grid_height": 2}}
+        ]);
+        let outputs = json!([
+            {"id": 0, "name": "HDMI-A-1", "wset-index": 0},
+            {"id": 1, "name": "eDP-1", "wset-index": 2}
+        ]);
+        let views = json!([
+            {"id": 4, "wset-index": 0},
+            {"id": 5, "wset-index": 0},
+            {"id": 6, "wset-index": 2}
+        ]);
+        let ws = parse_wsets(
+            wsets.as_array().unwrap(),
+            views.as_array().unwrap(),
+            outputs.as_array().unwrap(),
+        );
+        assert_eq!(ws.len(), 3);
+        assert!(ws[0].active);
+        assert_eq!(ws[0].monitor, Some(0));
+        assert_eq!(ws[0].window_count, 2);
+        // Not shown on any output and unattached -> inactive.
+        assert!(!ws[1].active);
+        assert_eq!(ws[1].window_count, 0);
+        // Active via another output's wset-index (no attached output).
+        assert!(ws[2].active);
+        assert_eq!(ws[2].monitor, None);
+        assert_eq!(ws[2].window_count, 1);
+    }
+
+    #[test]
+    fn find_wset_resolves_index_and_name() {
+        let wsets = json!([
+            {"index": 0, "name": "Workspace Set 1"},
+            {"index": 3, "name": "web"}
+        ]);
+        let ws = wsets.as_array().unwrap();
+        assert_eq!(resolve_wset_index(ws, "0").unwrap(), 0);
+        assert_eq!(resolve_wset_index(ws, "3").unwrap(), 3);
+        assert_eq!(resolve_wset_index(ws, "web").unwrap(), 3);
+        assert!(resolve_wset_index(ws, "nope").is_err());
+        assert_eq!(wset_output_id(ws, 0).unwrap(), None);
     }
 
     // ---------- dispatch mapping ----------

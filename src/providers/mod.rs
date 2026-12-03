@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use crate::traits::{
     AppProvider, CaptureProvider, ClipboardProvider, InputProvider, OverlayProvider,
-    UIAutomationProvider, VisionProvider, WindowProvider,
+    UIAutomationProvider, VisionProvider, WindowProvider, WorkspaceProvider,
 };
 
 /// Every injectable backend, one slot per capability.
@@ -34,6 +34,9 @@ pub struct Providers {
     pub input: Option<Arc<dyn InputProvider>>,
     pub ui_automation: Option<Arc<dyn UIAutomationProvider>>,
     pub window: Option<Arc<dyn WindowProvider>>,
+    /// Workspace management (`get_workspaces` / `switch_workspace`) - the
+    /// compositor IPC slot for workspace enumeration and switching.
+    pub workspace: Option<Arc<dyn WorkspaceProvider>>,
     pub vision: Option<Arc<dyn VisionProvider>>,
     /// Visual overlay (`screen_highlight`) - layer-shell or equivalent.
     pub overlay: Option<Arc<dyn OverlayProvider>>,
@@ -55,6 +58,7 @@ impl Default for Providers {
             input: None,
             ui_automation: None,
             window: None,
+            workspace: None,
             vision: None,
             overlay: None,
             clipboard: None,
@@ -75,6 +79,7 @@ impl Providers {
             input: Some(Arc::new(mock::MockInput)),
             ui_automation: Some(Arc::new(mock::MockUiAutomation)),
             window: Some(Arc::new(mock::MockWindow)),
+            workspace: Some(Arc::new(mock::MockWorkspace)),
             vision: Some(Arc::new(mock::MockVision)),
             overlay: Some(Arc::new(mock::MockOverlay)),
             clipboard: Some(Arc::new(mock::MockClipboard)),
@@ -87,6 +92,7 @@ impl Providers {
                 "mock-input",
                 "mock-ui-automation",
                 "mock-window",
+                "mock-workspace",
                 "mock-vision",
                 "mock-overlay",
                 "mock-clipboard",

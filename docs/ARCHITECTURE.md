@@ -184,7 +184,7 @@ control token cost of `tools/list` for context-sensitive agents
 | **keyboard**(2) | `type_text`, `key_control` | `InputProvider` |
 | **vision**(12) | `screenshot`, `screen_info`, `screen_highlight`, `color_at`, `set_spatial_focus`, `get_ui_tree`, `get_focused_element`, `find_element`, `invoke_element`, `find_text_on_screen`, `find_icon`, `wait_for_ui_element` | `CaptureProvider`, `UIAutomationProvider`, `VisionProvider` |
 | **automation**(2) | `sleep`, `mouse_move_path` | `InputProvider` |
-| **admin**(3) | `window_control`, `get_windows`, `get_active_window` | `WindowProvider` |
+| **admin**(6) | `window_control`, `focus_window`, `get_windows`, `get_active_window`, `get_workspaces`, `switch_workspace` | `WindowProvider`, `WorkspaceProvider` |
 | **clipboard**(3) | `clipboard_get`, `clipboard_set`, `clipboard_clear` | `ClipboardProvider` | Every tool handler follows the same pipeline: schema validation -> sanitization ->
 provider dispatch -> structured `CallToolResult`.
 A tool whose required provider is `None` returns a structured *capability
@@ -201,6 +201,7 @@ async traits**, injected as `Option<Arc<dyn Trait>>` at server construction.
 | `InputProvider` | Pointer motion/buttons/scroll, keyboard text & key events | `WlrInput` -> `None` |
 | `UIAutomationProvider` | UI tree, focused element, element lookup (multi-match via `find_elements`), AT-SPI action invocation (`invoke_element`); element queries reuse a 300 ms `TreeScan` cache (§6) | `AtspiUi` -> `None` (vision-only fallback) |
 | `WindowProvider` | Window list/focus/move/resize, active window | `HyprctlWindow` (Hyprland IPC socket), `SwayWindow` (`sway-ipc`, sway), `WayfireWindow` (`wayfire-ipc`, Wayfire), `WlrToplevelWindow` (`zwlr_foreign_toplevel_manager_v1` - shared wlroots fallback rung behind every compositor-specific provider, and the sole rung on river and unknown wlroots sessions), `GnomeShellWindow` (`gnome-shell`, GNOME Window Calls extension); `KdotoolWindow` (`kdotool` library, KDE - active-window query only) |
+| `WorkspaceProvider` | Workspace list/switch, move-window-to-workspace | `HyprctlWindow` (Hyprland IPC: `j/workspaces`, `dispatch workspace`/`movetoworkspace`), `SwayWindow` (`sway-ipc`: `GET_WORKSPACES`, `workspace`), `WayfireWindow` (`wayfire-ipc`: `window-rules/list-wsets`, `wsets/set-output-wset`/`send-view-to-wset`); `None` on river (tags), KDE (kdotool exposes no desktops) and GNOME (extension is window-only) |
 | `VisionProvider` | OCR (`recognize_text`), zero-shot icon finding (`locate_icon`) | `OnnxVision` (ort: CPU EP; OpenVINO/CUDA/ROCm behind `vision-openvino`/`vision-cuda`/`vision-rocm` cargo features) |
 | `OverlayProvider` | Translucent highlight overlay (`screen_highlight`) | `Overlay` (`zwlr_layer_shell_v1`, Wayland-only) -> `None` on headless |
 | `ClipboardProvider` | Text-first clipboard get/set/clear, MIME enumeration | `WlClipboard` (`wl-clipboard-rs`, Wayland) -> `None` | **Dependency injection**mirrors ultrawin's `build_server` signature: `main.rs`

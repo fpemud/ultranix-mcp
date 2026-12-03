@@ -7,10 +7,10 @@ use serde_json::{Map, Value, json};
 
 use super::{
     backend, backend_error, invalid_params, json_result, parse_args, text_result, tool, tool_error,
-    window_json, window_provider,
+    window_json, window_provider, workspace_provider,
 };
 use crate::providers::Providers;
-use crate::traits::{Rect, WindowInfo, WindowProvider};
+use crate::traits::{Rect, WindowInfo, WindowProvider, WorkspaceProvider};
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -20,6 +20,8 @@ enum WindowAction {
     Resize,
     Minimize,
     Close,
+    /// Move the window onto another workspace (compositor workspace IPC).
+    MoveToWorkspace,
 }
 
 impl WindowAction {
@@ -30,6 +32,7 @@ impl WindowAction {
             Self::Resize => "resize",
             Self::Minimize => "minimize",
             Self::Close => "close",
+            Self::MoveToWorkspace => "move_to_workspace",
         }
     }
 }
@@ -60,6 +63,9 @@ struct WindowControlParams {
     dw: Option<i32>,
     /// Relative height delta (resize only; focused-view backends such as river)
     dh: Option<i32>,
+    /// Target workspace (move_to_workspace only) - a workspace `id` or
+    /// name from `get_workspaces`.
+    workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -75,11 +81,18 @@ struct FocusWindowParams {
     query: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SwitchWorkspaceParams {
+    /// Workspace `id` or name, from `get_workspaces`.
+    workspace: String,
+}
+
 pub(super) fn tools() -> Vec<Tool> {
     vec![
         tool::<WindowControlParams>(
             "window_control",
-            "Focus, move, resize, minimise, or close a window via compositor dispatchers.",
+            "Focus, move, resize, minimise, close, or move-to-workspace a window via compositor dispatchers.",
         ),
         tool::<FocusWindowParams>(
             "focus_window",
@@ -89,6 +102,11 @@ pub(super) fn tools() -> Vec<Tool> {
         tool::<NoParams>(
             "get_active_window",
             "Return the focused window, or {\"focused\": null} when nothing is focused.",
+        ),
+        tool::<NoParams>("get_workspaces", "List all workspaces the compositor knows."),
+        tool::<SwitchWorkspaceParams>(
+            "switch_workspace",
+            "Switch the active/visible workspace to the given id or name.",
         ),
     ]
 }
@@ -103,6 +121,8 @@ pub(super) async fn dispatch(
         "focus_window" => focus_window(args, providers).await,
         "get_windows" => get_windows(args, providers).await,
         "get_active_window" => get_active_window(args, providers).await,
+        "get_workspaces" => get_workspaces(args, providers).await,
+        "switch_workspace" => switch_workspace(args, providers).await,
         _ => return None,
     })
 }
@@ -209,6 +229,18 @@ async fn window_control(
                 ));
             }
         },
+        WindowAction::MoveToWorkspace => {
+            if p.workspace.as_deref().is_none_or(str::is_empty) {
+                return Err(invalid_params(
+                    "window_control: move_to_workspace requires workspace",
+                ));
+            }
+            if deltas > 0 {
+                return Err(invalid_params(
+                    "window_control: dx/dy/dw/dh apply only to move/resize",
+                ));
+            }
+        }
         _ => {
             if deltas > 0 {
                 return Err(invalid_params(
@@ -252,6 +284,22 @@ async fn window_control(
             }
         },
     };
+    // `move_to_workspace` routes through the workspace IPC slot, not the
+    // window dispatcher - the window is resolved first so the selector
+    // is a live id, then handed to the workspace backend.
+    if p.action == WindowAction::MoveToWorkspace {
+        let workspace = workspace_provider(providers)?;
+        let selector = p.workspace.as_deref().expect("validated above");
+        backend!(
+            workspace
+                .move_window_to_workspace(&target.id, selector)
+                .await
+        );
+        return Ok(text_result(format!(
+            "move_to_workspace: {} moved to workspace \"{}\"",
+            target.id, selector
+        )));
+    }
     let mut dispatch_args = match p.action {
         WindowAction::Move if p.dx.is_some() => json!({"dx": p.dx, "dy": p.dy}),
         WindowAction::Move => json!({"x": p.x, "y": p.y}),
@@ -424,4 +472,123 @@ async fn get_active_window(
         None => json!({"focused": null}),
     };
     Ok(json_result(&out))
+}
+
+/// `get_workspaces` wire shape for a [`WorkspaceInfo`].
+fn workspace_json(w: &crate::traits::WorkspaceInfo) -> Value {
+    json!({
+        "id": w.id,
+        "name": w.name,
+        "index": w.index,
+        "active": w.active,
+        "monitor": w.monitor,
+        "windows": w.window_count,
+    })
+}
+
+async fn get_workspaces(
+    args: &Map<String, Value>,
+    providers: &Providers,
+) -> Result<CallToolResult, ErrorData> {
+    let _p: NoParams = parse_args("get_workspaces", args)?;
+    let workspace = workspace_provider(providers)?;
+    let workspaces = backend!(workspace.list_workspaces().await);
+    Ok(json_result(&Value::Array(
+        workspaces.iter().map(workspace_json).collect(),
+    )))
+}
+
+async fn switch_workspace(
+    args: &Map<String, Value>,
+    providers: &Providers,
+) -> Result<CallToolResult, ErrorData> {
+    let p: SwitchWorkspaceParams = parse_args("switch_workspace", args)?;
+    let workspace = workspace_provider(providers)?;
+    backend!(workspace.switch_workspace(&p.workspace).await);
+    Ok(text_result(format!(
+        "Switched to workspace \"{}\"",
+        p.workspace
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::Providers;
+    use rmcp::model::ContentBlock;
+    use serde_json::json;
+
+    fn args(v: Value) -> Map<String, Value> {
+        v.as_object().expect("test args must be an object").clone()
+    }
+
+    fn text_of(result: &CallToolResult) -> String {
+        result
+            .content
+            .first()
+            .and_then(ContentBlock::as_text)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn get_workspaces_with_mocks_lists_one() {
+        let r = get_workspaces(&Map::new(), &Providers::all_mocks())
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
+        let arr = v.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["id"], "1");
+        assert_eq!(arr[0]["active"], true);
+        assert_eq!(arr[0]["windows"], 1);
+    }
+
+    #[tokio::test]
+    async fn switch_workspace_with_mocks_succeeds() {
+        let r = switch_workspace(&args(json!({"workspace": "1"})), &Providers::all_mocks())
+            .await
+            .unwrap();
+        assert_eq!(text_of(&r), "Switched to workspace \"1\"");
+    }
+
+    #[tokio::test]
+    async fn switch_workspace_unknown_is_backend_error() {
+        let r = switch_workspace(&args(json!({"workspace": "9"})), &Providers::all_mocks())
+            .await
+            .unwrap();
+        assert_eq!(r.is_error, Some(true));
+        assert!(text_of(&r).contains("no such workspace"));
+    }
+
+    #[tokio::test]
+    async fn switch_workspace_without_provider_is_unavailable() {
+        let err = switch_workspace(&args(json!({"workspace": "1"})), &Providers::empty())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code.0, -32010);
+        assert_eq!(err.data.unwrap()["provider"], "WorkspaceProvider");
+    }
+
+    #[tokio::test]
+    async fn window_control_move_to_workspace_with_mocks() {
+        let r = window_control(
+            &args(json!({"action": "move_to_workspace", "window": "0x0", "workspace": "1"})),
+            &Providers::all_mocks(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(text_of(&r), "move_to_workspace: 0x0 moved to workspace \"1\"");
+    }
+
+    #[tokio::test]
+    async fn window_control_move_to_workspace_requires_workspace() {
+        let err = window_control(
+            &args(json!({"action": "move_to_workspace", "window": "0x0"})),
+            &Providers::all_mocks(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code.0, -32602);
+    }
 }

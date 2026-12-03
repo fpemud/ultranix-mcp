@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Workspace management** - first-class workspace tools so agents can
+  reason about virtual desktops: `get_workspaces` (enumerate) and
+  `switch_workspace` (switch), plus the `move_to_workspace` action on
+  `window_control`. Backed by a new `WorkspaceProvider` slot wired to
+  compositor IPC - Hyprland (`j/workspaces` + `j/activeworkspace`,
+  `dispatch workspace` / `movetoworkspace`), sway (`GET_WORKSPACES`,
+  `workspace` / `move container to workspace`), Wayfire
+  (`window-rules/list-wsets` + `list-outputs`, `wsets/set-output-wset` /
+  `send-view-to-wset`). Tool surface 35 -> 37.
+
 ### Removed
 
 - **`grim`/`slurp` capture fallback removed.** Screenshot capture is now

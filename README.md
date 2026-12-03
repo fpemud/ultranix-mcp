@@ -62,6 +62,12 @@ desktop without giving up control themselves.
   are unavailable without `riverctl`), the `kdotool` library on Plasma 6
   (active-window query only - no enumeration or dispatch), or the
   "Window Calls" Shell extension on GNOME (when installed).
+  Workspaces are a first-class sibling concept: `get_workspaces` /
+  `switch_workspace` enumerate and switch workspaces over the same
+  compositor IPC (Hyprland `j/workspaces` + `dispatch workspace`, sway
+  `GET_WORKSPACES`, Wayfire `window-rules/list-wsets` +
+  `wsets/set-output-wset`), and `window_control`'s `move_to_workspace`
+  action moves a window between them.
   **No external binary is spawned by any provider.**
 - **UI Inspection**- full accessibility-tree access over AT-SPI2
   (`atspi` crate): UI-tree dumps, focused-element queries, element search,
@@ -406,7 +412,8 @@ catalog (full schemas, per-tool errors).*
 
 ### Admin (`--category=admin`)
 
-`window_control`, `get_windows`, `get_active_window`
+`window_control`, `focus_window`, `get_windows`, `get_active_window`,
+`get_workspaces`, `switch_workspace`
 
 ### Clipboard (`--category=clipboard`)
 

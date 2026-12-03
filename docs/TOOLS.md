@@ -102,10 +102,12 @@ canonical normative fallback-chain table lives in
 | `focus_window` | admin | WindowProvider | 2 |
 | `get_windows` | admin | WindowProvider | 1 |
 | `get_active_window` | admin | WindowProvider | 1 |
+| `get_workspaces` | admin | WorkspaceProvider | 9 |
+| `switch_workspace` | admin | WorkspaceProvider | 9 |
 | `clipboard_get` | clipboard | ClipboardProvider | 6 |
 | `clipboard_set` | clipboard | ClipboardProvider | 6 |
-| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 35 tools**(mouse 7 - keyboard 2 - vision 13 - automation 3 -
-apps 2 - admin 5 - clipboard 3).
+| `clipboard_clear` | clipboard | ClipboardProvider | 6 | **Total: 37 tools**(mouse 7 - keyboard 2 - vision 13 - automation 3 -
+apps 2 - admin 7 - clipboard 3).
 
 ---
 
@@ -1294,13 +1296,15 @@ but never launched.
 }
 ```
 
-**Returns**: `text` - `"Launched <name> (<id>) - pid <n>"` (pid `n/a` when
-the launcher delegated via D-Bus or the pid is unknown).
+**Returns**: `text` - `"Launched <name> (<id>)"`. No pid is returned -
+the app is launched through GIO and forgotten, never referenced by pid
+(GIO may D-Bus-activate a `DBusActivatable` app, so a pid would be
+meaningless anyway).
 
 **Errors**: `InvalidParams` (no match or ambiguous query - the message
 carries the candidates/suggestions), and a text error (not a JSON-RPC
-fault) when the process fails to start (`Terminal=true` apps, an empty
-`Exec`, or a non-zero fast exit).
+fault) when GIO fails to launch the app (e.g. it is not in the desktop
+database).
 
 ## Admin Tools
 
@@ -1384,9 +1388,9 @@ is never grabbed (a grab would swallow the AI's virtual-keyboard events).
 
 ### `window_control`
 
-Focus, move, resize, minimise, or close a window via the resolved window
-backend (Hyprland IPC dispatchers; the per-session rungs listed in
-[Provider Backends](#provider-backends) elsewhere).
+Focus, move, resize, minimise, close, or move-to-workspace a window via
+the resolved window backend (Hyprland IPC dispatchers; the per-session
+rungs listed in [Provider Backends](#provider-backends) elsewhere).
 
 **inputSchema**
 
@@ -1396,7 +1400,7 @@ backend (Hyprland IPC dispatchers; the per-session rungs listed in
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["focus", "move", "resize", "minimize", "close"]
+      "enum": ["focus", "move", "resize", "minimize", "close", "move_to_workspace"]
     },
     "window": {
       "type": "string",
@@ -1409,7 +1413,8 @@ backend (Hyprland IPC dispatchers; the per-session rungs listed in
     "dx": { "type": "integer", "description": "Relative x delta (kept for schema compatibility; no current backend accepts it)" },
     "dy": { "type": "integer", "description": "Relative y delta (kept for schema compatibility; no current backend accepts it)" },
     "dw": { "type": "integer", "description": "Relative width delta (kept for schema compatibility; no current backend accepts it)" },
-    "dh": { "type": "integer", "description": "Relative height delta (kept for schema compatibility; no current backend accepts it)" }
+    "dh": { "type": "integer", "description": "Relative height delta (kept for schema compatibility; no current backend accepts it)" },
+    "workspace": { "type": "string", "description": "Target workspace id or name (move_to_workspace only), from get_workspaces" }
   },
   "required": ["action"],
   "additionalProperties": false
@@ -1423,7 +1428,8 @@ Per-action parameter rules (violations -> `InvalidParams`):
 | `focus` | - | `x`, `y`, `w`, `h` |
 | `move` | `x`, `y` *or* `dx`, `dy` | `w`, `h`, `dw`, `dh` |
 | `resize` | `w`, `h` *or* `dw`, `dh` | `x`, `y`, `dx`, `dy` |
-| `minimize`, `close` | - | all geometry | `dx`/`dy`/`dw`/`dh` are retained for schema compatibility only: they are rejected with `InvalidParams` by every current backend, as is mixing absolute and relative pairs or using deltas on non-geometry actions. River's focused-view geometry rung was removed with `riverctl`.
+| `minimize`, `close` | - | all geometry |
+| `move_to_workspace` | `workspace` | all geometry | `dx`/`dy`/`dw`/`dh` are retained for schema compatibility only: they are rejected with `InvalidParams` by every current backend, as is mixing absolute and relative pairs or using deltas on non-geometry actions. River's focused-view geometry rung was removed with `riverctl`.
 
 `minimize` maps to Hyprland `movetoworkspacesilent special:...`; `close` maps
 to `closewindow`. Other backends map honestly: sway `minimize` -> scratchpad,
@@ -1434,13 +1440,20 @@ un- variants where the protocol defines them); the expected title/class are
 re-verified against a fresh enumeration before dispatch so a stale index
 fails closed. Focused-view `close`/`move`/`resize` without a foreign-toplevel
 id are intentionally unavailable.
+`move_to_workspace` routes through the workspace IPC slot, not the window
+dispatcher: Hyprland `dispatch movetoworkspace <ws>,address:<id>`, sway
+`[con_id=...] move container to workspace <ws>`, Wayfire
+`wsets/send-view-to-wset`. The window is resolved to a live id first, so a
+stale `get_windows` address fails closed.
 Ambiguous `window` substrings (>1 match) fail with
 `InvalidParams` listing the candidate addresses.
 
-**Returns**: `text` - `"<action> applied to <address> (\"<title>\")"`.
+**Returns**: `text` - `"<action> applied to <address> (\"<title>\")"`; for
+`move_to_workspace`, `"move_to_workspace: <address> moved to workspace \"<ws>\""`.
 
 **Errors**: `InvalidParams`, `ProviderUnavailable` (no window backend resolved for the
-session - e.g. GNOME without the Window Calls extension),
+session - e.g. GNOME without the Window Calls extension; for
+`move_to_workspace`, no workspace backend),
 `InternalError` (dispatcher rejected).
 
 ### `focus_window`
@@ -1517,6 +1530,64 @@ Return the focused window (single object in `get_windows` shape) or
 **Returns**: `text` containing JSON (see above) or `{"focused": null}`.
 
 **Errors**: `ProviderUnavailable`.
+
+### `get_workspaces`
+
+List every workspace the compositor knows, each with its id, name, index,
+`active` flag, monitor and window count. The `id` is the selector a client
+feeds back to `switch_workspace` and `window_control`'s `move_to_workspace`.
+
+Backends report their native model: Hyprland `j/workspaces` (id/name,
+`monitorID`, `windows`, active via `j/activeworkspace`), sway
+`GET_WORKSPACES` (num/name, `focused`, window counts from `GET_TREE`),
+Wayfire `window-rules/list-wsets` (a workspace-set per index; active when
+shown on some output, `wset-index`-counted windows). On Wayfire the grid
+cells within a set are not enumerated - the set is the switchable unit, the
+same `wset-index` the window list reports.
+
+**inputSchema**
+
+```json
+{ "type": "object", "properties": {}, "additionalProperties": false }
+```
+
+**Returns**: `text` containing a JSON array of
+`{"id", "name", "index", "active", "monitor", "windows"}` records.
+
+**Errors**: `ProviderUnavailable` (no workspace backend resolved for the
+session - river, KDE and GNOME do not register one; GNOME's Window Calls
+extension is window-only).
+
+### `switch_workspace`
+
+Switch the active/visible workspace to the one addressed by a workspace
+`id` or name from `get_workspaces`.
+
+**inputSchema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "description": "Workspace id or name, from get_workspaces"
+    }
+  },
+  "required": ["workspace"],
+  "additionalProperties": false
+}
+```
+
+Backend mapping: Hyprland `dispatch workspace <ws>`, sway
+`workspace number <n>` (or `workspace "<name>"`), Wayfire
+`wsets/set-output-wset` on the set's attached output (the `wsets` plugin).
+Wayfire sets not attached to any output are refused.
+
+**Returns**: `text` - `"Switched to workspace \"<ws>\""`.
+
+**Errors**: `InvalidParams` (missing workspace), `ProviderUnavailable`,
+`InternalError` (backend rejected the switch or no such workspace).
 
 
 ---

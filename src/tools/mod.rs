@@ -1,5 +1,5 @@
 //! Tool registry: schemas, categories, dispatch. Canonical catalog lives in
-//! docs/TOOLS.md - this module is its compiled mirror (35 tools).
+//! docs/TOOLS.md - this module is its compiled mirror (37 tools).
 
 mod window;
 mod app;
@@ -22,7 +22,7 @@ use crate::providers::Providers;
 use crate::security::SecurityContext;
 use crate::traits::{
     AppProvider, CaptureProvider, InputProvider, Rect, UIAutomationProvider, VisionProvider,
-    WindowInfo, WindowProvider,
+    WindowInfo, WindowProvider, WorkspaceProvider,
 };
 
 /// Server-defined codes not yet surfaced in `crate::error::codes`
@@ -95,6 +95,8 @@ const CATALOG: &[(&str, &[&str])] = &[
             "focus_window",
             "get_windows",
             "get_active_window",
+            "get_workspaces",
+            "switch_workspace",
         ],
     ),
     (
@@ -106,7 +108,7 @@ const CATALOG: &[(&str, &[&str])] = &[
 /// Every advertised tool definition, built once (schemas are static).
 fn all_tools() -> &'static [Tool] {
     static ALL: LazyLock<Vec<Tool>> = LazyLock::new(|| {
-        let mut v = Vec::with_capacity(35);
+        let mut v = Vec::with_capacity(37);
         v.extend(mouse::tools());
         v.extend(keyboard::tools());
         v.extend(vision::tools());
@@ -208,6 +210,7 @@ const INPUT_TOOLS: &[&str] = &[
     "app_launch",
     "window_control",
     "focus_window",
+    "switch_workspace",
     "clipboard_set",
     "clipboard_clear",
 ];
@@ -479,6 +482,12 @@ pub(super) fn window_provider(p: &Providers) -> Result<&dyn WindowProvider, Erro
         .ok_or_else(|| provider_unavailable("WindowProvider"))
 }
 
+pub(super) fn workspace_provider(p: &Providers) -> Result<&dyn WorkspaceProvider, ErrorData> {
+    p.workspace
+        .as_deref()
+        .ok_or_else(|| provider_unavailable("WorkspaceProvider"))
+}
+
 pub(super) fn app_provider(p: &Providers) -> Result<&dyn AppProvider, ErrorData> {
     p.apps
         .as_deref()
@@ -583,9 +592,10 @@ mod tests {
         let mouse = list_tools(Some(&["mouse".to_string()]));
         assert_eq!(mouse.len(), 7);
         let kb_admin = list_tools(Some(&["keyboard".to_string(), "admin".to_string()]));
-        // keyboard (2) + admin (5: control, window_control, focus_window,
-        // get_windows, get_active_window) - see docs/TOOLS.md catalog.
-        assert_eq!(kb_admin.len(), 7);
+        // keyboard (2) + admin (7: control, window_control, focus_window,
+        // get_windows, get_active_window, get_workspaces, switch_workspace)
+        // - see docs/TOOLS.md catalog.
+        assert_eq!(kb_admin.len(), 9);
         let clipboard = list_tools(Some(&["clipboard".to_string()]));
         assert_eq!(clipboard.len(), 3);
         let empty = list_tools(Some(&[]));

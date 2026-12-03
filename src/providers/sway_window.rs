@@ -49,12 +49,16 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::traits::{Rect, WindowInfo, WindowProvider};
+use crate::traits::{
+    Rect, WindowInfo, WindowProvider, WorkspaceInfo, WorkspaceProvider,
+};
 
 /// i3/sway IPC magic - the first six bytes of every message.
 const IPC_MAGIC: &[u8; 6] = b"i3-ipc";
 /// IPC message type: execute a `swaymsg` command string.
 const IPC_RUN_COMMAND: u32 = 0;
+/// IPC message type: fetch the workspace list.
+const IPC_GET_WORKSPACES: u32 = 1;
 /// IPC message type: fetch the full container tree.
 const IPC_GET_TREE: u32 = 4;
 
@@ -138,6 +142,41 @@ impl SwayWindow {
             .and_then(node_rect)
             .ok_or_else(|| anyhow!("sway: window id {con_id} not found in tree"))
     }
+
+    /// `GET_WORKSPACES` -> parsed workspace records.
+    async fn workspaces(&self) -> Result<Vec<Value>> {
+        let body = ipc_request(&self.socket, IPC_GET_WORKSPACES, "").await?;
+        let v: Value = serde_json::from_slice(&body).context("sway: bad GET_WORKSPACES JSON")?;
+        v.as_array()
+            .cloned()
+            .ok_or_else(|| anyhow!("sway: GET_WORKSPACES reply is not an array"))
+    }
+
+    /// Resolve a workspace selector (an id from [`WorkspaceProvider::list_workspaces`]
+    /// or a literal name/number) into a `workspace`-command target: the
+    /// numbered form when the workspace has a `num`, else the quoted name.
+    /// An unmatched selector is treated as a literal name, so agents can
+    /// switch by name even when `get_workspaces` did not list it.
+    async fn workspace_target(&self, selector: &str) -> Result<(Option<i64>, String)> {
+        // A bare non-negative integer is a numbered workspace directly.
+        if let Ok(n) = selector.parse::<i64>() {
+            if n >= 0 {
+                return Ok((Some(n), n.to_string()));
+            }
+        }
+        let records = self.workspaces().await?;
+        for r in &records {
+            let id = r.get("id").and_then(Value::as_i64).map(|i| i.to_string());
+            let num = r.get("num").and_then(Value::as_i64).filter(|n| *n >= 0);
+            let name = r.get("name").and_then(Value::as_str).unwrap_or_default();
+            if id.as_deref() == Some(selector) || name == selector {
+                let name = name.to_string();
+                let num = num.or_else(|| name.parse::<i64>().ok().filter(|n| *n >= 0));
+                return Ok((num, name));
+            }
+        }
+        Ok((None, selector.to_string()))
+    }
 }
 
 #[async_trait]
@@ -165,6 +204,42 @@ impl WindowProvider for SwayWindow {
             self.run_command(&command).await?;
         }
         Ok(())
+    }
+}
+
+#[async_trait]
+impl WorkspaceProvider for SwayWindow {
+    async fn list_workspaces(&self) -> Result<Vec<WorkspaceInfo>> {
+        // Window counts + monitor index come from the tree (GET_WORKSPACES
+        // carries neither); an empty or stale tree degrades to zeros and
+        // `None` monitors rather than failing the whole listing.
+        let node_map = self.tree().await.map(|t| collect_workspace_nodes(&t)).unwrap_or_default();
+        parse_sway_workspaces(&self.workspaces().await?, &node_map)
+    }
+
+    async fn switch_workspace(&self, selector: &str) -> Result<()> {
+        if selector.is_empty() || selector.contains('\n') {
+            bail!("sway: invalid workspace selector");
+        }
+        let (num, name) = self.workspace_target(selector).await?;
+        let target = match num {
+            Some(n) => format!("workspace number {n}"),
+            None => format!("workspace {}", quote_name(&name)),
+        };
+        self.run_command(&target).await
+    }
+
+    async fn move_window_to_workspace(&self, window_id: &str, selector: &str) -> Result<()> {
+        let con_id = parse_con_id(window_id)?;
+        let (num, name) = self.workspace_target(selector).await?;
+        let target = match num {
+            Some(n) => n.to_string(),
+            None => quote_name(&name),
+        };
+        self.run_command(&format!(
+            "[con_id={con_id}] move container to workspace {target}"
+        ))
+        .await
     }
 }
 
@@ -387,6 +462,100 @@ fn collect_windows(root: &Value) -> Vec<WindowInfo> {
         }
     }
     out
+}
+
+// ---------- workspace mapping ----------
+
+/// Window count under a node (the node itself plus its descendants).
+fn count_windows(node: &Value) -> usize {
+    let ntype = node.get("type").and_then(Value::as_str).unwrap_or("");
+    let self_count = usize::from(matches!(ntype, "con" | "floating_con") && is_window(node));
+    let children: usize = ["nodes", "floating_nodes"]
+        .iter()
+        .flat_map(|k| node.get(k).and_then(Value::as_array).into_iter().flatten())
+        .map(count_windows)
+        .sum();
+    self_count + children
+}
+
+/// Recursive tree walk recording every workspace node, keyed by its
+/// container id: `(num, window_count, output_index)`.
+fn collect_workspace_nodes(root: &Value) -> std::collections::HashMap<String, (i32, usize, i64)> {
+    let mut out = std::collections::HashMap::new();
+    if let Some(nodes) = root.get("nodes").and_then(Value::as_array) {
+        let mut monitor = 0i64;
+        for node in nodes {
+            if node.get("type").and_then(Value::as_str) == Some("output") {
+                walk_workspaces(node, monitor, &mut out);
+                monitor += 1;
+            }
+        }
+    }
+    out
+}
+
+fn walk_workspaces(
+    node: &Value,
+    monitor: i64,
+    out: &mut std::collections::HashMap<String, (i32, usize, i64)>,
+) {
+    let ntype = node.get("type").and_then(Value::as_str).unwrap_or("");
+    if ntype == "workspace" {
+        if let Some(id) = node.get("id").and_then(Value::as_i64) {
+            out.insert(
+                id.to_string(),
+                (workspace_num(node), count_windows(node), monitor),
+            );
+        }
+        return;
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = node.get(key).and_then(Value::as_array) {
+            for child in children {
+                walk_workspaces(child, monitor, out);
+            }
+        }
+    }
+}
+
+/// `GET_WORKSPACES` reply + the tree-derived node map -> [`WorkspaceInfo`].
+/// Workspaces absent from the tree report `window_count: 0` and no monitor
+/// (an empty workspace is still a real, switchable workspace).
+fn parse_sway_workspaces(
+    records: &[Value],
+    node_map: &std::collections::HashMap<String, (i32, usize, i64)>,
+) -> Result<Vec<WorkspaceInfo>> {
+    Ok(records
+        .iter()
+        .map(|r| {
+            let id = r.get("id").and_then(Value::as_i64).map(|i| i.to_string());
+            let num = r.get("num").and_then(Value::as_i64).unwrap_or(-1) as i32;
+            let name = r.get("name").and_then(Value::as_str).unwrap_or_default();
+            let (count, monitor) = id
+                .as_ref()
+                .and_then(|i| node_map.get(i))
+                .map(|&(_, c, m)| (c, Some(m)))
+                .unwrap_or((0, None));
+            WorkspaceInfo {
+                id: id.unwrap_or_else(|| name.to_string()),
+                name: name.to_string(),
+                index: num,
+                active: r.get("focused").and_then(Value::as_bool).unwrap_or(false),
+                monitor,
+                window_count: count,
+            }
+        })
+        .collect())
+}
+
+/// Quote a `workspace` command name when it contains a sway-significant
+/// character (space). Numeric names are never quoted.
+fn quote_name(name: &str) -> String {
+    if name.chars().any(|c| c.is_whitespace()) {
+        format!("\"{}\"", name.replace('"', r#"\""#))
+    } else {
+        name.to_string()
+    }
 }
 
 // ---------- dispatch mapping ----------
@@ -724,6 +893,60 @@ mod tests {
             Some("Save As")
         );
         assert!(find_node(&tree, 9999).is_none());
+    }
+
+    // ---------- workspace mapping ----------
+
+    #[test]
+    fn collect_workspace_nodes_counts_windows_and_monitor() {
+        let tree = json!({
+            "type": "root",
+            "nodes": [
+                {"type": "output", "name": "eDP-1", "nodes": [
+                    {"type": "workspace", "id": 100, "num": 2, "name": "2", "nodes": [
+                        {"type": "con", "id": 11, "name": "a"},
+                        {"type": "con", "id": 12, "name": "b"}
+                    ], "floating_nodes": [
+                        {"type": "floating_con", "id": 13, "name": "c"}
+                    ]}
+                ]}
+            ]
+        });
+        let map = collect_workspace_nodes(&tree);
+        let (num, count, monitor) = map.get("100").copied().unwrap();
+        assert_eq!(num, 2);
+        assert_eq!(count, 3);
+        assert_eq!(monitor, 0);
+    }
+
+    #[test]
+    fn parse_sway_workspaces_maps_records() {
+        let records = json!([
+            {"id": 100, "num": 2, "name": "2", "focused": true, "output": "eDP-1"},
+            {"id": 101, "num": -1, "name": "web", "focused": false, "output": "eDP-1"},
+            {"id": 102, "num": 3, "name": "3", "focused": false, "output": "HDMI-A-1"}
+        ]);
+        let mut node_map = std::collections::HashMap::new();
+        node_map.insert("100".to_string(), (2, 2, 0));
+        node_map.insert("101".to_string(), (-1, 1, 0));
+        let ws = parse_sway_workspaces(records.as_array().unwrap(), &node_map).unwrap();
+        assert_eq!(ws.len(), 3);
+        assert!(ws[0].active);
+        assert_eq!(ws[0].index, 2);
+        assert_eq!(ws[0].window_count, 2);
+        assert_eq!(ws[0].monitor, Some(0));
+        assert!(!ws[1].active);
+        assert_eq!(ws[1].name, "web");
+        // Absent from the tree -> honest empty count / no monitor.
+        assert_eq!(ws[2].window_count, 0);
+        assert_eq!(ws[2].monitor, None);
+    }
+
+    #[test]
+    fn quote_name_quotes_whitespace_only() {
+        assert_eq!(quote_name("web"), "web");
+        assert_eq!(quote_name("my ws"), "\"my ws\"");
+        assert_eq!(quote_name("a\"b"), "\"a\\\"b\"");
     }
 
     // ---------- dispatch mapping ----------
