@@ -2,7 +2,7 @@
 
 Complete API specification for every tool exposed by **ultranix-mcp**, the
 Rust MCP server for Linux desktop automation. This document describes the
-shipped **v1.4.0 tool surface - 35 tools in 7 categories**: v1.2.0 grew the
+shipped **v1.4.0 tool surface - 37 tools in 7 categories**: v1.2.0 grew the
 catalog to 39, v1.3.0 left it unchanged while adding runtime controls
 around it (the `--readonly`/`--allow-tools`/`--deny-tools` flags and the
 `-32018`/`-32019` policy denials - see [Maturity Phases](#maturity-phases) and

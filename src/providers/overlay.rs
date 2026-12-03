@@ -212,11 +212,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_seat::Event::Capabilities { capabilities } = event
-            && capabilities.contains(wl_seat::Capability::Pointer)
-            && state.pointer.is_none()
-        {
-            state.pointer = Some(seat.get_pointer(qh, ()));
+        if let wl_seat::Event::Capabilities { capabilities } = event {
+            let caps = capabilities
+                .into_result()
+                .unwrap_or(wl_seat::Capability::empty());
+            if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
         }
     }
 }
@@ -244,7 +246,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 state.ptr_y = surface_y;
             }
             wl_pointer::Event::Button { state: btn, .. } => {
-                if btn == wl_pointer::ButtonState::Pressed {
+                if matches!(btn.into_result(), Ok(wl_pointer::ButtonState::Pressed)) {
                     let (x, y) = (state.ptr_x.round() as i32, state.ptr_y.round() as i32);
                     if state
                         .button_rect
@@ -939,7 +941,7 @@ fn stop_banner_blocking(ctl: Arc<ControlState>) -> Result<()> {
                 paint_stop_banner(buf, w, h, text, btn, scale, bg, fg, bbg, bfg, btn_rect);
             })?;
             surface.attach(Some(&buffer), 0, 0);
-            surface.damage(0, 0, w as i32, h as i32);
+            surface.damage(0, 0, w, h);
             surface.commit();
             queue.flush().context("flush stop banner")?;
             if let Some((_, _, old)) = current.take() {
@@ -1109,10 +1111,11 @@ mod tests {
             let i = ((y * w + x) * 4) as usize;
             u32::from_le_bytes(buf[i..i + 4].try_into().unwrap())
         };
-        // Button centre is the red background: premul_argb((0xd9,0x3b,0x3b,0xff))
-        // = 0xFF3B3BD9 -> alpha 0xFF, red channel 0xD9.
-        assert_eq!(px(320, 32) >> 24, 0xFF);
-        assert_eq!(px(320, 32) & 0xFF, 0xD9);
+        // Button body (inside the pill but off the centred STOP label) is
+        // the red background: premul_argb((0xd9,0x3b,0x3b,0xff)) = 0xFFD93B3B
+        // (AARRGGBB) -> alpha 0xFF, red channel 0xD9.
+        assert_eq!(px(305, 45) >> 24, 0xFF);
+        assert_eq!((px(305, 45) >> 16) & 0xFF, 0xD9);
         // Label area (left of the button) is the pill background.
         assert_eq!(px(20, 40) >> 24, 0xCC);
         // Outside the rounded pill (corner) stays transparent.

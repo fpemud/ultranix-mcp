@@ -32,9 +32,9 @@ pub struct AppsProvider;
 
 impl AppsProvider {
     pub fn new() -> Self {
-        // GIO/GLib needs its type system before any DesktopAppInfo use.
-        // Idempotent; safe on every construction.
-        let _ = glib::init();
+        // GLib >= 2.36 initialises its type system automatically on first
+        // use, and glib-rs 0.20 removed `glib::init()` because explicit
+        // initialisation is no longer required. Nothing to do here.
         Self
     }
 }
@@ -357,10 +357,10 @@ impl AppProvider for AppsProvider {
             };
             // Only real applications (Type=Application) - never
             // Link/Directory desktop files.
-            if let Some(t) = info.string("Type") {
-                if t.to_string() != "Application" {
-                    continue;
-                }
+            if let Some(t) = info.string("Type")
+                && t.as_str() != "Application"
+            {
+                continue;
             }
             if !info.should_show() {
                 continue;

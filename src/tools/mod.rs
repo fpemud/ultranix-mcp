@@ -839,7 +839,7 @@ mod tests {
         assert!(!names.contains(&"clipboard_get".to_string()));
         assert!(!names.contains(&"screen_highlight".to_string()));
         assert!(!names.contains(&"mouse_click".to_string()));
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 14);
     }
 
     #[tokio::test]

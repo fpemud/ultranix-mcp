@@ -1,4 +1,4 @@
-//! `tools/list` surface: exactly the frozen 35 tools, each name present
+//! `tools/list` surface: exactly the frozen 37 tools, each name present
 //! once, correct category-filter subsets, spec-shaped input schemas.
 
 mod common;
@@ -21,8 +21,8 @@ fn list_all_returns_exactly_35_tools() {
     let tools = list_tools(None);
     assert_eq!(
         tools.len(),
-        35,
-        "expected exactly 35 tools, got: {:?}",
+        37,
+        "expected exactly 37 tools, got: {:?}",
         names(&tools)
     );
 }
@@ -40,7 +40,7 @@ fn every_frozen_name_present_exactly_once() {
         names(&tools)
     );
 
-    // All 35 frozen names are present.
+    // All 37 frozen names are present.
     for name in ALL_TOOL_NAMES {
         assert!(listed.contains(*name), "missing frozen tool {name}");
     }
@@ -100,7 +100,7 @@ fn category_filter_each_category() {
         ("vision", 13),
         ("automation", 3),
         ("apps", 2),
-        ("admin", 5),
+        ("admin", 7),
         ("clipboard", 3),
     ];
     for (cat, count) in expected {
@@ -133,7 +133,7 @@ fn category_filter_mouse_keyboard_returns_9() {
 }
 
 #[test]
-fn category_filter_all_seven_returns_35() {
+fn category_filter_all_seven_returns_37() {
     let tools = list_tools(Some(&cats(&[
         "mouse",
         "keyboard",
@@ -143,7 +143,7 @@ fn category_filter_all_seven_returns_35() {
         "admin",
         "clipboard",
     ])));
-    assert_eq!(tools.len(), 35, "got {:?}", names(&tools));
+    assert_eq!(tools.len(), 37, "got {:?}", names(&tools));
 }
 
 #[test]
@@ -167,5 +167,5 @@ fn category_filter_is_order_independent() {
     let sa: BTreeSet<String> = a.into_iter().collect();
     let sb: BTreeSet<String> = b.into_iter().collect();
     assert_eq!(sa, sb);
-    assert_eq!(sa.len(), 12);
+    assert_eq!(sa.len(), 14);
 }

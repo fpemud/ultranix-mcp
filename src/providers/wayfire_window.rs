@@ -342,8 +342,6 @@ fn parse_wsets(wsets: &[Value], views: &[Value], outputs: &[Value]) -> Vec<Works
 }
 
 /// `WAYFIRE_SOCKET` is process environment - a hostile value must not
-
-/// `WAYFIRE_SOCKET` is process environment - a hostile value must not
 /// steer the provider onto an arbitrary filesystem entry. Accept only
 /// an existing unix socket canonically under wayfire's own socket
 /// root `XDG_RUNTIME_DIR` (see `guess_sockets`). A Wayland session

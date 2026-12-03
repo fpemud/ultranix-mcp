@@ -13,7 +13,6 @@ use serde_json::{Map, Value, json};
 
 use super::{json_result, parse_args, text_result, tool};
 use crate::providers::Providers;
-use crate::traits::InputProvider;
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]

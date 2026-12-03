@@ -159,10 +159,10 @@ impl SwayWindow {
     /// switch by name even when `get_workspaces` did not list it.
     async fn workspace_target(&self, selector: &str) -> Result<(Option<i64>, String)> {
         // A bare non-negative integer is a numbered workspace directly.
-        if let Ok(n) = selector.parse::<i64>() {
-            if n >= 0 {
-                return Ok((Some(n), n.to_string()));
-            }
+        if let Ok(n) = selector.parse::<i64>()
+            && n >= 0
+        {
+            return Ok((Some(n), n.to_string()));
         }
         let records = self.workspaces().await?;
         for r in &records {
@@ -549,9 +549,9 @@ fn parse_sway_workspaces(
 }
 
 /// Quote a `workspace` command name when it contains a sway-significant
-/// character (space). Numeric names are never quoted.
+/// character (space or double quote). Numeric names are never quoted.
 fn quote_name(name: &str) -> String {
-    if name.chars().any(|c| c.is_whitespace()) {
+    if name.chars().any(|c| c.is_whitespace() || c == '"') {
         format!("\"{}\"", name.replace('"', r#"\""#))
     } else {
         name.to_string()
@@ -904,10 +904,10 @@ mod tests {
             "nodes": [
                 {"type": "output", "name": "eDP-1", "nodes": [
                     {"type": "workspace", "id": 100, "num": 2, "name": "2", "nodes": [
-                        {"type": "con", "id": 11, "name": "a"},
-                        {"type": "con", "id": 12, "name": "b"}
+                        {"type": "con", "id": 11, "name": "a", "pid": 100},
+                        {"type": "con", "id": 12, "name": "b", "pid": 101}
                     ], "floating_nodes": [
-                        {"type": "floating_con", "id": 13, "name": "c"}
+                        {"type": "floating_con", "id": 13, "name": "c", "pid": 102}
                     ]}
                 ]}
             ]

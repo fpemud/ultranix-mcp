@@ -1084,6 +1084,9 @@ mod tests {
         async fn banner(&self, _banner: crate::traits::Banner) -> anyhow::Result<()> {
             Ok(())
         }
+        async fn stop_banner(&self, _ctl: Arc<crate::control::ControlState>) -> anyhow::Result<()> {
+            Ok(())
+        }
     }
 
     /// UI-automation double exposing only `find_element` - exercises the

@@ -10,10 +10,10 @@ use super::{
     window_json, window_provider, workspace_provider,
 };
 use crate::providers::Providers;
-use crate::traits::{Rect, WindowInfo, WindowProvider, WorkspaceProvider};
+use crate::traits::{Rect, WindowInfo, WindowProvider};
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum WindowAction {
     Focus,
     Move,

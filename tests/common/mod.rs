@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ErrorData};
 use serde_json::{Map, Value, json};
 use ultranix_mcp::providers::Providers;
 
-/// The frozen catalog: `(tool_name, category)` - 35 entries, order matches
+/// The frozen catalog: `(tool_name, category)` - 37 entries, order matches
 /// the Tool Summary table in docs/TOOLS.md.
 pub const TOOLS: &[(&str, &str)] = &[
     // mouse (7)
@@ -41,12 +41,14 @@ pub const TOOLS: &[(&str, &str)] = &[
     // apps (2)
     ("app_list", "apps"),
     ("app_launch", "apps"),
-    // admin (5)
+    // admin (7)
     ("control", "admin"),
     ("window_control", "admin"),
     ("focus_window", "admin"),
     ("get_windows", "admin"),
     ("get_active_window", "admin"),
+    ("get_workspaces", "admin"),
+    ("switch_workspace", "admin"),
     // clipboard (3)
     ("clipboard_get", "clipboard"),
     ("clipboard_set", "clipboard"),
@@ -86,6 +88,8 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "focus_window",
     "get_windows",
     "get_active_window",
+    "get_workspaces",
+    "switch_workspace",
     "clipboard_get",
     "clipboard_set",
     "clipboard_clear",
@@ -95,7 +99,7 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
 /// column). Server-core tools (`sleep`, `set_spatial_focus`) are excluded -
 /// they never produce -32010.
 pub fn is_provider_backed(name: &str) -> bool {
-    !matches!(name, "sleep" | "set_spatial_focus")
+    !matches!(name, "sleep" | "set_spatial_focus" | "control")
 }
 
 /// Build a `serde_json::Map` from a `json!` object literal.
@@ -115,7 +119,7 @@ pub async fn call(
     ultranix_mcp::tools::call_tool(name, arguments, providers).await
 }
 
-/// Schema-valid arguments for each of the 35 tools (happy path).
+/// Schema-valid arguments for each of the 37 tools (happy path).
 pub fn valid_args(name: &str) -> Map<String, Value> {
     match name {
         "mouse_click" => args(json!({"x": 640, "y": 420, "button": "left"})),
@@ -163,6 +167,8 @@ pub fn valid_args(name: &str) -> Map<String, Value> {
         "focus_window" => args(json!({"query": "mock"})),
         "get_windows" => args(json!({})),
         "get_active_window" => args(json!({})),
+        "get_workspaces" => args(json!({})),
+        "switch_workspace" => args(json!({"workspace": "1"})),
         "clipboard_get" => args(json!({})),
         "clipboard_set" => args(json!({"text": "hi"})),
         "clipboard_clear" => args(json!({})),
@@ -230,6 +236,8 @@ pub fn invalid_args(name: &str) -> Map<String, Value> {
         "control" => args(json!({})),
         "get_windows" => args(json!({"bogus": 1})),
         "get_active_window" => args(json!({"bogus": 1})),
+        "get_workspaces" => args(json!({"bogus": 1})),
+        "switch_workspace" => args(json!({})),
         "clipboard_get" => args(json!({"bogus": 1})),
         // missing required `text`
         "clipboard_set" => args(json!({})),
