@@ -122,6 +122,36 @@ KDE/GNOME Wayland sessions keep their native window IPC rungs but implement
 neither wlr-screencopy nor the wlr virtual-input protocols, so their capture
 and input slots stay empty (`ProviderUnavailable`).
 
+> **Compositor scope - direction under review.** The hard constraints in
+> [`AGENTS.md`](AGENTS.md) (Wayland-only; wlr virtual-pointer/keyboard input
+> only - `/dev/uinput` never used; zero-interaction, so no XDG Desktop Portal
+> consent backends) mean **non-wlroots Wayland sessions are missing the basic
+> automation primitives**: no input injection at all, and no full-screen
+> capture outside wlr-screencopy. On KDE/GNOME/COSMIC/Weston the mouse,
+> keyboard and screenshot slots answer `ProviderUnavailable`; only the
+> wlroots family (Hyprland, sway, Wayfire, river, niri, labwc) gets a complete
+> surface.
+>
+> Two honest directions are on the table:
+>
+> 1. **Refocus as `wlroots-mcp`** - support only wlroots-based compositor
+>    sessions, where every tool works end to end, and drop the partial
+>    KDE/GNOME/COSMIC rungs. This matches the constraint reality: the wlroots
+>    family is the only session family with a complete surface.
+> 2. **Keep the compositor-agnostic parts** - the project already integrates
+>    genuinely wlroots-independent features: AT-SPI2 UI inspection, local
+>    ONNX vision/OCR, application launching, and the cross-compositor Wayland
+>    protocols it already speaks (`ext_foreign_toplevel_list_v1`,
+>    `ext_image_copy_capture_v1`, `zwlr_layer_shell_v1` where the compositor
+>    implements it, `wlr-data-control`). Non-wlroots sessions would then be
+>    documented as *read/window-only* - no input injection.
+>
+> **The development direction is currently ambiguous**: the project may become
+> a wlroots-only server (`wlroots-mcp`) or keep its compositor-agnostic
+> read/window surface and document non-wlroots as partial. Both are
+> defensible; this README and [`docs/TOOLS.md`](docs/TOOLS.md) describe the
+> current wlroots-first position until that scope decision is made.
+
 Window management rides compositor IPC where it exists: Hyprland's IPC
 socket, sway's i3-flavoured IPC (`$SWAYSOCK`, shipped at v1.2.0) on
 sway, Wayfire's `ipc`/`ipc-rules` plugins (`$WAYFIRE_SOCKET`, v1.4.0) on
