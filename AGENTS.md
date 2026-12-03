@@ -34,3 +34,12 @@
   rootless and compositor-scoped; uinput instead needs a udev rule or root
   and is a kernel-visible injection surface. Do not add an uinput/XTEST
   fallback.
+- **Zero-interaction only.** The server must never prompt a human and never
+  wait on a desktop consent dialog. This bans the XDG Desktop Portal
+  (`org.freedesktop.portal.Screenshot` / `RemoteDesktop`) capture and input
+  backends - both raise a per-session consent dialog - and any other
+  per-call consent surface. Every backend must proceed unattended: no
+  dialogs, no toasts to click, no user-visible prompts. The only
+  "consent-equivalent" boundary is the runtime access-control policy
+  (`--readonly`/`--allow-tools`/`--deny-tools`). Do not re-add a portal
+  rung to any backend ladder.
