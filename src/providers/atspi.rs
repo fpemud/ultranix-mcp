@@ -755,7 +755,9 @@ impl AtspiUi {
         let root = dbus(self.conn().await?.root_accessible_on_registry())
             .await
             .context("atspi registry root unreachable")?;
-        let mut apps = dbus(root.get_children()).await.unwrap_or_default();
+        let mut apps = dbus(root.get_children())
+            .await
+            .context("cannot enumerate atspi registry children")?;
         apps.retain(|r| !r.is_null());
 
         // Find the app with an Active-state top-level window. The
@@ -1132,7 +1134,9 @@ impl UIAutomationProvider for AtspiUi {
         let Some(proxy) = self.action_at(&obj).await else {
             return Ok(false);
         };
-        let actions = dbus(proxy.get_actions()).await.unwrap_or_default();
+        let actions = dbus(proxy.get_actions())
+            .await
+            .context("cannot enumerate atspi actions")?;
         if actions.is_empty() {
             return Ok(false);
         }

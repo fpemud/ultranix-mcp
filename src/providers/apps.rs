@@ -20,7 +20,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use gio::prelude::*;
 
@@ -43,37 +43,22 @@ impl AppsProvider {
 // .desktop discovery (standard XDG dirs only)
 // ---------------------------------------------------------------------------
 
-/// Standard data roots that normally hold `applications/*.desktop`:
-/// `$XDG_DATA_HOME` then each `$XDG_DATA_DIRS`, per the freedesktop Base
-/// Directory spec. Non-standard dirs (flatpak/snap/nix) are deliberately
-/// not added - the environment's `XDG_DATA_DIRS` decides.
-fn data_dirs() -> Vec<PathBuf> {
-    match xdg::BaseDirectories::new() {
-        Ok(xdg) => {
-            let mut dirs = Vec::with_capacity(1 + xdg.get_data_dirs().len());
-            dirs.push(xdg.get_data_home());
-            dirs.extend(xdg.get_data_dirs());
-            dirs
-        }
-        Err(_) => {
-            // Spec defaults when HOME/XDG are unusable.
-            let mut dirs = Vec::new();
-            if let Some(home) = std::env::var_os("HOME") {
-                dirs.push(PathBuf::from(home).join(".local/share"));
-            }
-            dirs.push("/usr/local/share".into());
-            dirs.push("/usr/share".into());
-            dirs
-        }
-    }
+/// Standard data roots that normally hold `applications/*.desktop`
+fn data_dirs() -> Result<Vec<PathBuf>> {
+    let xdg = xdg::BaseDirectories::new()
+        .context("cannot determine XDG base directories (no HOME and no passwd fallback)")?;
+    let mut dirs = Vec::with_capacity(1 + xdg.get_data_dirs().len());
+    dirs.push(xdg.get_data_home());
+    dirs.extend(xdg.get_data_dirs());
+    Ok(dirs)
 }
 
 /// Every `applications/*.desktop` file under the data dirs, with its
 /// data-dir-relative id (`org.kde.kate.desktop`).
-fn desktop_files() -> Vec<(PathBuf, String)> {
+fn desktop_files() -> Result<Vec<(PathBuf, String)>> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for base in data_dirs() {
+    for base in data_dirs()? {
         let apps_dir = base.join("applications");
         let Ok(rd) = std::fs::read_dir(&apps_dir) else {
             continue;
@@ -102,7 +87,7 @@ fn desktop_files() -> Vec<(PathBuf, String)> {
         }
     }
     out.sort_by(|a, b| a.1.cmp(&b.1));
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +351,7 @@ fn fuzzy(a: &str, b: &str) -> f64 {
 impl AppProvider for AppsProvider {
     async fn list_apps(&self) -> Result<Vec<AppInfo>> {
         let mut out = Vec::new();
-        for (path, _rel) in desktop_files() {
+        for (path, _rel) in desktop_files()? {
             let Some(info) = gio::DesktopAppInfo::from_filename(&path) else {
                 continue;
             };

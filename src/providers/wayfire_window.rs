@@ -67,9 +67,8 @@
 //! rather than guessing another session's socket, and the path must
 //! live under the same root discovery would scan (`valid_socket`
 //! canonicalizes and confines it). When unset, discovery probes
-//! `$XDG_RUNTIME_DIR/wayfire-<display>...​.socket`, falling back to
-//! `/tmp/...` only when `XDG_RUNTIME_DIR` is absent - the root wayfire
-//! itself falls back to.
+//! `$XDG_RUNTIME_DIR/wayfire-<display>...​.socket` - a Wayland session always sets `XDG_RUNTIME_DIR`, and without it
+//! the provider declines rather than widening the socket root to `/tmp`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -347,9 +346,10 @@ fn parse_wsets(wsets: &[Value], views: &[Value], outputs: &[Value]) -> Vec<Works
 /// `WAYFIRE_SOCKET` is process environment - a hostile value must not
 /// steer the provider onto an arbitrary filesystem entry. Accept only
 /// an existing unix socket canonically under wayfire's own socket
-/// root: `XDG_RUNTIME_DIR` when set, `/tmp` otherwise (wayfire's ipc
-/// plugin picks exactly those dirs - see `guess_sockets`). Anything
-/// else declines the provider rather than connecting.
+/// root `XDG_RUNTIME_DIR` (see `guess_sockets`). A Wayland session
+/// always sets `XDG_RUNTIME_DIR`; without it the provider declines
+/// rather than widening the socket root to `/tmp`. Anything else
+/// declines the provider rather than connecting.
 /// (`with_socket_path` skips this: it is the explicit pin/test seam.)
 fn valid_socket(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::FileTypeExt;
@@ -357,8 +357,7 @@ fn valid_socket(path: &Path) -> Option<PathBuf> {
     let root = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    let root = root.canonicalize().ok()?;
+        .and_then(|p| p.canonicalize().ok())?;
     if !canonical.starts_with(root) {
         return None;
     }
@@ -371,11 +370,11 @@ fn valid_socket(path: &Path) -> Option<PathBuf> {
 
 /// Candidate socket paths when `WAYFIRE_SOCKET` is unset - the names
 /// wayfire's `ipc` plugin picks itself: `wayfire-<display>-...​.socket`
-/// under `XDG_RUNTIME_DIR`, or under `/tmp` when the runtime dir is
-/// absent (matching `valid_socket`'s root). `<display>`
-/// is `WAYLAND_DISPLAY` (basename - an absolute-path display name must
-/// not escape the scan dir); without it the `wayfire-` prefix alone
-/// matches. Socket files only, sorted for determinism.
+/// under `XDG_RUNTIME_DIR` (matching `valid_socket`'s root; a Wayland
+/// session always sets it - without it no sockets are guessed).
+/// `<display>` is `WAYLAND_DISPLAY` (basename - an absolute-path display
+/// name must not escape the scan dir); without it the `wayfire-` prefix
+/// alone matches. Socket files only, sorted for determinism.
 fn guess_sockets() -> Vec<PathBuf> {
     let display = std::env::var_os("WAYLAND_DISPLAY")
         .filter(|v| !v.is_empty())
@@ -385,11 +384,12 @@ fn guess_sockets() -> Vec<PathBuf> {
         None => "wayfire-".to_string(),
     };
     // Scan exactly the root `valid_socket` would accept: the runtime
-    // dir when set, `/tmp` only when it is not - a same-UID drop in
-    // `/tmp` must not shadow a real runtime-dir socket.
+    // dir only - `/tmp` is never a socket root (a same-UID drop in
+    // `/tmp` must not shadow a real runtime-dir socket, and a Wayland
+    // session always sets the runtime dir).
     let dirs: Vec<PathBuf> = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(rt) if !rt.is_empty() => vec![PathBuf::from(rt)],
-        _ => vec![PathBuf::from("/tmp")],
+        _ => Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -1117,7 +1117,7 @@ mod tests {
         unsafe {
             std::env::set_var("WAYFIRE_SOCKET", dir.path().join("wf.sock"));
             // Confinement: the env socket must canonically live under
-            // wayfire's socket root (XDG_RUNTIME_DIR here, else /tmp).
+            // wayfire's socket root, XDG_RUNTIME_DIR (never /tmp).
             std::env::set_var("XDG_RUNTIME_DIR", dir.path());
         }
         assert!(WayfireWindow::new().is_some());
